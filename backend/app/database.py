@@ -1,0 +1,168 @@
+"""SQLite schema management and connection helpers for SpatialAssetHub."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+SCHEMA_SQL = """
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS campuses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    city_zone TEXT NOT NULL,
+    address TEXT NOT NULL,
+    land_area_sqm REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS buildings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    campus_id INTEGER NOT NULL REFERENCES campuses(id) ON DELETE CASCADE,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    structure_type TEXT NOT NULL,
+    total_floors INTEGER NOT NULL,
+    built_year INTEGER NOT NULL,
+    gross_area_sqm REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS floors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    building_id INTEGER NOT NULL REFERENCES buildings(id) ON DELETE CASCADE,
+    floor_number INTEGER NOT NULL,
+    floor_label TEXT NOT NULL,
+    elevation_m REAL NOT NULL DEFAULT 0,
+    dxf_source_name TEXT,
+    svg_view_box TEXT NOT NULL DEFAULT '0 0 1000 620',
+    UNIQUE(building_id, floor_number)
+);
+
+CREATE TABLE IF NOT EXISTS departments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    authorized_headcount INTEGER NOT NULL,
+    per_capita_quota_sqm REAL NOT NULL,
+    shared_allowance_sqm REAL NOT NULL DEFAULT 0,
+    cost_center TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rooms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+    room_code TEXT NOT NULL,
+    room_name TEXT NOT NULL,
+    room_type TEXT NOT NULL DEFAULT 'office',
+    layer_name TEXT NOT NULL DEFAULT 'ROOM',
+    gross_area_sqm REAL NOT NULL,
+    usable_area_sqm REAL NOT NULL,
+    ownership_type TEXT NOT NULL DEFAULT 'self_owned',
+    certificate_no TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'vacant',
+    department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+    workstation_capacity INTEGER NOT NULL DEFAULT 0,
+    asset_original_value REAL NOT NULL DEFAULT 0,
+    accumulated_depreciation REAL NOT NULL DEFAULT 0,
+    polygon_json TEXT NOT NULL DEFAULT '[]',
+    svg_path TEXT NOT NULL DEFAULT '',
+    centroid_x REAL NOT NULL DEFAULT 0,
+    centroid_y REAL NOT NULL DEFAULT 0,
+    version INTEGER NOT NULL DEFAULT 1,
+    UNIQUE(floor_id, room_code)
+);
+
+CREATE TABLE IF NOT EXISTS workflow_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    workflow_no TEXT NOT NULL UNIQUE,
+    workflow_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    target_department_id INTEGER REFERENCES departments(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'draft',
+    applicant TEXT NOT NULL,
+    approver TEXT,
+    reason TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL,
+    entity_id INTEGER NOT NULL,
+    workflow_no TEXT,
+    action TEXT NOT NULL,
+    from_status TEXT,
+    to_status TEXT,
+    actor TEXT NOT NULL,
+    actor_role TEXT NOT NULL,
+    version_snapshot INTEGER NOT NULL,
+    comment TEXT NOT NULL DEFAULT '',
+    diff_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def create_connection(db_path: str | Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_SQL)
+    conn.commit()
+
+
+@contextmanager
+def db_session(db_path: str | Path) -> Iterator[sqlite3.Connection]:
+    conn = create_connection(db_path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def row_to_room_dict(row: sqlite3.Row) -> dict[str, Any]:
+    original = float(row["asset_original_value"])
+    depreciation = float(row["accumulated_depreciation"])
+    return {
+        "id": int(row["id"]),
+        "floor_id": int(row["floor_id"]),
+        "building_id": int(row["building_id"]),
+        "campus_id": int(row["campus_id"]),
+        "room_code": str(row["room_code"]),
+        "room_name": str(row["room_name"]),
+        "room_type": str(row["room_type"]),
+        "layer_name": str(row["layer_name"]),
+        "gross_area_sqm": float(row["gross_area_sqm"]),
+        "usable_area_sqm": float(row["usable_area_sqm"]),
+        "ownership_type": str(row["ownership_type"]),
+        "certificate_no": str(row["certificate_no"]),
+        "status": str(row["status"]),
+        "department_id": int(row["department_id"]) if row["department_id"] is not None else None,
+        "department_name": str(row["department_name"]) if row["department_name"] is not None else None,
+        "workstation_capacity": int(row["workstation_capacity"]),
+        "asset_original_value": original,
+        "accumulated_depreciation": depreciation,
+        "net_book_value": round(max(0.0, original - depreciation), 2),
+        "polygon_json": json.loads(row["polygon_json"] or "[]"),
+        "svg_path": str(row["svg_path"]),
+        "centroid_x": float(row["centroid_x"]),
+        "centroid_y": float(row["centroid_y"]),
+        "version": int(row["version"]),
+    }
