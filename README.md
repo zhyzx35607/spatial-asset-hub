@@ -164,7 +164,7 @@ npm run dev
 
 ## 数据安全声明 / Synthetic Data Statement
 
-本仓库所有空间图纸（`backend/sample_data/*.dxf`）、园区楼宇名称（`星云科创园 Nebula Tech Park`）、部门编制、不动产权证编号及业务工单均为 **100% 程序合成的虚构演示数据**，专用于架构设计与空间算法研究演示。
+本仓库内置的所有空间图纸（`backend/sample_data/*.dxf`）、园区楼宇名称（`星云科创园 Nebula Tech Park`）、部门编制、不动产权证编号及业务工单均为程序合成的演示数据集，专用于架构设计与空间算法研究演示。
 
 ## License
 
