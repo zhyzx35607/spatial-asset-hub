@@ -49,6 +49,7 @@ const dragStart = ref<{ x: number; y: number } | null>(null)
 const dragEnd = ref<{ x: number; y: number } | null>(null)
 const dragOrigin = ref({ x: 0, y: 0 })
 const selecting = ref(false)
+const boxOrigin = ref({ x: 0, y: 0 })
 const selectedIds = ref<number[]>([])
 const target = ref<number | null>(null)
 const revisionMode = ref(false)
@@ -75,24 +76,34 @@ function cursor(event: PointerEvent) {
 }
 function beginPan(event: PointerEvent) {
   if (event.button !== 0) return
-  if (!selecting.value && !dragStart.value) {
-    dragStart.value = cursor(event)
-    dragOrigin.value = { x: panX.value, y: panY.value }
-    ;(event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId)
-    return
+  const point = cursor(event)
+  if (selecting.value) {
+    const rect = (event.currentTarget as SVGSVGElement).getBoundingClientRect()
+    const view = currentFloor.value?.svg_view_box.split(' ').map(Number) ?? [0, 0, 1000, 540]
+    boxOrigin.value = { x: rect.width / view[2], y: rect.height / view[3] }
+    dragStart.value = { x: point.x / boxOrigin.value.x, y: point.y / boxOrigin.value.y }
+  } else {
+    dragStart.value = point
   }
-  dragStart.value = cursor(event)
-  dragEnd.value = dragStart.value
+  dragEnd.value = selecting.value ? dragStart.value : null
+  if (!selecting.value) selectedIds.value = []
   dragOrigin.value = { x: panX.value, y: panY.value }
-  ;(event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId)
+  if (selecting.value) (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId)
 }
 function movePan(event: PointerEvent) {
   if (!dragStart.value) return
   const point = cursor(event)
-  dragEnd.value = point
+  const dx = point.x - (selecting.value ? dragStart.value.x * boxOrigin.value.x : dragStart.value.x)
+  const dy = point.y - (selecting.value ? dragStart.value.y * boxOrigin.value.y : dragStart.value.y)
+  if (!selecting.value && !dragEnd.value) {
+    if (Math.hypot(dx, dy) < 3 || event.type !== 'pointermove') return
+    // Capture after movement so a stationary click still targets the room.
+    ;(event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId)
+  }
+  dragEnd.value = selecting.value ? { x: point.x / boxOrigin.value.x, y: point.y / boxOrigin.value.y } : point
   if (!selecting.value) {
-    panX.value = dragOrigin.value.x + point.x - dragStart.value.x
-    panY.value = dragOrigin.value.y + point.y - dragStart.value.y
+    panX.value = dragOrigin.value.x + dx
+    panY.value = dragOrigin.value.y + dy
   }
 }
 function endPan(event: PointerEvent) {
@@ -101,9 +112,15 @@ function endPan(event: PointerEvent) {
   if (box && (box.width > 2 || box.height > 2)) selectedIds.value = floorRooms.value.filter((room) => {
     const x = (room.centroid_x - 500) * zoom.value + 500 + panX.value
     const y = (room.centroid_y - 270) * zoom.value + 270 + panY.value
-    return x >= box.x && y >= box.y && x <= box.x + box.width && y <= box.y + box.height
+    const scale = 920 / 48
+    const first = room.polygon_json[0], opposite = room.polygon_json[2]
+    const roomWidth = Math.abs(opposite.x - first.x) * scale
+    const roomHeight = Math.abs(opposite.y - first.y) * scale
+    return x + roomWidth / 2 >= box.x && x - roomWidth / 2 <= box.x + box.width &&
+      y + roomHeight / 2 >= box.y && y - roomHeight / 2 <= box.y + box.height
   }).map((room) => room.id)
   dragStart.value = null
+  dragEnd.value = null
 }
 async function setRevision(event: Event, index: number) {
   const file = (event.target as HTMLInputElement).files?.[0]

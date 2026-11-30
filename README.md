@@ -40,7 +40,7 @@ Run `cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark
 
 ## Static demo
 
-The GitHub Actions workflow publishes the frontend-only sandbox to GitHub Pages at `https://zhyzx35607.github.io/spatial-asset-hub/`. It supports browser DXF parsing, multi-revision diff, room allocation planning and demo workflow transitions without a running API. The LLM adapter remains optional and is enabled only with runtime configuration.
+Before the first deployment, a repository administrator must set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. After saving, rerun CI on `main` from the Actions tab. The GitHub Actions workflow publishes the frontend-only sandbox to GitHub Pages at `https://zhyzx35607.github.io/spatial-asset-hub/`. It supports browser DXF parsing, multi-revision diff, room allocation planning and demo workflow transitions without a running API. The LLM adapter remains optional and is enabled only with runtime configuration.
 
 ## 本地运行与部署
 
@@ -80,4 +80,4 @@ ASCII DXF 解析器展开闭合多段线、圆/圆弧离散采样和块插入，
 
 ## 静态离线沙盒
 
-GitHub Actions 将纯前端沙盒发布至 GitHub Pages，地址为 `https://zhyzx35607.github.io/spatial-asset-hub/`。无后端时可在浏览器解析 DXF、对比图纸版本、规划房间分配并演示审批状态流转。LLM 适配器为可选功能，仅在运行环境配置后启用。
+首次部署前，仓库管理员须将 **Settings → Pages → Build and deployment → Source** 设置为 **GitHub Actions**，然后在 Actions 页重新运行 `main` 的 CI。GitHub Actions 将纯前端沙盒发布至 GitHub Pages，地址为 `https://zhyzx35607.github.io/spatial-asset-hub/`。无后端时可在浏览器解析 DXF、对比图纸版本、规划房间分配并演示审批状态流转。LLM 适配器为可选功能，仅在运行环境配置后启用。

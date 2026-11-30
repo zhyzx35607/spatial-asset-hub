@@ -90,7 +90,11 @@ jobs:
         working-directory: frontend
         run: npm run build
       - name: Configure Pages
+        id: pages
         uses: actions/configure-pages@v5
+      - name: Explain Pages setup failure
+        if: failure() && steps.pages.outcome == 'failure'
+        run: echo "::error::Check the Configure Pages error above. For first-time setup, a repository administrator must set Settings > Pages > Build and deployment > Source to GitHub Actions, then rerun this workflow."
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

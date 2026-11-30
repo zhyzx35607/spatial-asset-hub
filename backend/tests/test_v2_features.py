@@ -85,12 +85,27 @@ def test_report_escapes_spreadsheet_formula():
     assert "'=2+2" in report_csv([{"code": "=2+2"}], ["code"])
 
 
-def test_v2_routes_are_in_openapi(tmp_path):
-    app = create_app(tmp_path / "api.db")
-    with TestClient(app) as client:
-        paths = client.get("/openapi.json").json()["paths"]
-        assert "/api/planning/preview" in paths
-        assert "/api/floors/{floor_id}/rooms/batch" in paths
+def test_openapi_examples_are_accepted_by_the_documented_endpoints(tmp_path):
+    with TestClient(create_app(tmp_path / "api.db")) as client:
+        spec = client.get("/openapi.json").json()
+        paths = spec["paths"]
+
+        def example(path):
+            schema = paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+            name = schema.get("items", schema)["$ref"].rsplit("/", 1)[-1]
+            payload = spec["components"]["schemas"][name]["examples"][0]
+            return [payload] if schema.get("type") == "array" else payload
+
+        preview = "/api/planning/preview"
+        assert client.post(preview, json=example(preview)).status_code == 200
+        drafts = "/api/planning/drafts"
+        response = client.post(drafts, json=example(drafts), headers={"X-Role": "requester"})
+        assert response.status_code == 201
+        assert response.json()[0]["status"] == "draft"
+        bulk = "/api/floors/{floor_id}/rooms/batch"
+        floor = client.get("/api/floors").json()[0]["id"]
+        assert client.post(bulk.format(floor_id=floor), json=example(bulk),
+                           headers={"X-Role": "manager"}).status_code == 201
 
 
 def test_complete_versioned_draft_flow_and_room_lock(tmp_path):
@@ -415,3 +430,15 @@ def test_maintenance_sla_reports_open_breach_and_completed_on_time(tmp_path):
         assert datetime.fromisoformat(item["due_at"]) == datetime.fromisoformat(
             item["submitted_at"]
         ) + timedelta(hours=1)
+        # Completing the order before its deadline stops the SLA clock.
+        for version, action in enumerate(("approve", "execute"), start=opened["version"]):
+            transitioned = client.post(f"/api/workflows/{opened['id']}/transition",
+                                       headers={"X-Role": "admin"},
+                                       json={"action": action, "expected_version": version})
+            assert transitioned.status_code == 200
+        with patch("app.v2_api.datetime") as clock:
+            clock.now.return_value = submitted + timedelta(days=7)
+            response = client.get("/api/analytics/maintenance-sla", params={"hours": 1})
+        item = next(row for row in response.json() if row["id"] == opened["id"])
+        assert item["status"] == "executed" and item["executed_at"]
+        assert not item["breached"] and item["overdue_hours"] == 0

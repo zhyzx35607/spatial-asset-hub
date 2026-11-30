@@ -8,7 +8,7 @@ from typing import Literal
 import httpx
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .analytics import capture_utilization, maintenance_sla, printable_report, report_csv, utilization_series
 from .copilot import compile_constraints, stage_allocations
@@ -26,6 +26,11 @@ class DiffRequest(BaseModel):
 
 
 class PlanRequest(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "prompt": "最多搬迁 2 间，保留公共会议室",
+        "use_llm": False,
+    }]})
+
     prompt: str = Field(default="", max_length=2000, examples=["最多搬迁 2 间，保留公共会议室"])
     constraints: PlanningConstraints = Field(default_factory=PlanningConstraints)
     use_llm: bool = False
@@ -38,11 +43,21 @@ class AllocationMove(BaseModel):
 
 
 class DraftBatch(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "moves": [{"room_id": 1, "room_version": 1, "to_department_id": 2}],
+        "reason": "星云协作区调配",
+    }]})
+
     moves: list[AllocationMove] = Field(min_length=1, max_length=500)
     reason: str = Field(default="智能空间规划", max_length=800)
 
 
 class RoomImport(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "room_code": "N101", "room_name": "星云协作室",
+        "gross_area_sqm": 50, "usable_area_sqm": 41,
+    }]})
+
     room_code: str = Field(min_length=1, max_length=80, examples=["N101"])
     room_name: str = Field(min_length=1, max_length=160, examples=["星云协作室"])
     room_type: str = "office"
