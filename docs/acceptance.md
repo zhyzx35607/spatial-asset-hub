@@ -23,7 +23,9 @@ Local results: **132 backend tests**, **35 frontend tests**, Ruff, both typechec
 | Depreciation methods and annual/monthly CSV, JSON and printable HTML | `test_depreciation_known_amounts`, `test_depreciation_http_formats_agree`, `test_report_escapes_spreadsheet_formula` |
 | Utilization history, bulk import/export, SLA and OpenAPI examples | `test_spatial_history_tracks_room_ledger_changes`, `test_bulk_room_round_trip_and_utilization`, `test_maintenance_sla_reports_open_breach_and_completed_on_time`, `test_openapi_examples_are_accepted_by_the_documented_endpoints` |
 | Twin, offline planning and approval | Browser smoke below and `frontend/tests/{planning,spatial}.spec.ts` |
-| Deployment and project documentation | Compose check above and bilingual [README](../README.md); live Pages check pending administrator setup |
+| Deployment and project documentation | Compose runtime check below and bilingual [README](../README.md); live Pages check pending administrator setup |
+
+The Docker image built with the available pip mirror and started as a single Compose service with a fresh volume. On that service, `/api/health` returned `status: ok`, `/api/rooms` returned seeded rooms, and `/openapi.json` exposed planning and utilization. Both `/` and the JavaScript bundle referenced by the frontend returned HTTP 200.
 
 The Chromium smoke passed on the local Pages build with zero browser errors and zero backend API requests. To reproduce it after the Pages build above, run from the repository root:
 
@@ -41,11 +43,12 @@ kill "$server"
 test "$smoke_status" -eq 0
 ```
 
-The script checks room click, pan, zoom, axonometric projection, box selection, DXF upload and diff, offline planning, approval through execution, and opening the depreciation and maintenance SLA dashboard.
+The script checks room click, pan, zoom, axonometric projection, box selection, DXF upload and diff, offline planning, and opening the depreciation and maintenance SLA dashboard. It counts the generated draft orders and follows one of those drafts through submission, approval and execution. The deployment job runs the same script against the URL returned by GitHub Pages.
 
-[Run 46357354073](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/46357354073) for `92afe56` passed the backend and frontend jobs and failed at Configure Pages. A repository administrator must select **GitHub Actions** as the Pages source. After deployment, run both commands and record the successful run URL:
+[Run 46358143728](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/46358143728) for `8182387` passed the backend and frontend jobs. The Configure Pages annotation reports that the Pages API returned “Not Found,” and the smoke test against the public URL stopped at HTTP 404. The deployment job already grants `pages: write` and `id-token: write`; its workflow token cannot enable Pages. A repository administrator must select **Settings → Pages → Build and deployment → Source → GitHub Actions**, then rerun CI. The Git SSH credentials permit a push but do not authenticate GitHub CLI API requests. After deployment, run these commands with an authenticated GitHub CLI and verify that the run for the remote SHA is marked `completed/success`:
 
 ```sh
 gh run list -R zhyzx35607/spatial-asset-hub --limit 3
+git ls-remote origin refs/heads/main
 (cd "$scratch" && node smoke-pages.mjs https://zhyzx35607.github.io/spatial-asset-hub/)
 ```

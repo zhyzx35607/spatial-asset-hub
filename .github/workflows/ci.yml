@@ -102,3 +102,14 @@ jobs:
       - name: Deploy Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Install Chromium for the public demo smoke test
+        run: |
+          npm install --no-save --package-lock=false playwright@1.61.1
+          npx playwright install --with-deps chromium
+      - name: Smoke test the public offline demo
+        timeout-minutes: 5
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          curl --fail --silent --show-error --location --retry 8 --retry-all-errors --retry-max-time 90 --max-time 15 --output /dev/null "$PAGES_URL"
+          node scripts/smoke-pages.mjs "$PAGES_URL"

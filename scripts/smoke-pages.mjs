@@ -5,8 +5,8 @@ const browser = await playwright.launch({...launchOptions, headless: true, timeo
 try {
   const page = await browser.newPage({viewport:{width:1400,height:1000}});
   const errors=[];
-  const apiResponses=[];
-  page.on('request', req=>{if(new URL(req.url()).pathname.startsWith('/api/')) apiResponses.push(req.url());});
+  const apiRequests=[];
+  page.on('request', req=>{if(/(?:^|\/)api(?:\/|$)/.test(new URL(req.url()).pathname)) apiRequests.push(req.url());});
   page.on('console', msg=>{if(msg.type()==='error')errors.push('console: '+msg.text())});
   page.on('pageerror', e=>errors.push('pageerror: '+e.message));
   page.on('requestfailed', req=>errors.push('requestfailed: '+req.url()+' '+req.failure()?.errorText));
@@ -52,9 +52,18 @@ try {
   await page.locator('.dxf-workbench').filter({has:page.getByRole('button',{name:/生成对比/})}).getByText(/面积变更/).waitFor();
   await page.getByRole('button',{name:/智能空间规划/}).click();
   await page.getByRole('button',{name:/预览方案/}).click();
-  await page.getByRole('button',{name:/待审草稿/}).click();
+  const stage = page.getByRole('button',{name:/生成 \d+ 张待审草稿/});
+  await stage.waitFor();
+  const planned = Number((await stage.innerText()).match(/\d+/)?.[0]);
+  assert.ok(planned > 0, 'planning preview must propose room moves');
+  await stage.click();
   await page.getByRole('button',{name:/全生命周期审批工单中心/}).click();
-  const draft = page.getByRole('row').filter({has:page.getByRole('button',{name:'提交审批',exact:true})}).first();
+  const generated = page.getByRole('row').filter({has:page.locator('code').filter({hasText:/^WF-SIM-PLAN-/})});
+  await generated.first().waitFor();
+  assert.equal(await generated.count(), planned, 'each proposed move must create one order');
+  const drafts = generated.filter({has:page.getByRole('button',{name:'提交审批',exact:true})});
+  assert.equal(await drafts.count(), planned, 'all generated orders must start as drafts');
+  const draft = drafts.first();
   const code = await draft.locator('code').innerText();
   const order = page.getByRole('row').filter({hasText:code});
   for (const [action,state] of [['提交审批','待审批'],['批准','已批准待执行'],['执行台账变更','已归档生效']]) {
@@ -65,7 +74,7 @@ try {
   await page.getByRole('heading', {name:'折旧方法净值对照'}).waitFor();
   await page.getByRole('heading', {name:'维修 SLA 跟踪'}).waitFor();
   assert.deepEqual(errors, []);
-  assert.deepEqual(apiResponses, [], 'static build must make no backend API requests');
+  assert.deepEqual(apiRequests, [], 'static build must make no backend API requests');
   console.log('PASS: room click, pan, zoom, 2.5D, box selection, DXF preview and diff, planning, approval and lifecycle dashboard; zero browser errors or API calls');
 } finally {
   await browser.close();
