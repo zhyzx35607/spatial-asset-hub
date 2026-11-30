@@ -14,7 +14,7 @@ import type {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`${API_BASE}${path}`, init)
   if (!resp.ok) {
     let message = `HTTP ${resp.status}`

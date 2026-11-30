@@ -167,10 +167,14 @@ export interface ParsedDxfRoom {
   label_matched: boolean
 }
 
+export interface DxfFeature { kind: string; layer: string; vertices: Array<{ x: number; y: number }>; label: string | null }
+
 export interface DxfParseResult {
+  features: DxfFeature[]
   view_box: string
   bounds: Record<string, number>
   scale_to_meter: number
+  units: string
   total_gross_area_sqm: number
   total_usable_area_sqm: number
   unmatched_labels: string[]

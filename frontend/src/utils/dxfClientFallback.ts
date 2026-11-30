@@ -210,9 +210,11 @@ export function parseDxfClientFallback(
   })
 
   return {
+    features: [],
     view_box: `0 0 ${svgWidth} ${svgHeight}`,
     bounds: { min_x: minX, min_y: minY, max_x: maxX, max_y: maxY },
     scale_to_meter: scaleToMeter,
+    units: 'unitless',
     total_gross_area_sqm: Number(rooms.reduce((s, r) => s + r.gross_area_sqm, 0).toFixed(2)),
     total_usable_area_sqm: Number(rooms.reduce((s, r) => s + r.usable_area_sqm, 0).toFixed(2)),
     unmatched_labels: labels.filter((_, idx) => !usedLabels.has(idx)).map((l) => l.text),

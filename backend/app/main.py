@@ -21,6 +21,9 @@ from typing import Any, Iterator
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from .analytics import capture_utilization
 
 from .database import db_session, init_schema, row_to_room_dict
 from .dxf_parser import parse_dxf_floorplan
@@ -46,6 +49,7 @@ from .schemas import (
     WorkflowType,
 )
 from .seed import seed_demo_data
+from .v2_api import register_v2_routes
 from .workflows import (
     create_workflow_order,
     list_audit_logs,
@@ -68,11 +72,12 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
             init_schema(conn)
             if seed:
                 seed_demo_data(conn, sample_dir=SAMPLE_DXF_DIR)
+            capture_utilization(conn)
         yield
 
     app = FastAPI(
         title="SpatialAssetHub API",
-        version="1.0.0",
+        version="2.0.0",
         description=(
             "Full-lifecycle campus & workplace spatial asset management platform "
             "with CAD/DXF floorplan parser, department quota accounting, and optimistic-locked workflows."
@@ -109,7 +114,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
 
     @app.get("/api/health")
     def health_check() -> dict[str, str]:
-        return {"status": "ok", "service": "SpatialAssetHub", "version": "1.0.0"}
+        return {"status": "ok", "service": "SpatialAssetHub", "version": "2.0.0"}
 
     @app.get("/api/campuses", response_model=list[CampusOut])
     def list_campuses(conn=Depends(get_db)) -> list[CampusOut]:
@@ -262,12 +267,13 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post("/api/dxf/parse-json", response_model=DxfParseResult)
-    def parse_dxf_json(req: DxfImportRequest) -> DxfParseResult:
+    def parse_dxf_json(req: DxfImportRequest, layers: str | None = Query(default=None)) -> DxfParseResult:
         try:
             return parse_dxf_floorplan(
                 req.dxf_content,
                 scale_to_meter=req.scale_to_meter,
                 usable_ratio=req.usable_ratio,
+                ignored_layers=set(layers.split(",")) if layers is not None else None,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -353,6 +359,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
                 ),
             )
 
+        capture_utilization(conn)
         rows = conn.execute(
             """
             SELECT r.*, f.building_id, b.campus_id, d.name AS department_name
@@ -707,6 +714,11 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
                 "Content-Disposition": 'attachment; filename="nebula_department_quota_report.csv"'
             },
         )
+
+    register_v2_routes(app, get_db, get_actor_context)
+    static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))
+    if static_dir.is_dir():
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
 
     return app
 

@@ -65,10 +65,19 @@ class ParsedDxfRoom(BaseModel):
     label_matched: bool
 
 
+class DxfFeature(BaseModel):
+    kind: str
+    layer: str
+    vertices: list[Point2D]
+    label: str | None = None
+
+
 class DxfParseResult(BaseModel):
+    features: list[DxfFeature] = Field(default_factory=list)
     view_box: str
     bounds: dict[str, float]
     scale_to_meter: float
+    units: str = "unitless"
     total_gross_area_sqm: float
     total_usable_area_sqm: float
     unmatched_labels: list[str]

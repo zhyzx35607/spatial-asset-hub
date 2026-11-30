@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from .dxf_entities import expand_entities
 from .schemas import DxfParseResult, ParsedDxfRoom, Point2D
 
 Vertex = tuple[float, float]
@@ -359,6 +360,7 @@ def _split_room_label(label_text: str, fallback_index: int) -> tuple[str, str]:
     return normalized, normalized
 
 
+
 def parse_dxf_floorplan(
     dxf_text: str,
     *,
@@ -369,15 +371,25 @@ def parse_dxf_floorplan(
     ignored_layers: set[str] | None = None,
 ) -> DxfParseResult:
     """Parse an ASCII DXF floorplan into room polygons, areas, matched labels, and SVG geometry."""
-    if scale_to_meter <= 0:
+    if not math.isfinite(scale_to_meter) or scale_to_meter <= 0:
         raise ValueError("scale_to_meter must be positive.")
     if not (0 < usable_ratio <= 1.0):
         raise ValueError("usable_ratio must be in (0, 1].")
 
-    skip_layers = {layer.upper() for layer in (ignored_layers or {"OUTLINE", "GRID", "AXIS", "BORDER"})}
+    skip_layers = {layer.upper() for layer in (ignored_layers if ignored_layers is not None else {"OUTLINE", "GRID", "AXIS", "BORDER"})}
     pairs, token_warnings = _tokenize_dxf_pairs(dxf_text)
+    unit_names = {1: "inches", 2: "feet", 4: "millimeters", 5: "centimeters", 6: "meters", 14: "decimeters", 21: "us-survey-feet"}
+    insunits = 0
+    for index, (code, value) in enumerate(pairs[:-1]):
+        if code == 9 and value == "$INSUNITS" and pairs[index + 1][0] == 70:
+            try:
+                insunits = int(pairs[index + 1][1])
+            except ValueError:
+                pass
+            break
+    pairs, features, expansion_warnings = expand_entities(pairs, scale_to_meter)
     raw_polys, raw_labels, entity_warnings = _extract_entities(pairs)
-    warnings = token_warnings + entity_warnings
+    warnings = token_warnings + expansion_warnings + entity_warnings
 
     valid_polys: list[tuple[str, list[Vertex], float, Vertex]] = []
     for poly in raw_polys:
@@ -411,6 +423,7 @@ def parse_dxf_floorplan(
             y=lbl.y * scale_to_meter,
         )
         for lbl in raw_labels
+        if lbl.layer.upper() not in skip_layers
     ]
 
     # Sort polygons in deterministic spatial order: top-to-bottom (higher Y first), left-to-right
@@ -479,8 +492,8 @@ def parse_dxf_floorplan(
         )
         svg_centroid = to_svg(centroid)
 
-        gross_rounded = round(gross_area, 2)
-        usable_rounded = round(gross_area * usable_ratio, 2)
+        gross_rounded = round(gross_area, 8)
+        usable_rounded = round(gross_area * usable_ratio, 8)
 
         parsed_rooms.append(
             ParsedDxfRoom(
@@ -488,7 +501,7 @@ def parse_dxf_floorplan(
                 room_code=code,
                 room_name=name,
                 layer=layer,
-                vertices=[Point2D(x=round(vx, 3), y=round(vy, 3)) for vx, vy in verts],
+                vertices=[Point2D(x=vx, y=vy) for vx, vy in verts],
                 gross_area_sqm=gross_rounded,
                 usable_area_sqm=usable_rounded,
                 centroid=Point2D(x=svg_centroid[0], y=svg_centroid[1]),
@@ -504,10 +517,11 @@ def parse_dxf_floorplan(
         if lbl_idx not in used_label_indices
     ]
 
-    total_gross = round(sum(r.gross_area_sqm for r in parsed_rooms), 2)
-    total_usable = round(sum(r.usable_area_sqm for r in parsed_rooms), 2)
+    total_gross = round(sum(r.gross_area_sqm for r in parsed_rooms), 8)
+    total_usable = round(sum(r.usable_area_sqm for r in parsed_rooms), 8)
 
     return DxfParseResult(
+        features=[feature for feature in features if feature.layer.upper() not in skip_layers],
         view_box=view_box,
         bounds={
             "min_x": round(min_x, 3),
@@ -518,6 +532,7 @@ def parse_dxf_floorplan(
             "height_m": round(span_y, 3),
         },
         scale_to_meter=scale_to_meter,
+        units=unit_names.get(insunits, "unitless"),
         total_gross_area_sqm=total_gross,
         total_usable_area_sqm=total_usable,
         unmatched_labels=unmatched,

@@ -210,3 +210,84 @@ def test_all_five_synthetic_campus_dxf_files_parse_cleanly():
         assert len(parsed.rooms) == len(spec["rooms"]), f"Mismatch in {name}"
         assert all(r.label_matched for r in parsed.rooms)
         assert parsed.total_gross_area_sqm == pytest.approx(1152.0)
+
+
+def test_dxf_insert_transform_rotates_nested_room_geometry():
+    source = """0
+SECTION
+2
+BLOCKS
+0
+BLOCK
+2
+UNIT
+10
+0
+20
+0
+0
+LWPOLYLINE
+8
+0
+70
+1
+10
+0
+20
+0
+10
+4
+20
+0
+10
+4
+20
+2
+10
+0
+20
+2
+0
+ENDBLK
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+INSERT
+2
+UNIT
+8
+ROOM
+10
+10
+20
+20
+41
+2
+42
+1
+50
+90
+0
+TEXT
+8
+LABEL
+10
+8
+20
+24
+1
+ROTATED-01
+0
+ENDSEC
+0
+EOF"""
+    parsed = parse_dxf_floorplan(source, usable_ratio=1)
+    room = next(room for room in parsed.rooms if room.label_matched)
+    assert room.room_code == "ROTATED-01"
+    assert room.gross_area_sqm == pytest.approx(16, abs=1e-6)
+    assert min(point.x for point in room.vertices) == pytest.approx(8)
+    assert max(point.y for point in room.vertices) == pytest.approx(28)

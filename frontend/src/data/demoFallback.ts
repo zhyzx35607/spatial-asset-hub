@@ -237,9 +237,9 @@ export const DEMO_ROOMS: Room[] = [
   makeRectRoom(35, 5, 2, 'B207', '封存旧设备库房', 'storage', 36, 0, 48, 9, 'retired', null, null, 'leased_in', 0, 390000),
 ]
 
-export function computeDemoQuotas(rooms: Room[]): QuotaSummary {
+export function computeDemoQuotas(rooms: Room[], departments = DEMO_DEPARTMENTS): QuotaSummary {
   const activeStatuses = new Set(['occupied', 'reserved', 'maintenance'])
-  const items = DEMO_DEPARTMENTS.map((dept) => {
+  const items = departments.map((dept) => {
     const standard = Number(
       (dept.authorized_headcount * dept.per_capita_quota_sqm + dept.shared_allowance_sqm).toFixed(2),
     )

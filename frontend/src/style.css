@@ -856,3 +856,10 @@ body {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.map-tools { position:absolute;z-index:2;top:10px;right:10px;display:flex;gap:5px }
+.map-tools button { border:1px solid #cbd5e1;border-radius:6px;background:white;padding:6px 9px;cursor:pointer }
+.svg-stage { position:relative;overflow:hidden }
+.floorplan-svg { touch-action:none;cursor:grab }
+.floorplan-svg:active { cursor:grabbing }
+.map-isometric { transform:perspective(1000px) rotateX(32deg) scale(1.12);transform-origin:center }

@@ -1,0 +1,13 @@
+services:
+  spatial-asset-hub:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      SPATIAL_HUB_DB_PATH: /var/lib/spatial-hub/spatial_asset_hub.db
+    volumes:
+      - spatial-hub-data:/var/lib/spatial-hub
+    restart: unless-stopped
+
+volumes:
+  spatial-hub-data:

@@ -77,6 +77,14 @@ CREATE TABLE IF NOT EXISTS rooms (
     UNIQUE(floor_id, room_code)
 );
 
+CREATE TABLE IF NOT EXISTS utilization_history (
+    day TEXT NOT NULL,
+    floor_id INTEGER NOT NULL REFERENCES floors(id) ON DELETE CASCADE,
+    total REAL NOT NULL,
+    active REAL NOT NULL,
+    PRIMARY KEY (day, floor_id)
+);
+
 CREATE TABLE IF NOT EXISTS workflow_orders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     workflow_no TEXT NOT NULL UNIQUE,

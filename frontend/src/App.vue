@@ -4,6 +4,10 @@ import FloorplanTwin from './components/FloorplanTwin.vue'
 import QuotaDashboard from './components/QuotaDashboard.vue'
 import RoomDrawer from './components/RoomDrawer.vue'
 import WorkflowCenter from './components/WorkflowCenter.vue'
+import OptimizerStudio from './components/OptimizerStudio.vue'
+import AnalyticsBoard from './components/AnalyticsBoard.vue'
+import { validateOfflineTransition } from './utils/offlinePlanning'
+import { compareDrawings } from './utils/dxfDiff'
 import {
   computeDemoOverview,
   computeDemoQuotas,
@@ -14,7 +18,7 @@ import {
   DEMO_ROOMS,
   DEMO_WORKFLOWS,
 } from './data/demoFallback'
-import { spatialApi } from './services/api'
+import { requestJson, spatialApi } from './services/api'
 import type {
   AuditLog,
   Building,
@@ -31,7 +35,7 @@ import type {
 } from './types/spatial'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'workflows' | 'quotas'
+type TabKey = 'twin' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const activeTab = ref<TabKey>('twin')
 const isLiveBackend = ref(false)
@@ -54,6 +58,8 @@ const selectedFloorId = ref<number>(2) // Default to A栋 2F 核心研发层
 const selectedRoom = ref<Room | null>(null)
 const colorMode = ref<ColorMode>('status')
 const dxfPreview = ref<DxfParseResult | null>(null)
+const dxfDiffPreview = ref<ReturnType<typeof compareDrawings> | null>(null)
+const previousDxfText = ref<string | null>(null)
 
 const activeAudits = ref<AuditLog[]>([...DEMO_AUDITS])
 const selectedAuditOrderNo = ref<string | null>('WF-OWN-20260003')
@@ -76,7 +82,7 @@ function notify(msg: string, tone: 'info' | 'error' = 'info') {
 }
 
 function refreshOfflineDerived() {
-  quotaSummary.value = computeDemoQuotas(rooms.value)
+  quotaSummary.value = computeDemoQuotas(rooms.value, departments.value)
   overview.value = computeDemoOverview(rooms.value, workflows.value)
 }
 
@@ -139,6 +145,8 @@ async function handleParseDxf(dxfText: string, fileName: string) {
       dxfPreview.value = await spatialApi.parseDxfJson(dxfText)
     } else {
       dxfPreview.value = parseDxfClientFallback(dxfText)
+      if (previousDxfText.value) dxfDiffPreview.value = compareDrawings(previousDxfText.value, dxfText)
+      previousDxfText.value = dxfText
     }
     notify(`成功解析图纸 ${fileName}：识别闭合房间 ${dxfPreview.value.rooms.length} 间`)
   } catch (err) {
@@ -208,6 +216,46 @@ async function handleImportDxfToFloor(dxfText: string, fileName: string) {
   } catch (err) {
     notify((err as Error).message || '导入楼层失败', 'error')
   }
+}
+
+async function stageMapAllocation(ids: number[], to_department_id: number | null) {
+  try {
+    if (currentRole.value === 'auditor') throw new Error('当前角色无权创建调配草稿')
+    const selected = rooms.value.filter((room) => ids.includes(room.id))
+    if (!selected.length) return
+    const reason = '数字孪生框选批量调配'
+    let orders: WorkflowOrder[]
+    if (isLiveBackend.value) {
+      orders = await requestJson('/api/planning/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Actor': currentActor.value, 'X-Role': currentRole.value },
+        body: JSON.stringify({ reason, moves: selected.map((room) => ({
+          room_id: room.id, room_version: room.version, to_department_id,
+        })) }),
+      })
+    } else {
+      if (workflows.value.some((order) => ids.includes(order.room_id) &&
+          order.workflow_type === 'usage_allocation' && ['draft', 'submitted', 'approved'].includes(order.status))) {
+        throw new Error('框选房间已有进行中的调配工单')
+      }
+      const now = new Date().toISOString()
+      const firstId = Math.max(0, ...workflows.value.map((order) => order.id)) + 1
+      orders = selected.map((room, i) => ({
+        id: firstId + i, workflow_no: `WF-SIM-${firstId + i}`, workflow_type: 'usage_allocation',
+        title: `空间调配 · ${room.room_code}`, room_id: room.id, room_code: room.room_code,
+        room_name: room.room_name, target_department_id: to_department_id,
+        target_department_name: departments.value.find((item) => item.id === to_department_id)?.name ?? null,
+        status: 'draft', applicant: currentActor.value, approver: null, reason,
+        payload: { expected_room_version: room.version, allocation_mode: to_department_id === null ? 'release' : 'assign' },
+        version: 1, created_at: now, updated_at: now,
+      }))
+    }
+    workflows.value.unshift(...orders)
+    if (isLiveBackend.value) await syncFromBackend()
+    else refreshOfflineDerived()
+    activeTab.value = 'workflows'
+    notify(`已生成 ${orders.length} 张调配草稿`)
+  } catch (error) { notify((error as Error).message, 'error') }
 }
 
 async function handleCreateOrder(payload: {
@@ -287,12 +335,16 @@ async function handleTransitionOrder(
       selectedAuditOrderNo.value = updated.workflow_no
       notify(`工单 ${updated.workflow_no} 已流转至 ${updated.status} (v${updated.version})`)
     } else {
+      validateOfflineTransition(order, action, currentRole.value, order.version)
       const targetMap = {
         submit: 'submitted',
         approve: 'approved',
         reject: 'rejected',
         execute: 'executed',
       } as const
+      const targetRoom = rooms.value.find((room) => room.id === order.room_id)
+      if (action === 'execute' && order.payload.expected_room_version !== undefined &&
+          targetRoom?.version !== order.payload.expected_room_version) throw new Error('房间台账版本已变更')
       order.status = targetMap[action]
       order.version += 1
       order.updated_at = new Date().toISOString()
@@ -300,7 +352,7 @@ async function handleTransitionOrder(
         const rm = rooms.value.find((r) => r.id === order.room_id)
         if (rm) {
           if (order.workflow_type === 'usage_allocation') {
-            rm.status = 'occupied'
+            rm.status = order.payload.allocation_mode === 'release' ? 'vacant' : 'occupied'
             rm.department_id = order.target_department_id
             rm.department_name = order.target_department_name
           } else if (order.workflow_type === 'maintenance_order') {
@@ -431,20 +483,16 @@ async function handleInspectAudits(order: WorkflowOrder) {
       >
         全生命周期审批工单中心 ({{ workflows.length }})
       </button>
-      <button
-        type="button"
-        class="tab-btn"
-        :class="{ active: activeTab === 'quotas' }"
-        @click="activeTab = 'quotas'"
-      >
-        部门面积定额核算与报表导出
-      </button>
+      <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
+      <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
+      <button type="button" class="tab-btn" :class="{ active: activeTab === 'analytics' }" @click="activeTab = 'analytics'">折旧与维修 SLA</button>
     </nav>
 
     <!-- Main Content Views -->
     <main class="main-content">
       <FloorplanTwin
         v-if="activeTab === 'twin'"
+        :live="isLiveBackend"
         :buildings="buildings"
         :floors="floors"
         :rooms="rooms"
@@ -461,6 +509,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @change-color-mode="(m) => (colorMode = m)"
         @parse-dxf-text="handleParseDxf"
         @import-dxf-floor="handleImportDxfToFloor"
+        @allocate="stageMapAllocation"
         @clear-dxf-preview="dxfPreview = null"
       />
 
@@ -480,6 +529,8 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @consume-preset="presetDraft = null"
       />
 
+      <OptimizerStudio v-else-if="activeTab === 'planning'" :rooms="rooms" :departments="departments" :live="isLiveBackend" :actor="currentActor" :role="currentRole" @created="(orders) => { workflows.unshift(...orders); refreshOfflineDerived(); activeTab = 'workflows' }" @notify="(message, error) => notify(message, error ? 'error' : 'info')" />
+      <AnalyticsBoard v-else-if="activeTab === 'analytics'" :rooms="rooms" :live="isLiveBackend" />
       <QuotaDashboard
         v-else
         :quota-summary="quotaSummary"

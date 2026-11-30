@@ -28,6 +28,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .analytics import capture_utilization
 from .schemas import (
     AuditLogOut,
     OwnershipType,
@@ -174,6 +175,19 @@ def create_workflow_order(
     if room_row is None:
         raise HTTPException(status_code=404, detail=f"Room {req.room_id} does not exist.")
 
+    if req.workflow_type == WorkflowType.USAGE_ALLOCATION:
+        if req.payload.get("expected_room_version") is not None and conn.execute(
+            "SELECT 1 FROM workflow_orders WHERE room_id = ? AND workflow_type = 'usage_allocation' "
+            "AND status IN ('draft', 'submitted', 'approved')",
+            (req.room_id,),
+        ).fetchone():
+            raise HTTPException(409, "Room already has an active allocation order.")
+        expected_version = req.payload.get("expected_room_version")
+        if expected_version is not None:
+            current = conn.execute("SELECT version FROM rooms WHERE id = ?", (req.room_id,)).fetchone()
+            if current["version"] != expected_version:
+                raise HTTPException(409, "Room changed after allocation preview.")
+
     if req.target_department_id is not None:
         dept_row = conn.execute(
             "SELECT id FROM departments WHERE id = ?", (req.target_department_id,)
@@ -259,6 +273,9 @@ def _apply_room_side_effect(
 
     wf_type = WorkflowType(order_row["workflow_type"])
     payload = json.loads(order_row["payload_json"] or "{}")
+    expected_room_version = payload.get("expected_room_version")
+    if expected_room_version is not None and room["version"] != expected_room_version:
+        raise HTTPException(409, f"Room {room_id} changed after the draft was created.")
     target_dept_id = order_row["target_department_id"]
 
     updates: dict[str, Any] = {}
@@ -337,6 +354,7 @@ def _apply_room_side_effect(
             params,
         )
 
+    capture_utilization(conn)
     return {"room_id": room_id, "before": before, "after": updates}
 
 
