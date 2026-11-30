@@ -5,7 +5,7 @@ from collections import defaultdict
 import numpy as np
 from pydantic import BaseModel, Field
 from scipy.optimize import Bounds, LinearConstraint, milp
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, vstack
 
 from .quota_engine import ACTIVE_DEPARTMENT_STATUSES, evaluate_department_quotas
 
@@ -45,7 +45,7 @@ def optimize_allocation(departments, rooms, constraints=None):
         dept = room["department_id"]
         active = room["status"] in ACTIVE_DEPARTMENT_STATUSES
         public_meeting = dept is None and any(
-            word in room["room_type"].lower() or word in room["room_name"].lower()
+            word in room.get("room_type", "").lower() or word in room.get("room_name", "").lower()
             for word in ("meeting", "conference", "会议")
         )
         if (
@@ -111,17 +111,43 @@ def optimize_allocation(departments, rooms, constraints=None):
             coefficients.append(coefficient)
     count = len(objective)
     matrix = coo_matrix((coefficients, (row_indices, columns)), shape=(len(constraints_rows), count)).tocsc()
-    solved = milp(
-        c=np.array(objective),
-        integrality=np.ones(count),
-        bounds=Bounds(0, 1),
-        constraints=LinearConstraint(matrix, [r[1] for r in constraints_rows], [r[2] for r in constraints_rows]),
-        options={"mip_rel_gap": 0.0},
-    )
+    lower = [r[1] for r in constraints_rows]
+    upper = [r[2] for r in constraints_rows]
+    fixed = np.zeros(count)
+
+    def solve(cost):
+        return milp(
+            c=cost,
+            integrality=np.ones(count),
+            bounds=Bounds(fixed, 1),
+            constraints=LinearConstraint(matrix, lower, upper),
+            options={"mip_rel_gap": 0.0},
+        )
+
+    solved = solve(objective)
     if solved.status == 2:
         return dict(**result_base, status="infeasible", after=None, moves=[])
     if not solved.success:
         raise RuntimeError(f"Allocation solver failed: {solved.message}")
+
+    # Keep the primary optimum fixed. In room ID order, prefer retaining the
+    # current assignment, then the lowest department ID, then releasing.
+    optimum = round(solved.fun)
+    matrix = vstack((matrix, np.array([objective])), format="csc")
+    lower.append(optimum)
+    upper.append(optimum)
+    for room, assignment in zip(candidates, assignments):
+        original = room["department_id"]
+        targets = sorted(assignment, key=lambda dept: (dept != original, dept is None, dept or 0))
+        if solved.x[assignment[targets[0]]] < 0.5:
+            ranks = np.zeros(count)
+            for rank, dept in enumerate(targets):
+                ranks[assignment[dept]] = rank
+            solved = solve(ranks)
+            if not solved.success:
+                raise RuntimeError(f"Allocation tie resolution failed: {solved.message}")
+        chosen = next(index for index in assignment.values() if solved.x[index] > 0.5)
+        fixed[chosen] = 1
 
     moves = []
     planned = {room["id"]: dict(room) for room in rooms}

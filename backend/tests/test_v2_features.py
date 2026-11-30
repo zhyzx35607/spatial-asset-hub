@@ -258,3 +258,160 @@ def test_spatial_history_tracks_room_ledger_changes(tmp_path):
         assert history and all("utilization_pct" in item for item in history)
         room = client.get("/api/rooms").json()[0]
         assert room["version"] >= 1
+
+
+def test_nested_insert_geometry_labels_and_feature_metadata():
+    def entity(kind, *fields):
+        return "\n".join(map(str, (0, kind, *fields))) + "\n"
+
+    line = entity("LINE", 8, "0", 10, 1, 20, 2, 11, 3, 21, 2)
+    source = (
+        entity("SECTION", 2, "TABLES")
+        + entity("LAYER", 2, "door-symbol", 62, 7)
+        + entity("LAYER", 2, "EXIT", 1000, "fire passage")
+        + entity("LAYER", 2, "HIDDEN", 62, -7)
+        + entity("ENDSEC")
+        + entity("SECTION", 2, "BLOCKS")
+        + entity("BLOCK", 2, "ROOM", 10, 1, 20, 2)
+        + entity("LWPOLYLINE", 70, 1, 10, 1, 20, 2, 10, 5, 20, 2,
+                 10, 5, 20, 5, 10, 1, 20, 5)
+        + entity("MTEXT", 10, 3, 20, 3, 3, "N", 1, "201")
+        + entity("ENDBLK")
+        + entity("BLOCK", 2, "ASSEMBLY")
+        + entity("INSERT", 2, "ROOM", 10, 2, 20, 3)
+        + entity("ENDBLK")
+        + entity("BLOCK", 2, "SYMBOL", 10, 1, 20, 2)
+        + line
+        + entity("ENDBLK")
+        + entity("ENDSEC")
+        + entity("SECTION", 2, "ENTITIES")
+        + entity("INSERT", 2, "ASSEMBLY", 8, "ROOMS", 10, 10, 20, 20, 41, 2, 42, 3, 50, 90)
+        + entity("INSERT", 2, "SYMBOL", 8, "door-symbol", 10, 10, 20, 20, 41, 2, 42, 3, 50, 90)
+        + entity("ARC", 8, "WINDOW", 10, 30, 20, 30, 40, 2, 50, 350, 51, 10)
+        + entity("LINE", 8, "EXIT", 10, 0, 20, 0, 11, 0, 21, 10)
+        + entity("CIRCLE", 8, "HIDDEN", 10, 100, 20, 100, 40, 10)
+        + entity("ENDSEC") + entity("EOF")
+    )
+    result = parse_dxf_floorplan(source, usable_ratio=1)
+    assert [(room.room_code, room.layer, room.gross_area_sqm) for room in result.rooms] == [
+        ("N201", "ROOMS", 72),
+    ]
+    features = {item.kind: item for item in result.features}
+    assert set(features) == {"door", "window", "egress"}
+    assert [p.x for p in features["door"].vertices] == pytest.approx([10, 10])
+    assert [p.y for p in features["door"].vertices] == pytest.approx([20, 24])
+    assert len(features["window"].vertices) == 21
+    assert features["window"].vertices[10].x == pytest.approx(32)
+    filtered = parse_dxf_floorplan(source, ignored_layers={"window"})
+    assert {item.kind for item in filtered.features} == {"door", "egress"}
+
+
+@pytest.mark.parametrize("cluster", [False, True])
+@pytest.mark.parametrize("release", [False, True])
+def test_optimizer_matches_exhaustive_search_under_combined_constraints(cluster, release):
+    from itertools import product
+
+    limits = {1: 45, 2: 50, 3: 35}
+    departments = [
+        dict(id=i, code=str(i), name=str(i), category="R", authorized_headcount=1,
+             per_capita_quota_sqm=limit, shared_allowance_sqm=0)
+        for i, limit in limits.items()
+    ]
+    rooms = [
+        dict(id=i, room_code=str(i), room_name="Public meeting" if i == 6 else "Lab",
+             floor_id=floor, department_id=dept, status="vacant" if dept is None else "occupied",
+             usable_area_sqm=area, gross_area_sqm=area, workstation_capacity=1, version=1)
+        for i, (floor, dept, area) in enumerate(
+            [(1, 1, 25), (2, 1, 25), (1, 1, 20), (2, 2, 25), (3, 3, 20), (2, None, 10)], 1
+        )
+    ]
+    options = PlanningConstraints(cluster_by_floor=cluster, allow_release=release,
+                                  max_moves=2, floor_ids=[1, 2], protected_room_ids=[1])
+    baseline = tuple(room["department_id"] for room in rooms)
+    possible = []
+    for targets in product(*[(dept,) if i in {0, 4, 5} else (*limits, *((None,) if release else ()))
+                             for i, dept in enumerate(baseline)]):
+        moves = sum(a != b for a, b in zip(targets, baseline))
+        if moves > 2 or any(sum(r["usable_area_sqm"] for r, d in zip(rooms, targets) if d == dept) > cap
+                            for dept, cap in limits.items()):
+            continue
+        floors = {(dept, room["floor_id"]) for dept, room in zip(targets, rooms) if dept is not None}
+        tie = tuple((a != b, a is None, a or 0) for a, b in zip(targets, baseline))
+        possible.append(((moves, len(floors) if cluster else 0, tie), targets))
+    expected = min(possible)[1]
+    for ds, rs in [(departments, rooms), (departments[::-1], rooms[::-1])]:
+        result = optimize_allocation(ds, rs, options)
+        assert result["status"] == "optimal"
+        assert result["after"].over_quota_department_count == 0
+        assigned = {m["room_id"]: m["to_department_id"] for m in result["moves"]}
+        assert tuple(assigned.get(i, d) for i, d in enumerate(baseline, 1)) == expected
+
+
+@pytest.mark.parametrize("method", list(Method))
+@pytest.mark.parametrize("monthly", [False, True])
+def test_depreciation_http_formats_agree(tmp_path, method, monthly):
+    import csv
+    import io
+    import xml.etree.ElementTree as ET
+
+    with TestClient(create_app(tmp_path / "reports.db")) as client:
+        room = next(r for r in client.get("/api/rooms").json() if r["asset_original_value"] > 0)
+        options = dict(method=method.value, monthly=str(monthly).lower(), years=2, room_id=room["id"])
+        reports = {fmt: client.get(f"/api/reports/depreciation.{fmt}", params=options)
+                   for fmt in ["json", "csv", "html"]}
+        assert all(response.status_code == 200 for response in reports.values())
+        data = reports["json"].json()
+        csv_rows = list(csv.DictReader(io.StringIO(reports["csv"].text.lstrip("\ufeff"))))
+        html_rows = ET.fromstring(reports["html"].text.split("<table>", 1)[1].split("</table>", 1)[0]
+                                  .join(("<table>", "</table>"))).findall("./tbody/tr")
+        assert len(data) == len(csv_rows) == len(html_rows) == (24 if monthly else 2)
+        assert float(data[-1]["closing"]) == pytest.approx(room["asset_original_value"] * 0.05, abs=0.005)
+        for row, csv_row, html_row in zip(data, csv_rows, html_rows):
+            assert float(row["depreciation"]) == float(csv_row["depreciation"]) == float(html_row[8].text)
+        assert "table-header-group" in reports["html"].text
+
+
+def test_bulk_room_round_trip_and_utilization(tmp_path):
+    with TestClient(create_app(tmp_path / "bulk.db")) as client:
+        floors = client.get("/api/floors").json()
+        # A floor in another building can have its own independent room code.
+        source, target = floors[0]["id"], floors[-1]["id"]
+        data = client.get(f"/api/floors/{source}/rooms/batch").json()
+        assert data and data[0]["polygon_json"]
+        one = {**data[0], "room_code": "ROUNDTRIP-01", "status": "occupied"}
+        endpoint = f"/api/floors/{target}/rooms/batch"
+        util = f"/api/analytics/utilization?floor_id={target}"
+        before = client.get(util).json()[-1]
+        assert client.post(endpoint, json=[one], headers={"X-Role": "auditor"}).status_code == 403
+        assert client.post(endpoint, json=[one], headers={"X-Role": "manager"}).json() == {"imported": 1}
+        assert one in client.get(endpoint).json()
+        assert client.post(endpoint, json=[{**one, "room_code": "ROLLBACK"}, one],
+                           headers={"X-Role": "manager"}).status_code == 409
+        assert all(room["room_code"] != "ROLLBACK" for room in client.get(endpoint).json())
+        after = client.get(util).json()[-1]
+        for field in ("total_sqm", "active_sqm"):
+            assert after[field] - before[field] == pytest.approx(one["usable_area_sqm"], abs=0.01)
+        assert after["utilization_pct"] == round(after["active_sqm"] / after["total_sqm"] * 100, 2)
+
+
+def test_maintenance_sla_reports_open_breach_and_completed_on_time(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import patch
+
+    with TestClient(create_app(tmp_path / "sla.db")) as client:
+        room = client.get("/api/rooms").json()[0]
+        opened = client.post("/api/workflows", headers={"X-Role": "requester"}, json={
+            "workflow_type": "maintenance_order", "title": "SLA check", "room_id": room["id"],
+            "auto_submit": True,
+        }).json()
+        submitted = datetime.fromisoformat(opened["updated_at"].replace("Z", "+00:00"))
+        with patch("app.v2_api.datetime") as clock:
+            clock.now.return_value = submitted + timedelta(hours=2)
+            clock.fromisoformat = datetime.fromisoformat
+            response = client.get("/api/analytics/maintenance-sla", params={"hours": 1})
+        assert response.status_code == 200
+        item = next(row for row in response.json() if row["id"] == opened["id"])
+        assert item["submitted_at"] and item["breached"] and item["overdue_hours"] >= 0
+        assert datetime.fromisoformat(item["due_at"]) == datetime.fromisoformat(
+            item["submitted_at"]
+        ) + timedelta(hours=1)

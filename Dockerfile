@@ -7,9 +7,10 @@ RUN npm run build
 
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 SPATIAL_HUB_STATIC_DIR=/app/frontend
+ARG PIP_INDEX_URL=https://pypi.org/simple
 WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
 COPY backend/app ./app
 COPY backend/sample_data ./sample_data
 COPY --from=frontend /build/dist ./frontend

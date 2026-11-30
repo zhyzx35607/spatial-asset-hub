@@ -118,7 +118,8 @@ async function syncFromBackend() {
 }
 
 onMounted(() => {
-  void syncFromBackend()
+  if (__STATIC_SANDBOX__) refreshOfflineDerived()
+  else void syncFromBackend()
 })
 
 function handleSelectBuilding(buildingId: number) {

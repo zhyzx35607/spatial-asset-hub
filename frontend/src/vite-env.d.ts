@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+declare const __STATIC_SANDBOX__: boolean
 
 declare module '*.vue' {
   import type { DefineComponent } from 'vue'
