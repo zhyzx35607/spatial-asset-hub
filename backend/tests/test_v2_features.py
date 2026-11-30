@@ -111,23 +111,33 @@ def test_openapi_examples_are_accepted_by_the_documented_endpoints(tmp_path):
 def test_complete_versioned_draft_flow_and_room_lock(tmp_path):
     app = create_app(tmp_path / "workflow.db")
     with TestClient(app) as client:
-        department_id = client.get("/api/departments").json()[0]["id"]
-        room = client.get("/api/rooms").json()[0]
-        preview = client.post("/api/planning/drafts", json={
-            "reason": "规划生成审批草稿",
-            "moves": [{
-                "room_id": room["id"], "room_version": room["version"],
-                "to_department_id": department_id,
-            }],
-        }, headers={"X-Role": "requester", "X-Actor": "planner.user"})
-        assert preview.status_code == 201
-        order = preview.json()[0]
-        assert order["status"] == "draft"
-        forbidden = client.post(f"/api/planning/drafts", json={
-            "moves": [{"room_id": room["id"], "room_version": room["version"],
-                       "to_department_id": department_id}],
-        }, headers={"X-Role": "auditor"})
-        assert forbidden.status_code == 403
+        rooms = {room["id"]: room for room in client.get("/api/rooms").json()}
+        before_orders = client.get("/api/workflows").json()
+        request = {"prompt": "最多搬迁 8 间，保留公共会议室"}
+        preview = client.post("/api/planning/preview", json=request)
+        assert preview.status_code == 200
+        plan = preview.json()
+        assert plan["status"] == "optimal"
+        assert plan["constraints"]["max_moves"] == 8
+        assert plan["after"]["over_quota_department_count"] == 0
+        assert 0 < len(plan["moves"]) <= 8
+        assert client.post("/api/planning/preview", json=request).json() == plan
+        assert client.get("/api/workflows").json() == before_orders
+
+        move = plan["moves"][0]
+        room = rooms[move["room_id"]]
+        payload = {"reason": "规划生成审批草稿", "moves": plan["moves"]}
+        assert client.post("/api/planning/drafts", json=payload,
+                           headers={"X-Role": "auditor"}).status_code == 403
+        staged = client.post("/api/planning/drafts", json=payload,
+                             headers={"X-Role": "requester", "X-Actor": "planner.user"})
+        assert staged.status_code == 201
+        orders = staged.json()
+        assert len(orders) == len(plan["moves"])
+        assert all(order["status"] == "draft" and order["workflow_type"] == "usage_allocation"
+                   for order in orders)
+        order = orders[0]
+        assert {r["id"]: r for r in client.get("/api/rooms").json()} == rooms
 
         def transition(action, version, role="admin"):
             return client.post(f"/api/workflows/{order['id']}/transition",
@@ -142,7 +152,7 @@ def test_complete_versioned_draft_flow_and_room_lock(tmp_path):
         conflict = transition("execute", 3)
         assert conflict.status_code == 409
         updated_room = client.get(f"/api/rooms/{room['id']}").json()
-        assert updated_room["department_id"] == department_id
+        assert updated_room["department_id"] == move["to_department_id"]
         assert updated_room["version"] == room["version"] + 1
 
 
