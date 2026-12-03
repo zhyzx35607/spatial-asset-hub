@@ -28,6 +28,10 @@ frontend/coverage/
 .vite/
 *.tsbuildinfo
 
+# Local Chromium downloads and incomplete browser-install chunks
+frontend/.pw-browsers/
+frontend/.tmp/
+
 # OS & IDE
 .DS_Store
 Thumbs.db

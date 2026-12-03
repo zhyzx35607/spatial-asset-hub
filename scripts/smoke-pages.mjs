@@ -31,6 +31,7 @@ function screenPoint(mapBox, viewBox, bounds, longitude, latitude) {
 async function verifyAssetShortlist(page) {
   const sampleText = await readFile(new URL('../frontend/src/data/demo-assets.geojson', import.meta.url), 'utf8');
   const sample = JSON.parse(sampleText);
+  await page.context().setOffline(true);
   await page.getByTestId('map-shortlist-tab').click();
   await page.getByTestId('asset-file-input').setInputFiles({
     name: 'demo-assets.geojson',
@@ -47,6 +48,7 @@ async function verifyAssetShortlist(page) {
   assert.equal(await page.getByTestId('asset-card-greenbelt-riverside').count(), 0, 'property filter should hide Open Space records');
 
   const map = page.getByTestId('asset-map');
+  assert.equal(await map.locator('.map-caption').textContent(), 'LOCAL MAP · NO TILES REQUIRED', 'map must render locally while the browser is offline');
   const mapBox = await map.boundingBox();
   assert.ok(mapBox, 'asset map must be visible');
   const viewBox = await map.getAttribute('viewBox');
@@ -65,13 +67,18 @@ async function verifyAssetShortlist(page) {
   await shortlist.getByText('North Pressure Monitor', { exact: true }).waitFor();
   assert.equal(await shortlist.getByText('Harbor Water Valve', { exact: true }).count(), 0, 'rectangle should exclude the eastern utility point');
 
-  await page.getByTestId('asset-card-water-main-west').getByRole('button', { name: 'Open Canal Water Main record' }).click();
+  await page.getByTestId('asset-draw-mode').click();
+  await map.locator('[data-asset-id="water-main-west"]').click();
   const sourceRecord = page.getByTestId('source-record');
-  await sourceRecord.waitFor();
+  await sourceRecord.getByRole('heading', { name: 'Canal Water Main' }).waitFor();
   await sourceRecord.getByText('Open original GeoJSON record').click();
   const originalRecord = sourceRecord.locator('pre');
   await originalRecord.waitFor();
-  assert.match(await originalRecord.innerText(), /"id": "water-main-west"/, 'detail disclosure must show the original GeoJSON record');
+  assert.match(await originalRecord.innerText(), /"id": "water-main-west"/, 'map marker must open the original imported record');
+
+  await page.getByTestId('asset-card-pressure-monitor-north').getByRole('button', { name: 'Open North Pressure Monitor record' }).click();
+  await sourceRecord.getByRole('heading', { name: 'North Pressure Monitor' }).waitFor();
+  assert.match(await originalRecord.innerText(), /"id": "pressure-monitor-north"/, 'result row must open its original imported record');
 
   const [geoJsonDownload] = await Promise.all([
     page.waitForEvent('download'),
@@ -102,6 +109,7 @@ try {
   page.on('console', msg=>{if(msg.type()==='error')errors.push('console: '+msg.text())});
   page.on('pageerror', e=>errors.push('pageerror: '+e.message));
   page.on('requestfailed', req=>errors.push('requestfailed: '+req.url()+' '+req.failure()?.errorText));
+  page.on('response', response=>{if(response.status()>=400)errors.push('http '+response.status()+': '+response.url())});
   const response = await page.goto(process.argv[2] || 'http://127.0.0.1:4187/spatial-asset-hub/', {waitUntil:'domcontentloaded'});
   assert.equal(response?.status(), 200, 'static site must return HTTP 200');
   await page.locator('.room-node').first().waitFor({timeout:30000});
@@ -168,7 +176,7 @@ try {
   await verifyAssetShortlist(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(apiRequests, [], 'static build must make no backend API requests');
-  console.log('PASS: room interactions, DXF workflow, planning and approvals, lifecycle dashboard, plus GeoJSON import, property filter, rectangle selection, detail disclosure, and selected-only GeoJSON/CSV export; zero browser errors or API calls');
+  console.log('PASS: room interactions, DXF workflow, planning and approvals, lifecycle dashboard, plus GeoJSON import, property filter, rectangle selection, map/result source-record links, and selected-only GeoJSON/CSV export while offline; zero browser errors or API calls');
 } finally {
   await browser.close();
 }
