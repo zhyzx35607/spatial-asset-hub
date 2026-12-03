@@ -59,6 +59,10 @@ python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --ph
 
 Running the smoke command without `--phase` checks out development assets, verifies the due views and exports, then records a return in one pass.
 
+## Room asset audits
+
+Open **Room audit** to start or resume a checklist for a room. The audit snapshots the room’s assigned equipment, lets staff search the catalog or enter an exact asset ID, and saves Found, Not found, Unexpected, and brief observation records without changing catalog assignments. A completed audit links to catalog records and exports a discrepancy CSV. The seeded example uses A105 and includes the focused API and 390 × 844 browser smoke in [`examples/room_audit/README.md`](examples/room_audit/README.md).
+
 ## 本地运行与部署
 
 - 后端：`cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
@@ -113,3 +117,7 @@ ASCII DXF 解析器展开闭合多段线、圆/圆弧离散采样和块插入，
 python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
 python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
 ```
+
+## 房间资产盘点
+
+打开 **Room audit**，即可为房间创建或续做盘点清单。清单读取该房间已分配的设备，支持目录搜索或精确资产编号查询，并保存 Found、Not found、Unexpected 结果和简短观察记录，不会改动资产目录分配。完成后可打开资产目录详情并导出差异 CSV。示例使用 A105 房间，并在 [`examples/room_audit/README.md`](examples/room_audit/README.md) 提供 API 检查与 390 × 844 浏览器烟测步骤。

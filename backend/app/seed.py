@@ -243,10 +243,31 @@ def ensure_sample_dxf_files(sample_dir: Path) -> dict[str, str]:
     return contents
 
 
+def _seed_room_assets(conn: sqlite3.Connection) -> None:
+    rooms = {
+        str(row["room_code"]): int(row["id"])
+        for row in conn.execute("SELECT id, room_code FROM rooms WHERE room_code IN ('A105', 'A102')")
+    }
+    if not {"A105", "A102"}.issubset(rooms):
+        return
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO room_assets (asset_id, name, asset_type, serial_number, assigned_room_id)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        [
+            ("EQ-A105-001", "Edge AI Workstation", "Workstation", "NEB-EQ-2501", rooms["A105"]),
+            ("EQ-A105-002", "Thermal Inspection Camera", "Thermal camera", "NEB-EQ-2502", rooms["A105"]),
+            ("EQ-A102-001", "Portable Calibration Tablet", "Tablet", "NEB-EQ-2417", rooms["A102"]),
+        ],
+    )
+
+
 def seed_demo_data(conn: sqlite3.Connection, sample_dir: Path | None = None) -> None:
     """Populate Nebula Tech Park synthetic ledger if database is empty."""
     existing = conn.execute("SELECT COUNT(*) AS cnt FROM campuses").fetchone()["cnt"]
     if int(existing) > 0:
+        _seed_room_assets(conn)
         return
 
     if sample_dir is not None:
@@ -376,6 +397,8 @@ def seed_demo_data(conn: sqlite3.Connection, sample_dir: Path | None = None) -> 
                 ),
             )
             room_id_by_code[parsed_room.room_code] = int(r_cur.lastrowid)
+
+    _seed_room_assets(conn)
 
     # Seed 5 representative lifecycle workflow orders across statuses
     wf1 = create_workflow_order(

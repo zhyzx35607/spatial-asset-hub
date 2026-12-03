@@ -1,0 +1,399 @@
+"""Room asset catalog lookup and snapshot-based physical audit endpoints."""
+
+import csv
+import html
+import io
+import sqlite3
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+
+from fastapi import Depends, HTTPException, Query, Response
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+
+def _now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+class CreateAuditRequest(BaseModel):
+    room_id: int = Field(gt=0)
+
+
+class UpdateAuditEntryRequest(BaseModel):
+    status: Literal["pending", "found", "not_found"]
+    observation: str = Field(default="", max_length=500)
+
+
+class UnexpectedAssetRequest(BaseModel):
+    asset_id: str = Field(min_length=1, max_length=100)
+    observation: str = Field(default="", max_length=500)
+
+
+def _asset_dict(row: sqlite3.Row) -> dict:
+    return {
+        "asset_id": str(row["asset_id"]),
+        "name": str(row["name"]),
+        "asset_type": str(row["asset_type"]),
+        "serial_number": str(row["serial_number"]),
+        "assigned_room_id": int(row["assigned_room_id"])
+        if row["assigned_room_id"] is not None
+        else None,
+        "assigned_room_code": str(row["assigned_room_code"])
+        if row["assigned_room_code"] is not None
+        else None,
+        "assigned_room_name": str(row["assigned_room_name"])
+        if row["assigned_room_name"] is not None
+        else None,
+    }
+
+
+def _asset_select() -> str:
+    return """
+        SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name
+        FROM room_assets a
+        LEFT JOIN rooms r ON r.id = a.assigned_room_id
+    """
+
+
+def _get_audit(conn: sqlite3.Connection, audit_id: int) -> sqlite3.Row:
+    row = conn.execute(
+        """
+        SELECT a.*, r.room_code, r.room_name
+        FROM room_audits a JOIN rooms r ON r.id = a.room_id
+        WHERE a.id = ?
+        """,
+        (audit_id,),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, f"Room audit {audit_id} not found.")
+    return row
+
+
+def _counts(conn: sqlite3.Connection, audit_id: int, room_id: int) -> dict[str, int]:
+    rows = conn.execute(
+        "SELECT expected_room_id, status FROM room_audit_entries WHERE audit_id = ?",
+        (audit_id,),
+    ).fetchall()
+    expected = [row for row in rows if row["expected_room_id"] == room_id and row["status"] != "unexpected"]
+    return {
+        "expected": len(expected),
+        "found": sum(row["status"] == "found" for row in expected),
+        "not_found": sum(row["status"] == "not_found" for row in expected),
+        "pending": sum(row["status"] == "pending" for row in expected),
+        "unexpected": sum(row["status"] == "unexpected" for row in rows),
+    }
+
+
+def _audit_detail(conn: sqlite3.Connection, audit_id: int) -> dict:
+    audit = _get_audit(conn, audit_id)
+    entries = conn.execute(
+        """
+        SELECT e.*, a.asset_id AS catalog_asset_id, a.name AS catalog_name,
+               a.asset_type AS catalog_asset_type, a.serial_number AS catalog_serial_number,
+               a.assigned_room_id, r.room_code AS assigned_room_code,
+               r.room_name AS assigned_room_name
+        FROM room_audit_entries e
+        LEFT JOIN room_assets a ON a.asset_id = e.asset_id
+        LEFT JOIN rooms r ON r.id = a.assigned_room_id
+        WHERE e.audit_id = ? ORDER BY e.id ASC
+        """,
+        (audit_id,),
+    ).fetchall()
+    result_entries = []
+    for entry in entries:
+        # Catalog rows remain linked for opening current details; snapshot values keep the
+        # audit readable even if a catalog record is removed in a future workflow.
+        asset = {
+            "asset_id": str(entry["asset_id"]),
+            "name": str(entry["catalog_name"] or entry["asset_name"]),
+            "asset_type": str(entry["catalog_asset_type"] or entry["asset_type"]),
+            "serial_number": str(entry["catalog_serial_number"] or entry["serial_number"]),
+            "assigned_room_id": int(entry["assigned_room_id"])
+            if entry["assigned_room_id"] is not None
+            else None,
+            "assigned_room_code": str(entry["assigned_room_code"])
+            if entry["assigned_room_code"] is not None
+            else None,
+            "assigned_room_name": str(entry["assigned_room_name"])
+            if entry["assigned_room_name"] is not None
+            else None,
+        }
+        result_entries.append(
+            {
+                "id": int(entry["id"]),
+                "asset_id": str(entry["asset_id"]),
+                "expected_room_id": int(entry["expected_room_id"])
+                if entry["expected_room_id"] is not None
+                else None,
+                "status": str(entry["status"]),
+                "observation": str(entry["observation"]),
+                "asset": asset,
+                "asset_url": f"/api/assets/{entry['asset_id']}",
+            }
+        )
+    return {
+        "id": int(audit["id"]),
+        "room_id": int(audit["room_id"]),
+        "room_code": str(audit["room_code"]),
+        "room_name": str(audit["room_name"]),
+        "status": str(audit["status"]),
+        "created_at": str(audit["created_at"]),
+        "updated_at": str(audit["updated_at"]),
+        "completed_at": audit["completed_at"],
+        "counts": _counts(conn, audit_id, int(audit["room_id"])),
+        "entries": result_entries,
+    }
+
+
+def _audit_summary(conn: sqlite3.Connection, audit: sqlite3.Row) -> dict:
+    return {
+        "id": int(audit["id"]),
+        "room_id": int(audit["room_id"]),
+        "room_code": str(audit["room_code"]),
+        "room_name": str(audit["room_name"]),
+        "status": str(audit["status"]),
+        "created_at": str(audit["created_at"]),
+        "updated_at": str(audit["updated_at"]),
+        "completed_at": audit["completed_at"],
+        "counts": _counts(conn, int(audit["id"]), int(audit["room_id"])),
+    }
+
+
+def register_room_audit_routes(app, get_db) -> None:
+    DbConn = Annotated[sqlite3.Connection, Depends(get_db)]
+
+    @app.get("/api/assets", tags=["Assets"])
+    def list_assets(
+        conn: DbConn,
+        q: Annotated[str, Query(max_length=120)] = "",
+        asset_id: Annotated[str | None, Query(alias="id", max_length=100)] = None,
+        room_id: Annotated[int | None, Query(gt=0)] = None,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list[object] = []
+        if asset_id:
+            clauses.append("a.asset_id = ?")
+            params.append(asset_id.strip())
+        if q.strip():
+            like = f"%{q.strip()}%"
+            clauses.append("(a.asset_id LIKE ? OR a.name LIKE ? OR a.asset_type LIKE ? OR a.serial_number LIKE ?)")
+            params.extend([like] * 4)
+        if room_id is not None:
+            clauses.append("a.assigned_room_id = ?")
+            params.append(room_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = conn.execute(_asset_select() + f" {where} ORDER BY a.asset_id LIMIT 500", params).fetchall()
+        return [_asset_dict(row) for row in rows]
+
+    @app.get("/api/assets/{asset_id}", tags=["Assets"])
+    def get_asset(asset_id: str, conn: DbConn) -> dict:
+        row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, f"Asset {asset_id} not found.")
+        return _asset_dict(row)
+
+    @app.get("/assets/{asset_id}", tags=["Assets"], response_class=HTMLResponse)
+    def asset_detail_page(asset_id: str, conn: DbConn) -> HTMLResponse:
+        row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, f"Asset {asset_id} not found.")
+        asset = _asset_dict(row)
+        values = {key: html.escape(str(value or "")) for key, value in asset.items()}
+        location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
+        values["location"] = html.escape(location or "Unassigned")
+        page = f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asset details · {values['asset_id']}</title>
+<style>
+body {{ margin: 0; padding: 24px 16px; color: #172033; background: #f8fafc; font: 16px/1.5 system-ui, sans-serif; }}
+main {{ max-width: 620px; margin: 0 auto; padding: 22px; border: 1px solid #dbe3ee; border-radius: 12px; background: #fff; }}
+p {{ margin: 5px 0 0; color: #64748b; }}
+dl {{ display: grid; grid-template-columns: 9rem 1fr; gap: 12px; margin: 24px 0 0; }}
+dt {{ color: #64748b; }}
+dd {{ margin: 0; overflow-wrap: anywhere; font-weight: 600; }}
+a {{ color: #1d4ed8; }}
+</style></head><body><main>
+<a href="/">SpatialAssetHub</a><p>Catalog record</p>
+<h1>{values['name']}</h1>
+<dl><dt>Asset ID</dt><dd>{values['asset_id']}</dd>
+<dt>Type</dt><dd>{values['asset_type']}</dd>
+<dt>Serial number</dt><dd>{values['serial_number'] or '—'}</dd>
+<dt>Assigned room</dt><dd>{values['location']}</dd></dl>
+</main></body></html>"""
+        return HTMLResponse(page)
+
+    @app.post("/api/room-audits", tags=["Room audits"])
+    def create_room_audit(
+        request: CreateAuditRequest,
+        response: Response,
+        conn: DbConn,
+    ) -> dict:
+        conn.execute("BEGIN IMMEDIATE")
+        room = conn.execute("SELECT id FROM rooms WHERE id = ?", (request.room_id,)).fetchone()
+        if room is None:
+            raise HTTPException(404, f"Room {request.room_id} not found.")
+        active = conn.execute(
+            "SELECT id FROM room_audits WHERE room_id = ? AND status = 'in_progress'",
+            (request.room_id,),
+        ).fetchone()
+        if active is not None:
+            return _audit_detail(conn, int(active["id"]))
+
+        now = _now()
+        cursor = conn.execute(
+            "INSERT INTO room_audits (room_id, status, created_at, updated_at) VALUES (?, 'in_progress', ?, ?)",
+            (request.room_id, now, now),
+        )
+        audit_id = int(cursor.lastrowid)
+        expected = conn.execute(
+            "SELECT * FROM room_assets WHERE assigned_room_id = ? ORDER BY asset_id",
+            (request.room_id,),
+        ).fetchall()
+        conn.executemany(
+            """
+            INSERT INTO room_audit_entries
+                (audit_id, asset_id, expected_room_id, asset_name, asset_type, serial_number)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (audit_id, row["asset_id"], request.room_id, row["name"], row["asset_type"], row["serial_number"])
+                for row in expected
+            ],
+        )
+        response.status_code = 201
+        return _audit_detail(conn, audit_id)
+
+    @app.get("/api/room-audits", tags=["Room audits"])
+    def list_room_audits(
+        conn: DbConn,
+        status: Annotated[Literal["all", "in_progress", "completed"], Query()] = "all",
+    ) -> list[dict]:
+        sql = """
+            SELECT a.*, r.room_code, r.room_name FROM room_audits a
+            JOIN rooms r ON r.id = a.room_id
+        """
+        if status == "all":
+            rows = conn.execute(sql + " ORDER BY a.updated_at DESC, a.id DESC").fetchall()
+        else:
+            rows = conn.execute(
+                sql + " WHERE a.status = ? ORDER BY a.updated_at DESC, a.id DESC", (status,)
+            ).fetchall()
+        return [_audit_summary(conn, row) for row in rows]
+
+    @app.get("/api/room-audits/{audit_id}", tags=["Room audits"])
+    def get_room_audit(audit_id: int, conn: DbConn) -> dict:
+        return _audit_detail(conn, audit_id)
+
+    @app.patch("/api/room-audits/{audit_id}/entries/{entry_id}", tags=["Room audits"])
+    def update_room_audit_entry(
+        audit_id: int,
+        entry_id: int,
+        request: UpdateAuditEntryRequest,
+        conn: DbConn,
+    ) -> dict:
+        audit = _get_audit(conn, audit_id)
+        if audit["status"] != "in_progress":
+            raise HTTPException(409, "A completed audit cannot be changed.")
+        entry = conn.execute(
+            "SELECT id, status FROM room_audit_entries WHERE id = ? AND audit_id = ?",
+            (entry_id, audit_id),
+        ).fetchone()
+        if entry is None:
+            raise HTTPException(404, f"Audit entry {entry_id} not found.")
+        if entry["status"] == "unexpected":
+            raise HTTPException(409, "Unexpected records can only be added through asset lookup.")
+        conn.execute(
+            "UPDATE room_audit_entries SET status = ?, observation = ? WHERE id = ?",
+            (request.status, request.observation.strip(), entry_id),
+        )
+        conn.execute("UPDATE room_audits SET updated_at = ? WHERE id = ?", (_now(), audit_id))
+        return _audit_detail(conn, audit_id)
+
+    @app.post("/api/room-audits/{audit_id}/unexpected", tags=["Room audits"])
+    def add_unexpected_asset(
+        audit_id: int,
+        request: UnexpectedAssetRequest,
+        conn: DbConn,
+    ) -> dict:
+        audit = _get_audit(conn, audit_id)
+        if audit["status"] != "in_progress":
+            raise HTTPException(409, "A completed audit cannot be changed.")
+        asset_id = request.asset_id.strip()
+        asset = conn.execute("SELECT * FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone()
+        if asset is None:
+            raise HTTPException(404, f"Asset {asset_id} not found in the catalog.")
+        if asset["assigned_room_id"] == audit["room_id"]:
+            raise HTTPException(409, "This asset is already on the expected list for this room.")
+        try:
+            conn.execute(
+                """
+                INSERT INTO room_audit_entries
+                    (audit_id, asset_id, expected_room_id, asset_name, asset_type, serial_number, status, observation)
+                VALUES (?, ?, ?, ?, ?, ?, 'unexpected', ?)
+                """,
+                (
+                    audit_id,
+                    asset_id,
+                    asset["assigned_room_id"],
+                    asset["name"],
+                    asset["asset_type"],
+                    asset["serial_number"],
+                    request.observation.strip(),
+                ),
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(409, "This asset is already recorded in the audit.") from exc
+        conn.execute("UPDATE room_audits SET updated_at = ? WHERE id = ?", (_now(), audit_id))
+        return _audit_detail(conn, audit_id)
+
+    @app.post("/api/room-audits/{audit_id}/complete", tags=["Room audits"])
+    def complete_room_audit(audit_id: int, conn: DbConn) -> dict:
+        audit = _get_audit(conn, audit_id)
+        if audit["status"] == "completed":
+            return _audit_detail(conn, audit_id)
+        counts = _counts(conn, audit_id, int(audit["room_id"]))
+        if counts["pending"]:
+            raise HTTPException(409, f"Mark all expected assets found or not found first ({counts['pending']} pending).")
+        completed_at = _now()
+        conn.execute(
+            "UPDATE room_audits SET status = 'completed', updated_at = ?, completed_at = ? WHERE id = ?",
+            (completed_at, completed_at, audit_id),
+        )
+        return _audit_detail(conn, audit_id)
+
+    @app.get("/api/room-audits/{audit_id}/export.csv", tags=["Room audits"])
+    def export_room_audit(audit_id: int, conn: DbConn) -> Response:
+        audit = _get_audit(conn, audit_id)
+        rows = conn.execute(
+            """
+            SELECT e.status, e.asset_id, e.asset_name, e.asset_type, e.serial_number,
+                   e.expected_room_id, e.observation, r.room_code AS expected_room_code
+            FROM room_audit_entries e
+            LEFT JOIN rooms r ON r.id = e.expected_room_id
+            WHERE e.audit_id = ? AND e.status IN ('not_found', 'unexpected')
+            ORDER BY CASE e.status WHEN 'not_found' THEN 0 ELSE 1 END, e.asset_id
+            """,
+            (audit_id,),
+        ).fetchall()
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(("issue", "audited_room", "asset_id", "asset_name", "asset_type", "serial_number", "expected_room", "observation"))
+        for row in rows:
+            values = [
+                "Not Found" if row["status"] == "not_found" else "Unexpected",
+                audit["room_code"],
+                row["asset_id"],
+                row["asset_name"],
+                row["asset_type"],
+                row["serial_number"],
+                row["expected_room_code"] or "Unassigned",
+                row["observation"],
+            ]
+            writer.writerow([f"'{value}" if str(value).startswith(("=", "+", "-", "@")) else value for value in values])
+        filename = f"room-audit-{audit_id}.csv"
+        return Response(
+            output.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )

@@ -8,6 +8,7 @@ import OptimizerStudio from './components/OptimizerStudio.vue'
 import AnalyticsBoard from './components/AnalyticsBoard.vue'
 import MapShortlist from './components/MapShortlist.vue'
 import CheckoutCenter from './components/CheckoutCenter.vue'
+import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import FloorplanLocator from './components/FloorplanLocator.vue'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
@@ -38,7 +39,7 @@ import type {
 } from './types/spatial'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'room-audit' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const activeTab = ref<TabKey>('twin')
 const isLiveBackend = ref(false)
@@ -513,6 +514,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       </button>
       <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
+      <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">Room audit</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">Find on floor plan</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
@@ -569,6 +571,12 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :selected-room-id="selectedRoom?.id ?? null"
         @select-room="(room) => (selectedRoom = room)"
         @locate-asset="handleLocateOnFloorplan"
+      />
+
+      <RoomAuditCenter
+        v-else-if="activeTab === 'room-audit'"
+        :live="isLiveBackend"
+        :rooms="rooms"
       />
 
       <FloorplanLocator

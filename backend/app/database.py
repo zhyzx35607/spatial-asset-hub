@@ -146,6 +146,43 @@ CREATE TABLE IF NOT EXISTS checkout_loans (
     return_note TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS room_assets (
+    asset_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    serial_number TEXT NOT NULL DEFAULT '',
+    assigned_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
+    ON room_assets(assigned_room_id, asset_id);
+
+CREATE TABLE IF NOT EXISTS room_audits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'completed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_audits_one_active_per_room
+    ON room_audits(room_id) WHERE status = 'in_progress';
+
+CREATE TABLE IF NOT EXISTS room_audit_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id INTEGER NOT NULL REFERENCES room_audits(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    expected_room_id INTEGER,
+    asset_name TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    serial_number TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'found', 'not_found', 'unexpected')),
+    observation TEXT NOT NULL DEFAULT '',
+    UNIQUE(audit_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_audit_entries_audit
+    ON room_audit_entries(audit_id, id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_one_active_per_room
     ON checkout_loans(room_id) WHERE returned_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_checkout_due_date

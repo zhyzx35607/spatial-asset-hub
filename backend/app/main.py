@@ -30,6 +30,7 @@ from .database import db_session, init_schema, row_to_room_dict
 from .dxf_parser import parse_dxf_floorplan
 from .floorplans import register_floorplan_routes
 from .quota_engine import evaluate_department_quotas
+from .room_audits import register_room_audit_routes
 from .schemas import (
     AuditLogOut,
     BuildingOut,
@@ -726,6 +727,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_v2_routes(app, get_db, get_actor_context)
     register_checkout_routes(app, get_db)
     register_floorplan_routes(app, get_db)
+    register_room_audit_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
