@@ -60,10 +60,23 @@ function clearSearch() {
 }
 
 function resetDrafts(item: RoomAudit) {
-  drafts.value = Object.fromEntries(item.entries.map((entry) => [entry.id, {
+  drafts.value = Object.fromEntries(item.entries.map((entry) => [entry.id, persistedDraft(entry)]))
+}
+
+function persistedDraft(entry: RoomAuditEntry) {
+  return {
     status: entry.status === 'found' || entry.status === 'not_found' ? entry.status : null,
     observation: entry.observation ?? '',
-  }]))
+  }
+}
+
+function applyUpdatedAudit(updated: RoomAudit, savedEntryId?: number) {
+  const currentDrafts = drafts.value
+  audit.value = updated
+  drafts.value = Object.fromEntries(updated.entries.map((entry) => [
+    entry.id,
+    entry.id === savedEntryId ? persistedDraft(entry) : currentDrafts[entry.id] ?? persistedDraft(entry),
+  ]))
 }
 
 async function showAudit(id: number) {
@@ -110,8 +123,8 @@ async function saveEntry(entry: RoomAuditEntry) {
   error.value = ''
   message.value = ''
   try {
-    audit.value = await roomAuditApi.updateEntry(audit.value.id, entry.id, { status, observation: draft.observation })
-    resetDrafts(audit.value)
+    const updated = await roomAuditApi.updateEntry(audit.value.id, entry.id, { status, observation: draft.observation })
+    applyUpdatedAudit(updated, entry.id)
     message.value = `Saved ${entry.asset_id}.`
   } catch (err) {
     error.value = (err as Error).message || 'Could not save this checklist item.'
@@ -145,11 +158,11 @@ async function addUnexpected(asset: CatalogAsset) {
   error.value = ''
   message.value = ''
   try {
-    audit.value = await roomAuditApi.addUnexpected(audit.value.id, {
+    const updated = await roomAuditApi.addUnexpected(audit.value.id, {
       asset_id: asset.asset_id,
       observation: unexpectedObservation.value.trim(),
     })
-    resetDrafts(audit.value)
+    applyUpdatedAudit(updated)
     selectedAsset.value = null
     searchResults.value = []
     searchText.value = ''
@@ -168,8 +181,8 @@ async function completeAudit() {
   loading.value = true
   error.value = ''
   try {
-    audit.value = await roomAuditApi.complete(audit.value.id)
-    resetDrafts(audit.value)
+    const updated = await roomAuditApi.complete(audit.value.id)
+    applyUpdatedAudit(updated)
     listStatus.value = 'all'
     await loadList()
   } catch (err) {
