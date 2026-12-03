@@ -85,6 +85,23 @@ export interface Floor {
   total_usable_area_sqm: number
 }
 
+export interface FloorplanPin {
+  id: number
+  floorplan_id: number
+  asset_id: number
+  x: number
+  y: number
+  asset?: Pick<Room, 'id' | 'room_code' | 'room_name' | 'floor_id'>
+}
+
+export interface FloorplanRecord {
+  id: number
+  floor_id: number
+  image_url: string
+  image_name?: string
+  pins: FloorplanPin[]
+}
+
 export interface Department {
   id: number
   code: string

@@ -11,6 +11,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'select-room', room: Room): void
+  (event: 'locate-asset', assetId: number): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
@@ -161,7 +162,12 @@ function selectAsset(asset: { id: number }) {
             <td><span class="checkout-status" :class="`is-${asset.availability ?? 'available'}`">{{ availabilityLabel(asset) }}</span></td>
             <td>{{ asset.current_holder || '—' }}</td>
             <td>{{ dateLabel(asset.checkout_due_date) }}</td>
-            <td><button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">View details</button></td>
+            <td>
+              <div class="checkout-row-actions">
+                <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">View details</button>
+                <button class="btn btn-outline btn-xs" type="button" :disabled="!live" @click="emit('locate-asset', asset.id)">Find location</button>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
@@ -218,6 +224,12 @@ function selectAsset(asset: { id: number }) {
   background: #eff6ff;
 }
 
+.checkout-row-actions {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
 .checkout-status {
   display: inline-block;
   padding: 3px 9px;
@@ -247,6 +259,9 @@ function selectAsset(asset: { id: number }) {
 
   .checkout-search {
     width: 100%;
+  }
+  .checkout-row-actions {
+    flex-wrap: wrap;
   }
 }
 </style>

@@ -10,6 +10,8 @@ import type {
   Department,
   DxfParseResult,
   Floor,
+  FloorplanPin,
+  FloorplanRecord,
   QuotaSummary,
   Role,
   Room,
@@ -40,6 +42,30 @@ export const spatialApi = {
   checkHealth: () => requestJson<{ status: string }>('/api/health'),
   getBuildings: () => requestJson<Building[]>('/api/buildings'),
   getFloors: () => requestJson<Floor[]>('/api/floors'),
+  getFloorplan: (floorId: number) =>
+    requestJson<FloorplanRecord | null>(`/api/floors/${floorId}/floorplan`),
+  uploadFloorplan: (floorId: number, file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return requestJson<FloorplanRecord & { image_replaced?: boolean }>(`/api/floors/${floorId}/floorplan`, {
+      method: 'POST',
+      body,
+    })
+  },
+  addFloorplanPin: (floorId: number, payload: { asset_id: number; x: number; y: number }) =>
+    requestJson<FloorplanPin>(`/api/floors/${floorId}/floorplan/pins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  updateFloorplanPin: (pinId: number, payload: { x: number; y: number }) =>
+    requestJson<FloorplanPin>(`/api/floorplan-pins/${pinId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  removeFloorplanPin: (pinId: number) =>
+    requestJson<{ removed: boolean; pin_id: number }>(`/api/floorplan-pins/${pinId}`, { method: 'DELETE' }),
   getDepartments: () => requestJson<Department[]>('/api/departments'),
   getRooms: (floorId?: number) =>
     requestJson<Room[]>(floorId ? `/api/rooms?floor_id=${floorId}` : '/api/rooms'),

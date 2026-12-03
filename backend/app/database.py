@@ -42,6 +42,23 @@ CREATE TABLE IF NOT EXISTS floors (
     UNIQUE(building_id, floor_number)
 );
 
+CREATE TABLE IF NOT EXISTS floorplans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id INTEGER NOT NULL UNIQUE REFERENCES floors(id) ON DELETE CASCADE,
+    image_name TEXT NOT NULL,
+    image_mime TEXT NOT NULL,
+    image_data BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS floorplan_pins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    floorplan_id INTEGER NOT NULL REFERENCES floorplans(id) ON DELETE CASCADE,
+    asset_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    x REAL NOT NULL CHECK (x >= 0 AND x <= 1),
+    y REAL NOT NULL CHECK (y >= 0 AND y <= 1),
+    UNIQUE(floorplan_id, asset_id)
+);
+
 CREATE TABLE IF NOT EXISTS departments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT NOT NULL UNIQUE,

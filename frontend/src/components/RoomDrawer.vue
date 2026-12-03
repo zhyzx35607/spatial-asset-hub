@@ -19,6 +19,7 @@ const emit = defineEmits<{
   (e: 'close'): void
   (e: 'quick-workflow', room: Room, wfType: WorkflowType): void
   (e: 'checkout-updated'): void
+  (e: 'locate-floorplan', roomId: number): void
 }>()
 
 const relatedWorkflows = computed(() =>
@@ -171,6 +172,14 @@ function dateLabel(value: string | null | undefined): string {
           </div>
         </div>
 
+        <div class="drawer-section floorplan-location-link">
+          <div>
+            <strong>Physical location</strong>
+            <span>Open this asset on its floor plan</span>
+          </div>
+          <button class="btn btn-outline" type="button" @click="emit('locate-floorplan', room.id)">Find on floor plan</button>
+        </div>
+
         <div class="drawer-section checkout-detail-section">
           <div class="checkout-detail-heading">
             <h4>Checkout</h4>
@@ -300,6 +309,33 @@ function dateLabel(value: string | null | undefined): string {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.floorplan-location-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #dfe9e4;
+  border-radius: 9px;
+  padding: 12px;
+  background: #f7faf8;
+}
+
+.floorplan-location-link > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.floorplan-location-link strong {
+  color: #37574c;
+  font-size: 12px;
+}
+
+.floorplan-location-link span {
+  color: #778780;
+  font-size: 11px;
 }
 
 .checkout-detail-heading h4,
