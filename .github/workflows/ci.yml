@@ -62,10 +62,30 @@ jobs:
       - name: Typecheck and build production bundle
         run: npm run build
 
+  triangle-bvh:
+    name: Triangle BVH Query Backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: spatial_backend/triangle_bvh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile the BVH package
+        run: python -m compileall -q bvh_core
+      - name: Run BVH behavior tests
+        run: python -m unittest discover -s tests -v
+      - name: Verify synthetic BVH queries and serialization
+        run: python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000
+
   deploy-pages:
     name: Deploy static offline demo to GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend-pytest, frontend-build-test]
+    needs: [backend-pytest, frontend-build-test, triangle-bvh]
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
