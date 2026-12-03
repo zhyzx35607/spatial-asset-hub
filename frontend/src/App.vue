@@ -6,6 +6,7 @@ import RoomDrawer from './components/RoomDrawer.vue'
 import WorkflowCenter from './components/WorkflowCenter.vue'
 import OptimizerStudio from './components/OptimizerStudio.vue'
 import AnalyticsBoard from './components/AnalyticsBoard.vue'
+import MapShortlist from './components/MapShortlist.vue'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
 import {
@@ -35,7 +36,7 @@ import type {
 } from './types/spatial'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const activeTab = ref<TabKey>('twin')
 const isLiveBackend = ref(false)
@@ -484,6 +485,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       >
         全生命周期审批工单中心 ({{ workflows.length }})
       </button>
+      <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'analytics' }" @click="activeTab = 'analytics'">折旧与维修 SLA</button>
@@ -529,6 +531,8 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @inspect-audits="handleInspectAudits"
         @consume-preset="presetDraft = null"
       />
+
+      <MapShortlist v-else-if="activeTab === 'assets'" />
 
       <OptimizerStudio v-else-if="activeTab === 'planning'" :rooms="rooms" :departments="departments" :live="isLiveBackend" :actor="currentActor" :role="currentRole" @created="(orders) => { workflows.unshift(...orders); refreshOfflineDerived(); activeTab = 'workflows' }" @notify="(message, error) => notify(message, error ? 'error' : 'info')" />
       <AnalyticsBoard v-else-if="activeTab === 'analytics'" :rooms="rooms" :live="isLiveBackend" />

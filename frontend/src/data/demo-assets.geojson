@@ -1,0 +1,98 @@
+{
+  "type": "FeatureCollection",
+  "name": "San Francisco municipal assets demo",
+  "features": [
+    {
+      "type": "Feature",
+      "id": "water-main-west",
+      "properties": {
+        "asset_id": "water-main-west",
+        "name": "Canal Water Main",
+        "category": "Utilities",
+        "status": "Active",
+        "owner": "SF Water",
+        "inspection_year": 2025
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-122.42, 37.775]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "pressure-monitor-north",
+      "properties": {
+        "asset_id": "pressure-monitor-north",
+        "name": "North Pressure Monitor",
+        "category": "Utilities",
+        "status": "Active",
+        "owner": "SF Water",
+        "inspection_year": 2024
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-122.416, 37.779]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "harbor-valve-east",
+      "properties": {
+        "asset_id": "harbor-valve-east",
+        "name": "Harbor Water Valve",
+        "category": "Utilities",
+        "status": "Maintenance",
+        "owner": "SF Water",
+        "inspection_year": 2023
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [-122.405, 37.774]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "greenbelt-riverside",
+      "properties": {
+        "asset_id": "greenbelt-riverside",
+        "name": "Riverside Greenbelt",
+        "category": "Open Space",
+        "status": "Protected",
+        "owner": "Parks Department",
+        "inspection_year": 2025
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.419, 37.776],
+          [-122.414, 37.776],
+          [-122.414, 37.782],
+          [-122.419, 37.782],
+          [-122.419, 37.776]
+        ]]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "solar-array-civic",
+      "properties": {
+        "asset_id": "solar-array-civic",
+        "name": "Civic Solar Array",
+        "category": "Energy",
+        "status": "Operational",
+        "owner": "Public Works",
+        "inspection_year": 2026
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-122.408, 37.782],
+          [-122.402, 37.782],
+          [-122.402, 37.787],
+          [-122.408, 37.787],
+          [-122.408, 37.782]
+        ]]
+      }
+    }
+  ]
+}

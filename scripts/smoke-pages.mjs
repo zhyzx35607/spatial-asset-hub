@@ -1,7 +1,99 @@
 import { chromium as playwright } from 'playwright';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 const launchOptions = process.env.SMOKE_CHROMIUM ? { executablePath: process.env.SMOKE_CHROMIUM, args: ['--no-sandbox'] } : {};
 const browser = await playwright.launch({...launchOptions, headless: true, timeout: 5000});
+
+async function readDownload(download) {
+  const stream = await download.createReadStream();
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function screenPoint(mapBox, viewBox, bounds, longitude, latitude) {
+  const [viewX, viewY, viewWidth, viewHeight] = viewBox.split(' ').map(Number);
+  const [west, south, east, north] = bounds.split(',').map(Number);
+  const width = 900;
+  const height = 520;
+  const padding = 34;
+  const scale = Math.min((width - padding * 2) / (east - west), (height - padding * 2) / (north - south));
+  const offsetX = (width - (east - west) * scale) / 2;
+  const offsetY = (height - (north - south) * scale) / 2;
+  const x = offsetX + (longitude - west) * scale;
+  const y = height - offsetY - (latitude - south) * scale;
+  return {
+    x: mapBox.x + ((x - viewX) / viewWidth) * mapBox.width,
+    y: mapBox.y + ((y - viewY) / viewHeight) * mapBox.height,
+  };
+}
+
+async function verifyAssetShortlist(page) {
+  const sampleText = await readFile(new URL('../frontend/src/data/demo-assets.geojson', import.meta.url), 'utf8');
+  const sample = JSON.parse(sampleText);
+  await page.getByTestId('map-shortlist-tab').click();
+  await page.getByTestId('asset-file-input').setInputFiles({
+    name: 'demo-assets.geojson',
+    mimeType: 'application/geo+json',
+    buffer: Buffer.from(sampleText),
+  });
+
+  const propertyKey = page.getByTestId('asset-property-key');
+  await propertyKey.selectOption('category');
+  await page.getByTestId('asset-property-value').fill('Utilities');
+  await page.getByTestId('asset-card-water-main-west').waitFor();
+  await page.getByTestId('asset-card-pressure-monitor-north').waitFor();
+  assert.equal(await page.getByTestId('asset-card-harbor-valve-east').count(), 1, 'property filter should leave the Utilities records available');
+  assert.equal(await page.getByTestId('asset-card-greenbelt-riverside').count(), 0, 'property filter should hide Open Space records');
+
+  const map = page.getByTestId('asset-map');
+  const mapBox = await map.boundingBox();
+  assert.ok(mapBox, 'asset map must be visible');
+  const viewBox = await map.getAttribute('viewBox');
+  const bounds = await map.getAttribute('data-bounds');
+  assert.ok(viewBox && bounds, 'asset map must expose its view and geographic bounds');
+  await page.getByTestId('asset-draw-mode').click();
+  const start = screenPoint(mapBox, viewBox, bounds, -122.421, 37.780);
+  const end = screenPoint(mapBox, viewBox, bounds, -122.413, 37.7745);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 8 });
+  await page.mouse.up();
+
+  const shortlist = page.getByTestId('asset-selected-list');
+  await shortlist.getByText('Canal Water Main', { exact: true }).waitFor();
+  await shortlist.getByText('North Pressure Monitor', { exact: true }).waitFor();
+  assert.equal(await shortlist.getByText('Harbor Water Valve', { exact: true }).count(), 0, 'rectangle should exclude the eastern utility point');
+
+  await page.getByTestId('asset-card-water-main-west').getByRole('button', { name: 'Open Canal Water Main record' }).click();
+  const sourceRecord = page.getByTestId('source-record');
+  await sourceRecord.waitFor();
+  await sourceRecord.getByText('Open original GeoJSON record').click();
+  const originalRecord = sourceRecord.locator('pre');
+  await originalRecord.waitFor();
+  assert.match(await originalRecord.innerText(), /"id": "water-main-west"/, 'detail disclosure must show the original GeoJSON record');
+
+  const [geoJsonDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('asset-export-geojson').click(),
+  ]);
+  const exported = JSON.parse(await readDownload(geoJsonDownload));
+  const exportedIds = exported.features.map((feature) => feature.id).sort();
+  const selectedIds = ['pressure-monitor-north', 'water-main-west'].sort();
+  assert.deepEqual(exportedIds, selectedIds, 'GeoJSON export must contain only selected assets');
+  for (const feature of exported.features) {
+    assert.deepEqual(feature, sample.features.find((original) => original.id === feature.id), 'export must preserve each original GeoJSON record');
+  }
+
+  const [csvDownload] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('asset-export-csv').click(),
+  ]);
+  const csv = await readDownload(csvDownload);
+  for (const id of selectedIds) assert.ok(csv.includes(id), `CSV index must include ${id}`);
+  assert.ok(!csv.includes('harbor-valve-east'), 'CSV index must omit unselected assets');
+}
+
 try {
   const page = await browser.newPage({viewport:{width:1400,height:1000}});
   const errors=[];
@@ -73,9 +165,10 @@ try {
   await page.getByRole('button', {name:'折旧与维修 SLA', exact:true}).click();
   await page.getByRole('heading', {name:'折旧方法净值对照'}).waitFor();
   await page.getByRole('heading', {name:'维修 SLA 跟踪'}).waitFor();
+  await verifyAssetShortlist(page);
   assert.deepEqual(errors, []);
   assert.deepEqual(apiRequests, [], 'static build must make no backend API requests');
-  console.log('PASS: room click, pan, zoom, 2.5D, box selection, DXF preview and diff, planning, approval and lifecycle dashboard; zero browser errors or API calls');
+  console.log('PASS: room interactions, DXF workflow, planning and approvals, lifecycle dashboard, plus GeoJSON import, property filter, rectangle selection, detail disclosure, and selected-only GeoJSON/CSV export; zero browser errors or API calls');
 } finally {
   await browser.close();
 }

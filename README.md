@@ -42,6 +42,10 @@ Run `cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark
 
 Before the first deployment, a repository administrator must set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. After saving, rerun CI on `main` from the Actions tab. The GitHub Actions workflow publishes the frontend-only sandbox to GitHub Pages at `https://zhyzx35607.github.io/spatial-asset-hub/`. It supports browser DXF parsing, multi-revision diff, room allocation planning and demo workflow transitions without a running API. The LLM adapter remains optional and is enabled only with runtime configuration.
 
+## Asset map shortlist
+
+Open **空间资产地图与清单** in the app and load the included `frontend/src/data/demo-assets.geojson` sample, or import a GeoJSON FeatureCollection of point and polygon assets. Search a property, draw a rectangle on the offline map, and add matching records to the shortlist. Each result opens its imported properties, while the shortlist exports selected records as GeoJSON and a compact CSV index. No map tile service is required.
+
 ## 本地运行与部署
 
 - 后端：`cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
@@ -81,3 +85,7 @@ ASCII DXF 解析器展开闭合多段线、圆/圆弧离散采样和块插入，
 ## 静态离线沙盒
 
 首次部署前，仓库管理员须将 **Settings → Pages → Build and deployment → Source** 设置为 **GitHub Actions**，然后在 Actions 页重新运行 `main` 的 CI。GitHub Actions 将纯前端沙盒发布至 GitHub Pages，地址为 `https://zhyzx35607.github.io/spatial-asset-hub/`。无后端时可在浏览器解析 DXF、对比图纸版本、规划房间分配并演示审批状态流转。LLM 适配器为可选功能，仅在运行环境配置后启用。
+
+## 空间资产地图清单
+
+在应用中打开“空间资产地图与清单”，加载 `frontend/src/data/demo-assets.geojson` 示例，或导入点和面资产的 GeoJSON FeatureCollection。可按属性搜索、在离线地图上拖动绘制矩形并将匹配记录加入清单。结果卡片展示导入记录的属性，清单可导出所选记录的 GeoJSON 和精简 CSV 索引，无需在线地图瓦片服务。
