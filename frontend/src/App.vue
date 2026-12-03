@@ -7,6 +7,7 @@ import WorkflowCenter from './components/WorkflowCenter.vue'
 import OptimizerStudio from './components/OptimizerStudio.vue'
 import AnalyticsBoard from './components/AnalyticsBoard.vue'
 import MapShortlist from './components/MapShortlist.vue'
+import CheckoutCenter from './components/CheckoutCenter.vue'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
 import {
@@ -36,7 +37,7 @@ import type {
 } from './types/spatial'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const activeTab = ref<TabKey>('twin')
 const isLiveBackend = ref(false)
@@ -115,6 +116,18 @@ async function syncFromBackend() {
   } catch {
     isLiveBackend.value = false
     refreshOfflineDerived()
+  }
+}
+
+async function refreshRoomsAfterCheckout() {
+  if (!isLiveBackend.value) return
+  try {
+    rooms.value = await spatialApi.getRooms()
+    if (selectedRoom.value) {
+      selectedRoom.value = rooms.value.find((room) => room.id === selectedRoom.value?.id) ?? null
+    }
+  } catch (err) {
+    notify((err as Error).message || 'Could not refresh the asset catalog.', 'error')
   }
 }
 
@@ -486,6 +499,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         全生命周期审批工单中心 ({{ workflows.length }})
       </button>
       <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
+      <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'analytics' }" @click="activeTab = 'analytics'">折旧与维修 SLA</button>
@@ -534,6 +548,14 @@ async function handleInspectAudits(order: WorkflowOrder) {
 
       <MapShortlist v-else-if="activeTab === 'assets'" />
 
+      <CheckoutCenter
+        v-else-if="activeTab === 'checkout'"
+        :live="isLiveBackend"
+        :rooms="rooms"
+        :selected-room-id="selectedRoom?.id ?? null"
+        @select-room="(room) => (selectedRoom = room)"
+      />
+
       <OptimizerStudio v-else-if="activeTab === 'planning'" :rooms="rooms" :departments="departments" :live="isLiveBackend" :actor="currentActor" :role="currentRole" @created="(orders) => { workflows.unshift(...orders); refreshOfflineDerived(); activeTab = 'workflows' }" @notify="(message, error) => notify(message, error ? 'error' : 'info')" />
       <AnalyticsBoard v-else-if="activeTab === 'analytics'" :rooms="rooms" :live="isLiveBackend" />
       <QuotaDashboard
@@ -548,8 +570,10 @@ async function handleInspectAudits(order: WorkflowOrder) {
     <RoomDrawer
       :room="selectedRoom"
       :workflows="workflows"
+      :live="isLiveBackend"
       @close="selectedRoom = null"
       @quick-workflow="handleQuickWorkflow"
+      @checkout-updated="refreshRoomsAfterCheckout"
     />
   </div>
 </template>

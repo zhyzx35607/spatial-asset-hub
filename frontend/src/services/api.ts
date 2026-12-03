@@ -1,6 +1,11 @@
 import type {
   AuditLog,
   Building,
+  CheckoutAsset,
+  CheckoutAvailability,
+  CheckoutDetail,
+  CheckoutDueItem,
+  CheckoutLoan,
   DashboardOverview,
   Department,
   DxfParseResult,
@@ -43,6 +48,26 @@ export const spatialApi = {
   getWorkflows: () => requestJson<WorkflowOrder[]>('/api/workflows'),
   getWorkflowAudits: (orderId: number) =>
     requestJson<AuditLog[]>(`/api/workflows/${orderId}/audits`),
+  getCheckoutAssets: (availability: CheckoutAvailability | 'all' = 'all') =>
+    requestJson<CheckoutAsset[]>(`/api/checkout/assets?availability=${availability}`),
+  getCheckoutAsset: (roomId: number) =>
+    requestJson<CheckoutDetail>(`/api/checkout/assets/${roomId}`),
+  getDueCheckoutAssets: (view: 'overdue' | 'upcoming') =>
+    requestJson<CheckoutDueItem[]>(`/api/checkout/due?view=${view}`),
+  checkoutAsset: (roomId: number, payload: { borrower: string; due_date: string; handoff_note: string }) =>
+    requestJson<CheckoutLoan>(`/api/checkout/assets/${roomId}/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  returnCheckout: (loanId: number, return_note: string) =>
+    requestJson<CheckoutLoan>(`/api/checkout/loans/${loanId}/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ return_note }),
+    }),
+  checkoutReceiptUrl: (loanId: number) => `${API_BASE}/api/checkout/loans/${loanId}/receipt.html`,
+  currentLoansCsvUrl: () => `${API_BASE}/api/checkout/loans.csv`,
 
   createWorkflow: (
     payload: {

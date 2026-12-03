@@ -155,6 +155,10 @@ class RoomOut(BaseModel):
     centroid_x: float
     centroid_y: float
     version: int
+    availability: str = "available"
+    current_holder: Optional[str] = None
+    checkout_due_date: Optional[str] = None
+    due_status: Optional[str] = None
 
 
 class DepartmentQuotaItem(BaseModel):

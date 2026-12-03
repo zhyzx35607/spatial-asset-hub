@@ -26,6 +26,40 @@ export type WorkflowStatus =
 
 export type ColorMode = 'status' | 'department' | 'quota_heat' | 'ownership'
 
+export type CheckoutAvailability = 'available' | 'checked_out' | 'overdue' | 'upcoming'
+
+export interface CheckoutLoan {
+  id: number
+  room_id: number
+  borrower: string
+  due_date: string
+  handoff_note: string
+  checked_out_at: string
+  returned_at: string | null
+  return_note: string | null
+}
+
+export interface CheckoutAsset extends Room {
+  availability?: CheckoutAvailability
+  due_status?: 'overdue' | 'upcoming' | null
+  current_holder?: string | null
+  checkout_due_date?: string | null
+}
+
+export interface CheckoutDetail {
+  asset: CheckoutAsset
+  current_loan: CheckoutLoan | null
+  history: CheckoutLoan[]
+}
+
+export interface CheckoutDueItem extends CheckoutLoan {
+  loan_id: number
+  room_code: string
+  room_name: string
+  status: 'overdue' | 'upcoming'
+  overdue_days: number
+}
+
 export interface Building {
   id: number
   campus_id: number
@@ -87,6 +121,10 @@ export interface Room {
   centroid_x: number
   centroid_y: number
   version: number
+  availability?: CheckoutAvailability
+  due_status?: 'overdue' | 'upcoming' | null
+  current_holder?: string | null
+  checkout_due_date?: string | null
 }
 
 export interface DepartmentQuotaItem {

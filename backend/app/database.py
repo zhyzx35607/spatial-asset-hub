@@ -117,6 +117,22 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     diff_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS checkout_loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    borrower TEXT NOT NULL,
+    checked_out_at TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    handoff_note TEXT NOT NULL DEFAULT '',
+    returned_at TEXT,
+    return_note TEXT NOT NULL DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_one_active_per_room
+    ON checkout_loans(room_id) WHERE returned_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_checkout_due_date
+    ON checkout_loans(due_date) WHERE returned_at IS NULL;
 """
 
 

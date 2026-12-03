@@ -46,6 +46,19 @@ Before the first deployment, a repository administrator must set **Settings → 
 
 Open **空间资产地图与清单** in the app and load the included `frontend/src/data/demo-assets.geojson` sample, or import a GeoJSON FeatureCollection of point and polygon assets. Search a property, draw a rectangle on the offline map, and add matching records to the shortlist. Each result opens its imported properties, while the shortlist exports selected records as GeoJSON and a compact CSV index. No map tile service is required.
 
+## Asset checkout
+
+The **资产借还与到期** view uses the room ledger IDs as asset IDs. It shows availability, current holders, overdue and upcoming returns, and exports current loans as CSV. Open a room from the list or floorplan to check it out, record a return, review its history, or print a handoff receipt.
+
+For an end-to-end restart check, run the API against an isolated development database and use the two smoke phases below. Restart the API with the same database between the phases.
+
+```bash
+python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
+python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
+```
+
+Running the smoke command without `--phase` checks out development assets, verifies the due views and exports, then records a return in one pass.
+
 ## 本地运行与部署
 
 - 后端：`cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
@@ -89,3 +102,14 @@ ASCII DXF 解析器展开闭合多段线、圆/圆弧离散采样和块插入，
 ## 空间资产地图清单
 
 在应用中打开“空间资产地图与清单”，加载 `frontend/src/data/demo-assets.geojson` 示例，或导入点和面资产的 GeoJSON FeatureCollection。可按属性搜索、在离线地图上拖动绘制矩形并将匹配记录加入清单。结果卡片展示导入记录的属性，清单可导出所选记录的 GeoJSON 和精简 CSV 索引，无需在线地图瓦片服务。
+
+## 资产借还
+
+“资产借还与到期”使用空间台账中的房间 ID 作为资产 ID，展示可用状态、当前借用人、逾期和即将到期记录，并支持导出当前借用 CSV。从清单或楼层平面图打开房间后，可办理借出和归还、查看历史记录并打印交接凭证。
+
+端到端重启检查需将 API 指向独立开发数据库，并分两阶段运行以下命令。两阶段之间使用同一数据库重启 API。
+
+```bash
+python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
+python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
+```

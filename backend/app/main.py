@@ -24,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .analytics import capture_utilization
+from .checkout import register_checkout_routes, room_out
 
 from .database import db_session, init_schema, row_to_room_dict
 from .dxf_parser import parse_dxf_floorplan
@@ -209,17 +210,20 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
                 r.*,
                 f.building_id,
                 b.campus_id,
-                d.name AS department_name
+                d.name AS department_name,
+                l.borrower AS current_holder,
+                l.due_date AS checkout_due_date
             FROM rooms r
             JOIN floors f ON f.id = r.floor_id
             JOIN buildings b ON b.id = f.building_id
             LEFT JOIN departments d ON d.id = r.department_id
+            LEFT JOIN checkout_loans l ON l.room_id = r.id AND l.returned_at IS NULL
             {where_sql}
             ORDER BY r.room_code ASC
             """,
             params,
         ).fetchall()
-        return [RoomOut(**row_to_room_dict(r)) for r in rows]
+        return [RoomOut(**room_out(r)) for r in rows]
 
     @app.get("/api/rooms/{room_id}", response_model=RoomOut)
     def get_room(room_id: int, conn=Depends(get_db)) -> RoomOut:
@@ -229,18 +233,21 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
                 r.*,
                 f.building_id,
                 b.campus_id,
-                d.name AS department_name
+                d.name AS department_name,
+                l.borrower AS current_holder,
+                l.due_date AS checkout_due_date
             FROM rooms r
             JOIN floors f ON f.id = r.floor_id
             JOIN buildings b ON b.id = f.building_id
             LEFT JOIN departments d ON d.id = r.department_id
+            LEFT JOIN checkout_loans l ON l.room_id = r.id AND l.returned_at IS NULL
             WHERE r.id = ?
             """,
             (room_id,),
         ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail=f"Room {room_id} not found.")
-        return RoomOut(**row_to_room_dict(row))
+        return RoomOut(**room_out(row))
 
     @app.post("/api/dxf/parse", response_model=DxfParseResult)
     async def parse_dxf_upload(
@@ -716,6 +723,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
         )
 
     register_v2_routes(app, get_db, get_actor_context)
+    register_checkout_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")
