@@ -7,6 +7,7 @@ import argparse
 import json
 import math
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -16,6 +17,13 @@ from urllib.request import Request, urlopen
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_SELECTION = ROOT / "examples" / "asset_labels" / "example-selection.json"
 POINTS_PER_MM = 72 / 25.4
+
+
+@dataclass(frozen=True)
+class DecodedQr:
+    text: str
+    center_x_mm: float
+    center_y_mm: float
 
 
 def request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -32,6 +40,12 @@ def request_bytes(url: str, payload: dict[str, Any]) -> bytes:
         headers={"Content-Type": "application/json"},
     )
     with urlopen(request, timeout=30) as response:
+        if response.headers.get_content_type() != "application/pdf":
+            raise AssertionError(
+                f"PDF download returned {response.headers.get_content_type()}, expected application/pdf."
+            )
+        if "attachment" not in response.headers.get("Content-Disposition", ""):
+            raise AssertionError("PDF download did not use an attachment response.")
         return response.read()
 
 
@@ -42,7 +56,9 @@ def application_asset_url(base_url: str, asset_id: int) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), ""))
 
 
-def decode_pdf(pdf_bytes: bytes) -> tuple[list[list[str]], list[tuple[float, float]]]:
+def decode_pdf(
+    pdf_bytes: bytes,
+) -> tuple[list[list[DecodedQr]], list[tuple[float, float]], list[str]]:
     try:
         import pypdfium2 as pdfium
         import zxingcpp
@@ -53,11 +69,14 @@ def decode_pdf(pdf_bytes: bytes) -> tuple[list[list[str]], list[tuple[float, flo
         ) from exc
 
     document = pdfium.PdfDocument(pdf_bytes)
-    decoded_pages: list[list[str]] = []
+    decoded_pages: list[list[DecodedQr]] = []
     all_page_sizes: list[tuple[float, float]] = []
+    page_text: list[str] = []
     for page_index in range(len(document)):
         page = document.get_page(page_index)
-        all_page_sizes.append(page.get_size())
+        page_width, page_height = page.get_size()
+        all_page_sizes.append((page_width, page_height))
+        page_text.append(page.get_textpage().get_text_range())
         image = page.render(scale=4).to_pil()
         barcodes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
         positioned = []
@@ -71,10 +90,20 @@ def decode_pdf(pdf_bytes: bytes) -> tuple[list[list[str]], list[tuple[float, flo
             )
             center_x = sum(point.x for point in corners) / 4
             center_y = sum(point.y for point in corners) / 4
-            positioned.append((center_y, center_x, barcode.text))
+            positioned.append(
+                (
+                    center_y,
+                    center_x,
+                    DecodedQr(
+                        text=barcode.text,
+                        center_x_mm=center_x / image.width * page_width / POINTS_PER_MM,
+                        center_y_mm=center_y / image.height * page_height / POINTS_PER_MM,
+                    ),
+                )
+            )
         positioned.sort(key=lambda item: (item[0], item[1]))
-        decoded_pages.append([text for _y, _x, text in positioned])
-    return decoded_pages, all_page_sizes
+        decoded_pages.append([barcode for _y, _x, barcode in positioned])
+    return decoded_pages, all_page_sizes, page_text
 
 
 def assert_preview(
@@ -119,12 +148,53 @@ def assert_page_sizes(
 
 
 def assert_decoded_order(
-    decoded_pages: list[list[str]], labels: list[dict[str, Any]], name: str
+    decoded_pages: list[list[DecodedQr]], labels: list[dict[str, Any]], name: str
 ) -> None:
-    actual = [payload for page in decoded_pages for payload in page]
+    actual = [barcode.text for page in decoded_pages for barcode in page]
     expected = [label["asset_url"] for label in labels]
     if actual != expected:
         raise AssertionError(f"{name} QR order mismatch. Expected {expected}, decoded {actual}")
+
+
+def assert_readable_text(page_text: list[str], labels: list[dict[str, Any]], name: str) -> None:
+    text = "\n".join(page_text)
+    for label in labels:
+        for expected in (label["room_name"], label["room_code"], f"ID {label['id']}"):
+            if expected not in text:
+                raise AssertionError(f"{name} PDF text is missing readable label text {expected!r}.")
+
+
+def assert_sheet_positions(
+    decoded_pages: list[list[DecodedQr]],
+    labels: list[dict[str, Any]],
+    layout: dict[str, Any],
+    name: str,
+) -> None:
+    capacity = layout["labels_per_page"]
+    first_slot = layout["start_position"] - 1
+    for label_index, label in enumerate(labels):
+        slot = first_slot + label_index
+        page_index, slot_index = divmod(slot, capacity)
+        first_label_on_page = max(0, page_index * capacity - first_slot)
+        qr_index = label_index - first_label_on_page
+        barcode = decoded_pages[page_index][qr_index]
+        column = slot_index % layout["columns"]
+        row = slot_index // layout["columns"]
+        left = layout["margin_left_mm"] + column * (
+            layout["label_width_mm"] + layout["column_gap_mm"]
+        )
+        top = layout["margin_top_mm"] + row * (
+            layout["label_height_mm"] + layout["row_gap_mm"]
+        )
+        if not (
+            left <= barcode.center_x_mm <= left + layout["label_width_mm"]
+            and top <= barcode.center_y_mm <= top + layout["label_height_mm"]
+        ):
+            raise AssertionError(
+                f"{name} QR for asset {label['id']} is at "
+                f"({barcode.center_x_mm:.1f}, {barcode.center_y_mm:.1f}) mm, "
+                f"outside requested label position {slot_index + 1}."
+            )
 
 
 def main() -> int:
@@ -206,13 +276,16 @@ def main() -> int:
             pdf_bytes = request_bytes(f"{api_url}/api/asset-labels/pdf", payload)
             if not pdf_bytes.startswith(b"%PDF-"):
                 raise AssertionError(f"{layout}/{paper_size} export did not return a PDF.")
-            decoded_pages, page_sizes = decode_pdf(pdf_bytes)
+            decoded_pages, page_sizes, page_text = decode_pdf(pdf_bytes)
             if len(decoded_pages) != expected_pages:
                 raise AssertionError(
                     f"{layout}/{paper_size} PDF has {len(decoded_pages)} pages, expected {expected_pages}."
                 )
             assert_page_sizes(page_sizes, expected_size, f"{layout}/{paper_size}")
             assert_decoded_order(decoded_pages, labels, f"{layout}/{paper_size}")
+            assert_readable_text(page_text, labels, f"{layout}/{paper_size}")
+            if layout == "sheet":
+                assert_sheet_positions(decoded_pages, labels, layout_preview, f"{paper_size} sheet")
 
             if layout == "sheet" and paper_size == "a4":
                 a4_pdf = pdf_bytes
@@ -233,8 +306,9 @@ def main() -> int:
                 raise AssertionError(f"QR opened the wrong asset record for {page_url}.")
 
         print(
-            "PASS: exported and decoded A4, Letter, and small-label PDFs. "
-            f"The ordered labels {', '.join(room_codes)} link to their real records."
+            "PASS: A4, Letter, and 50 × 30 mm PDF downloads contain readable names/IDs; "
+            "decoded QR payloads match the requested sheet positions and open existing records. "
+            f"Labels: {', '.join(room_codes)}."
         )
         if args.output:
             print(f"A4 PDF saved to {saved_output}")
