@@ -47,4 +47,9 @@ export interface CatalogAsset {
   checkout_due_date?: string | null
   due_status?: 'overdue' | 'upcoming' | null
   current_loan_id?: number | null
+  floor_id?: number | null
+  floor_label?: string | null
+  building_id?: number | null
+  building_code?: string | null
+  building_name?: string | null
 }

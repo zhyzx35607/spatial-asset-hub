@@ -5,6 +5,9 @@ import type { CatalogAsset, RoomAudit, RoomAuditEntry, RoomAuditOutcome, RoomAud
 import type { Room } from '../types/spatial'
 
 const props = defineProps<{ live: boolean; rooms: Room[] }>()
+const emit = defineEmits<{
+  (event: 'locate-asset', assetId: string): void
+}>()
 
 const selectedRoomId = ref<number | null>(null)
 const assignedAssets = ref<CatalogAsset[]>([])
@@ -325,7 +328,10 @@ function goBack() {
                   <template v-if="asset.current_holder"> · {{ asset.current_holder }} · due {{ asset.checkout_due_date }}</template>
                 </span>
               </button>
-              <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
+              <div class="asset-result-actions">
+                <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
+                <button class="btn btn-outline" type="button" :data-testid="`locate-asset-${asset.asset_id}`" @click="emit('locate-asset', asset.asset_id)">Find on floor plan</button>
+              </div>
             </article>
           </div>
           <p v-if="selectedAsset && assetAlreadyRecorded(selectedAsset.asset_id)" class="muted-text">{{ selectedAsset.asset_id }} is already on this checklist.</p>
@@ -396,8 +402,9 @@ function goBack() {
 .audit-search-row input { min-width: 0; flex: 1; }
 .asset-search-results { display: grid; gap: 7px; margin-top: 10px; }
 .asset-search-result { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: white; }
-.asset-result-select { display: grid; gap: 3px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.asset-result-select { display: grid; flex: 1; min-width: 0; gap: 3px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .asset-result-select span { color: var(--muted); font-size: 12px; }
+.asset-result-actions { display: flex; flex: 0 0 auto; gap: 6px; }
 .asset-search-result.selected { border-color: var(--primary); }
 .asset-loan-status { font-weight: 700; color: #166534; }
 .asset-loan-status.loan-checked_out, .asset-loan-status.loan-upcoming { color: #92400e; }
@@ -411,7 +418,8 @@ function goBack() {
 
 @media (max-width: 640px) {
   .audit-start-controls, .audit-heading, .audit-list-item, .asset-search-result { align-items: stretch; flex-direction: column; }
-  .audit-start-controls .btn, .audit-heading > .btn, .audit-list-item .btn, .asset-search-result > .btn { width: 100%; min-height: 42px; }
+  .audit-start-controls .btn, .audit-heading > .btn, .audit-list-item .btn, .asset-result-actions .btn { width: 100%; min-height: 42px; }
+  .asset-result-actions { width: 100%; }
   .audit-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .audit-discrepancy { grid-template-columns: 1fr; }
   .audit-discrepancy a { min-height: 38px; display: inline-flex; align-items: center; }

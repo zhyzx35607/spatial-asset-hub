@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS floorplans (
 CREATE TABLE IF NOT EXISTS floorplan_pins (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     floorplan_id INTEGER NOT NULL REFERENCES floorplans(id) ON DELETE CASCADE,
-    asset_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     x REAL NOT NULL CHECK (x >= 0 AND x <= 1),
     y REAL NOT NULL CHECK (y >= 0 AND y <= 1),
     UNIQUE(floorplan_id, asset_id)
@@ -214,6 +214,35 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    pin_columns = {
+        str(row["name"]): str(row["type"]).upper()
+        for row in conn.execute("PRAGMA table_info(floorplan_pins)")
+    }
+    if pin_columns.get("asset_id") != "TEXT":
+        # Keep every old room-level pin readable. Copy only rows whose room has one
+        # catalog asset, since that is the only safe room-to-equipment association.
+        conn.execute("ALTER TABLE floorplan_pins RENAME TO floorplan_room_pins")
+        conn.execute(
+            "ALTER TABLE floorplan_room_pins RENAME COLUMN asset_id TO room_id"
+        )
+        conn.execute(
+            """CREATE TABLE floorplan_pins (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   floorplan_id INTEGER NOT NULL REFERENCES floorplans(id) ON DELETE CASCADE,
+                   asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+                   x REAL NOT NULL CHECK (x >= 0 AND x <= 1),
+                   y REAL NOT NULL CHECK (y >= 0 AND y <= 1),
+                   UNIQUE(floorplan_id, asset_id)
+               )"""
+        )
+        conn.execute(
+            """INSERT INTO floorplan_pins (floorplan_id, asset_id, x, y)
+               SELECT legacy.floorplan_id, assets.asset_id, legacy.x, legacy.y
+               FROM floorplan_room_pins AS legacy
+               JOIN room_assets AS assets ON assets.assigned_room_id = legacy.room_id
+               GROUP BY legacy.id
+               HAVING COUNT(*) = 1"""
+        )
     conn.commit()
 
 
