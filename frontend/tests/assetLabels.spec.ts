@@ -1,6 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import AssetLabelPrinter from '../src/components/AssetLabelPrinter.vue'
+import CheckoutCenter from '../src/components/CheckoutCenter.vue'
+import RoomDrawer from '../src/components/RoomDrawer.vue'
 import { spatialApi } from '../src/services/api'
 import { DEMO_ROOMS } from '../src/data/demoFallback'
 import type { AssetLabelPreview } from '../src/types/spatial'
@@ -9,6 +11,9 @@ vi.mock('../src/services/api', () => ({
   spatialApi: {
     previewAssetLabels: vi.fn(),
     downloadAssetLabelsPdf: vi.fn(),
+    getCheckoutAssets: vi.fn(),
+    getCheckoutAsset: vi.fn(),
+    currentLoansCsvUrl: vi.fn(() => '/api/checkout/loans.csv'),
   },
 }))
 
@@ -52,7 +57,46 @@ describe('asset label printer', () => {
       layout: 'sheet',
       paper_size: 'a4',
     }))
+    expect(wrapper.get('label.label-field-wide').text()).toContain('Application base URL')
+    expect((wrapper.get('input[type="url"]').element as HTMLInputElement).value).toBeTruthy()
     expect(wrapper.findAll('.label-preview-item:not(.empty)')).toHaveLength(3)
+    for (const asset of assets) {
+      expect(wrapper.text()).toContain(asset.room_name)
+      expect(wrapper.text()).toContain(asset.room_code)
+      expect(wrapper.text()).toContain(`ID ${asset.id}`)
+    }
+    expect(wrapper.text()).toContain('First label position')
+    expect(wrapper.get('[data-testid="download-asset-label-pdf"]').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('opens the printer from selected assets and an individual asset drawer', async () => {
+    const assets = ['A105', 'A102'].map(
+      (code) => DEMO_ROOMS.find((room) => room.room_code === code)!,
+    )
+    vi.mocked(spatialApi.getCheckoutAssets).mockResolvedValue(assets)
+    vi.mocked(spatialApi.getCheckoutAsset).mockResolvedValue({
+      asset: assets[0],
+      current_loan: null,
+      history: [],
+    })
+
+    const checkout = mount(CheckoutCenter, {
+      props: { live: true, rooms: assets, selectedRoomId: null },
+    })
+    await flushPromises()
+    await checkout.get('[aria-label="Select A105 for label printing"]').setValue(true)
+    await checkout.get('[data-testid="print-selected-asset-labels"]').trigger('click')
+    expect(checkout.emitted('print-labels')).toEqual([[[assets[0].id]]])
+    checkout.unmount()
+
+    const drawer = mount(RoomDrawer, {
+      props: { room: assets[0], workflows: [], live: true },
+    })
+    await flushPromises()
+    await drawer.get('.asset-label-action button').trigger('click')
+    expect(drawer.emitted('print-label')).toEqual([[assets[0]]])
+    drawer.unmount()
+  })
+
 })
