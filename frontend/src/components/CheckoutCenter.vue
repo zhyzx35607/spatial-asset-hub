@@ -19,6 +19,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'select-room', room: Room): void
   (event: 'locate-asset', assetId: number): void
+  (event: 'print-labels', assetIds: number[]): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
@@ -35,6 +36,7 @@ const filter = ref<CatalogFilter>('all')
 const search = ref('')
 const assets = ref<EquipmentCheckoutAsset[]>([])
 const selectedAssetId = ref<string | null>(null)
+const selectedLabelRoomIds = ref<number[]>([])
 const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
 const loading = ref(false)
 const detailLoading = ref(false)
@@ -60,6 +62,11 @@ const visibleAssets = computed(() => {
     ].some((value) => String(value ?? '').toLocaleLowerCase().includes(query)),
   )
 })
+
+const visibleLabelRoomIds = computed(() => [...new Set(visibleAssets.value.flatMap((asset) => {
+  if (asset.assigned_room_id === null || !props.rooms.some((room) => room.id === asset.assigned_room_id)) return []
+  return [asset.assigned_room_id]
+}))])
 
 watch(() => [props.live, filter.value] as const, () => void loadAssets(), { immediate: true })
 watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
@@ -263,6 +270,16 @@ function selectRoom(asset: EquipmentCheckoutAsset) {
 function locateRoom(asset: EquipmentCheckoutAsset) {
   if (asset.assigned_room_id !== null) emit('locate-asset', asset.assigned_room_id)
 }
+
+function toggleLabelRoom(roomId: number) {
+  selectedLabelRoomIds.value = selectedLabelRoomIds.value.includes(roomId)
+    ? selectedLabelRoomIds.value.filter((id) => id !== roomId)
+    : [...selectedLabelRoomIds.value, roomId]
+}
+
+function selectVisibleLabelRooms() {
+  selectedLabelRoomIds.value = [...new Set([...selectedLabelRoomIds.value, ...visibleLabelRoomIds.value])]
+}
 </script>
 
 <template>
@@ -290,6 +307,13 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
       <input v-model="search" class="input-text checkout-search" type="search" aria-label="Search equipment" placeholder="Search ID, name, type, room, or borrower">
     </div>
 
+    <div class="checkout-label-actions">
+      <span>{{ selectedLabelRoomIds.length }} selected for labels</span>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleLabelRoomIds.length" @click="selectVisibleLabelRooms">Select visible</button>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedLabelRoomIds.length" @click="selectedLabelRoomIds = []">Clear selection</button>
+      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedLabelRoomIds.length" @click="emit('print-labels', [...selectedLabelRoomIds])">Print labels</button>
+    </div>
+
     <p v-if="!live" class="checkout-offline">Connect the live backend to check out catalogued equipment.</p>
     <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     <div v-if="loading" class="empty-tip">Loading equipment…</div>
@@ -298,6 +322,7 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
       <table class="data-table checkout-table">
         <thead>
           <tr>
+            <th><span class="sr-only">Select for label printing</span></th>
             <th>Equipment</th>
             <th>Availability</th>
             <th>Current borrower</th>
@@ -309,6 +334,15 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
         <tbody>
           <template v-for="asset in visibleAssets" :key="asset.asset_id">
             <tr :class="{ 'checkout-selected': selectedAssetId === asset.asset_id || (asset.assigned_room_id !== null && selectedRoomId === asset.assigned_room_id) }">
+              <td>
+                <input
+                  v-if="asset.assigned_room_id !== null && rooms.some((room) => room.id === asset.assigned_room_id)"
+                  type="checkbox"
+                  :checked="selectedLabelRoomIds.includes(asset.assigned_room_id)"
+                  :aria-label="`Select ${asset.assigned_room_code} for label printing`"
+                  @change="toggleLabelRoom(asset.assigned_room_id)"
+                >
+              </td>
               <td>
                 <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)" target="_blank" rel="noopener">{{ asset.name }}</a>
                 <div class="muted-text">{{ asset.asset_id }} · {{ asset.asset_type }}<span v-if="asset.serial_number"> · {{ asset.serial_number }}</span></div>
@@ -326,7 +360,7 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
               </td>
             </tr>
             <tr v-if="selectedAssetId === asset.asset_id" class="checkout-detail-row">
-              <td colspan="6">
+              <td colspan="7">
                 <div v-if="detailLoading" class="empty-tip">Loading loan history…</div>
                 <div v-else-if="selectedDetail" class="equipment-detail">
                   <div class="equipment-detail-heading">
@@ -411,6 +445,34 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
 
 .checkout-search {
   min-width: min(300px, 100%);
+}
+
+.checkout-label-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.checkout-label-actions span {
+  margin-right: auto;
+}
+
+.checkout-table input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
 }
 
 .checkout-offline,
@@ -567,6 +629,10 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
 
   .checkout-search {
     width: 100%;
+  }
+
+  .checkout-label-actions {
+    flex-wrap: wrap;
   }
 
   .checkout-form {
