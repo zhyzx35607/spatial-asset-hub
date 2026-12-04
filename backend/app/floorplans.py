@@ -1,12 +1,12 @@
-"""Floor-plan image and existing-room pin routes."""
+"""Floor-plan image and existing-equipment pin routes."""
 
 import sqlite3
 from pathlib import PurePath
+from urllib.parse import quote
 
 from fastapi import Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
@@ -18,7 +18,7 @@ class PinPosition(BaseModel):
 
 
 class PinCreate(PinPosition):
-    asset_id: int = Field(gt=0)
+    asset_id: str = Field(min_length=1, max_length=100)
 
 
 def _pin_rows(conn, floorplan_id: int) -> list[dict]:
@@ -26,28 +26,45 @@ def _pin_rows(conn, floorplan_id: int) -> list[dict]:
         """
         SELECT
             p.id, p.asset_id, p.x, p.y,
-            r.room_code, r.room_name, r.floor_id,
-            f.floor_label, b.id AS building_id, b.code AS building_code,
+            p.floorplan_id, a.name, a.asset_type, a.serial_number,
+            a.assigned_room_id, r.room_code AS assigned_room_code,
+            r.room_name AS assigned_room_name,
+            fp.floor_id, f.floor_label, b.id AS building_id, b.code AS building_code,
             b.name AS building_name
         FROM floorplan_pins p
-        JOIN rooms r ON r.id = p.asset_id
-        JOIN floors f ON f.id = r.floor_id
+        JOIN room_assets a ON a.asset_id = p.asset_id
+        JOIN floorplans fp ON fp.id = p.floorplan_id
+        JOIN floors f ON f.id = fp.floor_id
         JOIN buildings b ON b.id = f.building_id
+        LEFT JOIN rooms r ON r.id = a.assigned_room_id
         WHERE p.floorplan_id = ?
-        ORDER BY r.room_code
+        ORDER BY a.asset_id
         """,
         (floorplan_id,),
     ).fetchall()
     return [
         {
             "id": int(row["id"]),
-            "asset_id": int(row["asset_id"]),
+            "floorplan_id": int(row["floorplan_id"]),
+            "asset_id": str(row["asset_id"]),
             "x": float(row["x"]),
             "y": float(row["y"]),
             "asset": {
-                "id": int(row["asset_id"]),
-                "room_code": str(row["room_code"]),
-                "room_name": str(row["room_name"]),
+                "id": str(row["asset_id"]),
+                "asset_id": str(row["asset_id"]),
+                "name": str(row["name"]),
+                "asset_type": str(row["asset_type"]),
+                "serial_number": str(row["serial_number"]),
+                "asset_url": f"/assets/{quote(str(row['asset_id']), safe='')}",
+                "assigned_room_id": int(row["assigned_room_id"])
+                if row["assigned_room_id"] is not None
+                else None,
+                "assigned_room_code": str(row["assigned_room_code"])
+                if row["assigned_room_code"] is not None
+                else None,
+                "assigned_room_name": str(row["assigned_room_name"])
+                if row["assigned_room_name"] is not None
+                else None,
                 "floor_id": int(row["floor_id"]),
                 "floor_label": str(row["floor_label"]),
                 "building_id": int(row["building_id"]),
@@ -150,11 +167,15 @@ def register_floorplan_routes(app, get_db):
         if floorplan is None:
             raise HTTPException(404, "Upload a floor plan before placing pins.")
         asset = conn.execute(
-            "SELECT floor_id FROM rooms WHERE id = ?", (request.asset_id,)
+            """SELECT r.floor_id
+               FROM room_assets a
+               LEFT JOIN rooms r ON r.id = a.assigned_room_id
+               WHERE a.asset_id = ?""",
+            (request.asset_id,),
         ).fetchone()
         if asset is None:
             raise HTTPException(404, "Asset does not exist.")
-        if int(asset["floor_id"]) != floor_id:
+        if asset["floor_id"] is not None and int(asset["floor_id"]) != floor_id:
             raise HTTPException(422, "Choose an asset assigned to this floor.")
         try:
             cursor = conn.execute(

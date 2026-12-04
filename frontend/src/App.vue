@@ -67,7 +67,7 @@ const labelPrinterOpen = ref(false)
 const labelAssets = ref<Room[]>([])
 const deepLinkAssetId = Number(pageQuery.get('asset_id'))
 let deepLinkHandled = false
-const floorplanTargetAssetId = ref<number | null>(null)
+const floorplanTargetAssetId = ref<string | null>(null)
 const colorMode = ref<ColorMode>('status')
 const dxfPreview = ref<DxfParseResult | null>(null)
 const dxfDiffPreview = ref<ReturnType<typeof compareDrawings> | null>(null)
@@ -189,6 +189,8 @@ function handleSelectBuilding(buildingId: number) {
 
 function handleSelectFloor(floorId: number) {
   selectedFloorId.value = floorId
+  const floor = floors.value.find((item) => item.id === floorId)
+  if (floor) selectedBuildingId.value = floor.building_id
   selectedRoom.value = null
 }
 
@@ -198,6 +200,12 @@ function handleLocateOnFloorplan(assetId: number) {
     selectedBuildingId.value = room.building_id
     selectedFloorId.value = room.floor_id
   }
+  floorplanTargetAssetId.value = null
+  selectedRoom.value = null
+  activeTab.value = 'floorplans'
+}
+
+function handleLocateCatalogAsset(assetId: string) {
   floorplanTargetAssetId.value = assetId
   selectedRoom.value = null
   activeTab.value = 'floorplans'
@@ -620,6 +628,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         v-else-if="activeTab === 'room-audit'"
         :live="isLiveBackend"
         :rooms="rooms"
+        @locate-asset="handleLocateCatalogAsset"
       />
 
       <FloorplanLocator
@@ -630,7 +639,6 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :selected-floor-id="selectedFloorId"
         :initial-asset-id="floorplanTargetAssetId"
         @select-floor="handleSelectFloor"
-        @select-room="(room) => (selectedRoom = room)"
       />
 
       <OptimizerStudio v-else-if="activeTab === 'planning'" :rooms="rooms" :departments="departments" :live="isLiveBackend" :actor="currentActor" :role="currentRole" @created="(orders) => { workflows.unshift(...orders); refreshOfflineDerived(); activeTab = 'workflows' }" @notify="(message, error) => notify(message, error ? 'error' : 'info')" />

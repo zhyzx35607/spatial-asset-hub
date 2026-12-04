@@ -158,10 +158,25 @@ export interface Floor {
 export interface FloorplanPin {
   id: number
   floorplan_id: number
-  asset_id: number
+  asset_id: string
   x: number
   y: number
-  asset?: Pick<Room, 'id' | 'room_code' | 'room_name' | 'floor_id'>
+  asset?: {
+    id?: string
+    asset_id: string
+    name: string
+    asset_type: string
+    serial_number: string | null
+    asset_url?: string
+    assigned_room_id: number | null
+    assigned_room_code: string | null
+    assigned_room_name: string | null
+    floor_id?: number | null
+    floor_label?: string | null
+    building_id?: number | null
+    building_code?: string | null
+    building_name?: string | null
+  }
 }
 
 export interface FloorplanRecord {

@@ -83,7 +83,7 @@ export const spatialApi = {
       body,
     })
   },
-  addFloorplanPin: (floorId: number, payload: { asset_id: number; x: number; y: number }) =>
+  addFloorplanPin: (floorId: number, payload: { asset_id: string; x: number; y: number }) =>
     requestJson<FloorplanPin>(`/api/floors/${floorId}/floorplan/pins`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
