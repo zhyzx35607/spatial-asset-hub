@@ -235,7 +235,7 @@ def register_room_audit_routes(app, get_db) -> None:
             values["checkout"] = ""
         page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asset details · {values['asset_id']}</title>
+<title>Asset details · {values['asset_id']}</title><link rel="icon" href="data:,">
 <style>
 body {{ margin: 0; padding: 24px 16px; color: #172033; background: #f8fafc; font: 16px/1.5 system-ui, sans-serif; }}
 main {{ max-width: 620px; margin: 0 auto; padding: 22px; border: 1px solid #dbe3ee; border-radius: 12px; background: #fff; }}
