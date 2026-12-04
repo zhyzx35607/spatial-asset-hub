@@ -11,9 +11,10 @@ vi.mock('../src/services/api', () => ({
   spatialApi: {
     previewAssetLabels: vi.fn(),
     downloadAssetLabelsPdf: vi.fn(),
-    getCheckoutAssets: vi.fn(),
+    getEquipmentCheckoutAssets: vi.fn(),
+    equipmentCurrentLoansCsvUrl: vi.fn(() => '/api/equipment-checkout/loans.csv'),
+    equipmentAssetDetailUrl: vi.fn((assetId: string) => `/assets/${assetId}`),
     getCheckoutAsset: vi.fn(),
-    currentLoansCsvUrl: vi.fn(() => '/api/checkout/loans.csv'),
   },
 }))
 
@@ -74,7 +75,20 @@ describe('asset label printer', () => {
     const assets = ['A105', 'A102'].map(
       (code) => DEMO_ROOMS.find((room) => room.room_code === code)!,
     )
-    vi.mocked(spatialApi.getCheckoutAssets).mockResolvedValue(assets)
+    vi.mocked(spatialApi.getEquipmentCheckoutAssets).mockResolvedValue(assets.map((room) => ({
+      asset_id: `EQ-${room.room_code}`,
+      name: room.room_name,
+      asset_type: 'Room equipment',
+      serial_number: '',
+      assigned_room_id: room.id,
+      assigned_room_code: room.room_code,
+      assigned_room_name: room.room_name,
+      availability: 'available' as const,
+      due_status: null,
+      current_holder: null,
+      checkout_due_date: null,
+      current_loan_id: null,
+    })))
     vi.mocked(spatialApi.getCheckoutAsset).mockResolvedValue({
       asset: assets[0],
       current_loan: null,

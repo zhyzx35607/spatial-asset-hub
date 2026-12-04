@@ -154,6 +154,12 @@ function handlePrintSingleLabel(room: Room) {
   labelPrinterOpen.value = true
 }
 
+function handlePrintSelectedLabels(assetIds: number[]) {
+  const roomById = new Map(rooms.value.map((room) => [room.id, room]))
+  labelAssets.value = assetIds.map((id) => roomById.get(id)).filter((room): room is Room => Boolean(room))
+  if (labelAssets.value.length) labelPrinterOpen.value = true
+}
+
 async function refreshRoomsAfterCheckout() {
   if (!isLiveBackend.value) return
   try {
@@ -607,6 +613,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :initial-asset-id="deepLinkEquipmentAssetId"
         @select-room="(room) => (selectedRoom = room)"
         @locate-asset="handleLocateOnFloorplan"
+        @print-labels="handlePrintSelectedLabels"
       />
 
       <RoomAuditCenter

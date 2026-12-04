@@ -43,6 +43,7 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert search_result["current_holder"] == "Morgan Lee"
     asset_page = client.get(f"/assets/{asset_id}").text
     assert "Morgan Lee" in asset_page
+    assert "Overdue" in asset_page
     assert f"/api/equipment-checkout/loans/{loan['id']}/receipt.html" in asset_page
     overdue = client.get("/api/equipment-checkout/assets?availability=overdue").json()
     assert [asset["asset_id"] for asset in overdue] == [asset_id]
