@@ -1,0 +1,221 @@
+"""Asset label preview and PDF export routes."""
+
+from __future__ import annotations
+
+import io
+import sqlite3
+from typing import Literal
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import qrcode
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+from qrcode.image.svg import SvgPathImage
+from reportlab.lib.colors import black, white
+from reportlab.lib.pagesizes import A4, letter
+from reportlab.lib.units import mm
+from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.pdfgen import canvas
+
+pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+
+
+class LabelRequest(BaseModel):
+    asset_ids: list[int] = Field(min_length=1, max_length=500)
+    base_url: str = Field(min_length=1, max_length=2048)
+    layout: Literal["small", "sheet"] = "sheet"
+    paper_size: Literal["a4", "letter"] = "a4"
+    start_position: int = Field(default=1, ge=1, le=30)
+
+
+def _asset_url(base_url: str, asset_id: int) -> str:
+    parsed = urlsplit(base_url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+        raise HTTPException(422, "Application base URL must be an http or https URL without credentials.")
+    query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if key != "asset_id"]
+    query.append(("asset_id", str(asset_id)))
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
+
+
+def _qr_svg(payload: str) -> str:
+    code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=4, border=2)
+    code.add_data(payload)
+    code.make(fit=True)
+    image = code.make_image(image_factory=SvgPathImage)
+    return image.to_string(encoding="unicode")
+
+
+def _load_labels(conn: sqlite3.Connection, req: LabelRequest) -> list[dict[str, object]]:
+    if len(set(req.asset_ids)) != len(req.asset_ids):
+        raise HTTPException(422, "Each asset ID may appear only once.")
+    placeholders = ",".join("?" for _ in req.asset_ids)
+    rows = conn.execute(
+        f"SELECT id, room_code, room_name FROM rooms WHERE id IN ({placeholders})",
+        req.asset_ids,
+    ).fetchall()
+    records = {int(row["id"]): row for row in rows}
+    missing = [asset_id for asset_id in req.asset_ids if asset_id not in records]
+    if missing:
+        raise HTTPException(404, f"Asset records not found: {', '.join(map(str, missing))}.")
+
+    return [
+        {
+            "id": asset_id,
+            "room_code": records[asset_id]["room_code"],
+            "room_name": records[asset_id]["room_name"],
+            "asset_url": _asset_url(req.base_url, asset_id),
+            "qr_svg": _qr_svg(_asset_url(req.base_url, asset_id)),
+        }
+        for asset_id in req.asset_ids
+    ]
+
+
+def _layout(req: LabelRequest) -> dict[str, object]:
+    if req.layout == "small":
+        return {
+            "layout": "small",
+            "paper_size": "label",
+            "page_width_mm": 50,
+            "page_height_mm": 30,
+            "label_width_mm": 50,
+            "label_height_mm": 30,
+            "column_gap_mm": 0,
+            "row_gap_mm": 0,
+            "margin_left_mm": 0,
+            "margin_top_mm": 0,
+            "columns": 1,
+            "rows": 1,
+            "labels_per_page": 1,
+            "start_position": 1,
+        }
+    if req.paper_size == "a4":
+        columns, rows = 3, 9
+        label_width, label_height = 63.5, 29.7
+        column_gap, row_gap = 2.5, 3.1
+    else:
+        columns, rows = 3, 10
+        label_width, label_height = 66.675, 25.4
+        column_gap, row_gap = 3.175, 2.54
+    labels_per_page = columns * rows
+    if req.start_position > labels_per_page:
+        raise HTTPException(422, f"Start position must be from 1 to {labels_per_page} for {req.paper_size.upper()} sheets.")
+    page_width, page_height = (210, 297) if req.paper_size == "a4" else (215.9, 279.4)
+    grid_width = columns * label_width + (columns - 1) * column_gap
+    grid_height = rows * label_height + (rows - 1) * row_gap
+    return {
+        "layout": "sheet",
+        "paper_size": req.paper_size,
+        "page_width_mm": page_width,
+        "page_height_mm": page_height,
+        "label_width_mm": label_width,
+        "label_height_mm": label_height,
+        "column_gap_mm": column_gap,
+        "row_gap_mm": row_gap,
+        "margin_left_mm": (page_width - grid_width) / 2,
+        "margin_top_mm": (page_height - grid_height) / 2,
+        "columns": columns,
+        "rows": rows,
+        "labels_per_page": labels_per_page,
+        "start_position": req.start_position,
+    }
+
+
+def _draw_label(pdf: canvas.Canvas, label: dict[str, object], x: float, y: float, width: float, height: float) -> None:
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=1, border=2)
+    qr.add_data(str(label["asset_url"]))
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    module_size = min(20 * mm / len(matrix), height - 6 * mm)
+    qr_size = module_size * len(matrix)
+    qr_x = x + 3 * mm
+    qr_y = y + (height - qr_size) / 2
+    pdf.setFillColor(white)
+    pdf.rect(qr_x, qr_y, qr_size, qr_size, stroke=0, fill=1)
+    pdf.setFillColor(black)
+    for row_index, row in enumerate(matrix):
+        for column_index, is_dark in enumerate(row):
+            if is_dark:
+                pdf.rect(
+                    qr_x + column_index * module_size,
+                    qr_y + (len(matrix) - row_index - 1) * module_size,
+                    module_size,
+                    module_size,
+                    stroke=0,
+                    fill=1,
+                )
+    text_x = qr_x + qr_size + 2.5 * mm
+    text_width = x + width - text_x - 2.5 * mm
+    pdf.setFillColor(black)
+    font_size = 8.5 if height > 30 * mm else 6.5
+    pdf.setFont("STSong-Light", font_size)
+    name_lines = simpleSplit(str(label["room_name"]), "STSong-Light", font_size, text_width)
+    line_y = y + height - 7 * mm
+    for line in name_lines[:2]:
+        pdf.drawString(text_x, line_y, line)
+        line_y -= (font_size + 1) * 0.42 * mm
+    pdf.setFont("STSong-Light", 8 if height > 30 * mm else 6.5)
+    pdf.drawString(text_x, max(y + 5 * mm, line_y - 1.2 * mm), f"ID {label['id']} · {label['room_code']}")
+
+
+def _create_pdf(labels: list[dict[str, object]], req: LabelRequest, layout: dict[str, object]) -> bytes:
+    output = io.BytesIO()
+    if req.layout == "small":
+        page_size = (50 * mm, 30 * mm)
+        pdf = canvas.Canvas(output, pagesize=page_size)
+        for label in labels:
+            _draw_label(pdf, label, 0, 0, *page_size)
+            pdf.showPage()
+        pdf.save()
+        return output.getvalue()
+
+    page_size = A4 if req.paper_size == "a4" else letter
+    page_width, page_height = page_size
+    columns = int(layout["columns"])
+    rows = int(layout["rows"])
+    if req.paper_size == "a4":
+        label_width, label_height, horizontal_gap, vertical_gap = 63.5 * mm, 29.7 * mm, 2.5 * mm, 3.1 * mm
+    else:
+        label_width, label_height, horizontal_gap, vertical_gap = 66.675 * mm, 25.4 * mm, 3.175 * mm, 2.54 * mm
+    grid_width = columns * label_width + (columns - 1) * horizontal_gap
+    grid_height = rows * label_height + (rows - 1) * vertical_gap
+    left = (page_width - grid_width) / 2
+    top = (page_height - grid_height) / 2
+    pdf = canvas.Canvas(output, pagesize=page_size)
+
+    slot = int(req.start_position) - 1
+    for label in labels:
+        if slot == columns * rows:
+            pdf.showPage()
+            slot = 0
+        col = slot % columns
+        row = slot // columns
+        x = left + col * (label_width + horizontal_gap)
+        y = page_height - top - label_height - row * (label_height + vertical_gap)
+        _draw_label(pdf, label, x, y, label_width, label_height)
+        slot += 1
+    pdf.save()
+    return output.getvalue()
+
+
+def register_asset_label_routes(app: FastAPI, get_db):
+    @app.post("/api/asset-labels/preview", tags=["Asset labels"])
+    def preview_asset_labels(req: LabelRequest, conn=Depends(get_db)):
+        labels = _load_labels(conn, req)
+        layout = _layout(req)
+        pages = len(labels) if req.layout == "small" else (req.start_position - 1 + len(labels) + layout["labels_per_page"] - 1) // layout["labels_per_page"]
+        return {**layout, "pages": pages, "labels": labels}
+
+    @app.post("/api/asset-labels/pdf", tags=["Asset labels"], response_class=Response)
+    def download_asset_labels(req: LabelRequest, conn=Depends(get_db)):
+        labels = _load_labels(conn, req)
+        layout = _layout(req)
+        data = _create_pdf(labels, req, layout)
+        filename = f"asset-labels-{req.layout}-{req.paper_size}.pdf"
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )

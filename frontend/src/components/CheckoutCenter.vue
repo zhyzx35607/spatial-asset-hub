@@ -12,6 +12,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'select-room', room: Room): void
   (event: 'locate-asset', assetId: number): void
+  (event: 'print-labels', assetIds: number[]): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
@@ -38,6 +39,7 @@ const assets = ref<CheckoutAsset[]>([])
 const dueItems = ref<CheckoutDueItem[]>([])
 const loading = ref(false)
 const error = ref('')
+const selectedAssetIds = ref<number[]>([])
 
 const catalogRows = computed<CheckoutCatalogRow[]>(() => {
   if (filter.value === 'overdue' || filter.value === 'upcoming') {
@@ -111,6 +113,17 @@ function selectAsset(asset: { id: number }) {
   const room = props.rooms.find((item) => item.id === asset.id)
   if (room) emit('select-room', room)
 }
+
+function toggleSelectedAsset(assetId: number) {
+  selectedAssetIds.value = selectedAssetIds.value.includes(assetId)
+    ? selectedAssetIds.value.filter((id) => id !== assetId)
+    : [...selectedAssetIds.value, assetId]
+}
+
+function selectVisibleAssets() {
+  const visibleIds = visibleAssets.value.map((asset) => asset.id)
+  selectedAssetIds.value = [...new Set([...selectedAssetIds.value, ...visibleIds])]
+}
 </script>
 
 <template>
@@ -138,6 +151,13 @@ function selectAsset(asset: { id: number }) {
       <input v-model="search" class="input-text checkout-search" type="search" aria-label="Search assets" placeholder="Search name, code, or holder">
     </div>
 
+    <div class="checkout-label-actions">
+      <span>{{ selectedAssetIds.length }} selected</span>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="selectVisibleAssets">Select visible</button>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedAssetIds.length" @click="selectedAssetIds = []">Clear selection</button>
+      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', [...selectedAssetIds])">Print labels</button>
+    </div>
+
     <p v-if="!live" class="checkout-offline">Checkout records are available when the live backend is connected. Demo assets are read-only.</p>
     <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     <div v-if="loading" class="empty-tip">Loading assets…</div>
@@ -146,6 +166,7 @@ function selectAsset(asset: { id: number }) {
       <table class="data-table checkout-table">
         <thead>
           <tr>
+            <th><span class="sr-only">Select for label printing</span></th>
             <th>Asset</th>
             <th>Availability</th>
             <th>Current holder</th>
@@ -155,6 +176,14 @@ function selectAsset(asset: { id: number }) {
         </thead>
         <tbody>
           <tr v-for="asset in visibleAssets" :key="asset.id" :class="{ 'checkout-selected': selectedRoomId === asset.id }">
+            <td>
+              <input
+                type="checkbox"
+                :checked="selectedAssetIds.includes(asset.id)"
+                :aria-label="`Select ${asset.room_code} for label printing`"
+                @change="toggleSelectedAsset(asset.id)"
+              >
+            </td>
             <td>
               <strong>{{ asset.room_code }} · {{ asset.room_name }}</strong>
               <div class="muted-text">Asset ID {{ asset.id }}</div>
@@ -195,6 +224,34 @@ function selectAsset(asset: { id: number }) {
 
 .checkout-search {
   min-width: min(280px, 100%);
+}
+
+.checkout-label-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.checkout-label-actions span {
+  margin-right: auto;
+}
+
+.checkout-table input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
 }
 
 .checkout-offline,
@@ -259,6 +316,9 @@ function selectAsset(asset: { id: number }) {
 
   .checkout-search {
     width: 100%;
+  }
+  .checkout-label-actions {
+    flex-wrap: wrap;
   }
   .checkout-row-actions {
     flex-wrap: wrap;

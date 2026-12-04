@@ -63,6 +63,10 @@ Running the smoke command without `--phase` checks out development assets, verif
 
 Open **Room audit** to start or resume a checklist for a room. The audit snapshots the room’s assigned equipment, lets staff search the catalog or enter an exact asset ID, and saves Found, Not found, Unexpected, and brief observation records without changing catalog assignments. A completed audit links to catalog records and exports a discrepancy CSV. The seeded example uses A105 and includes the focused API and 390 × 844 browser smoke in [`examples/room_audit/README.md`](examples/room_audit/README.md).
 
+## Asset QR labels
+
+Select real room assets in **Asset checkout** or open an asset detail drawer to print a label. Choose a 50 × 30 mm label or an A4/Letter sheet, configure the application base URL, preview the sheet, and select its first label position. The QR opens the existing asset detail drawer, and each label also prints its readable asset ID. The ordered A105, A102, A201 example and PDF/QR decoder smoke are in [`examples/asset_labels/README.md`](examples/asset_labels/README.md).
+
 ## 本地运行与部署
 
 - 后端：`cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
@@ -121,3 +125,7 @@ python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --ph
 ## 房间资产盘点
 
 打开 **Room audit**，即可为房间创建或续做盘点清单。清单读取该房间已分配的设备，支持目录搜索或精确资产编号查询，并保存 Found、Not found、Unexpected 结果和简短观察记录，不会改动资产目录分配。完成后可打开资产目录详情并导出差异 CSV。示例使用 A105 房间，并在 [`examples/room_audit/README.md`](examples/room_audit/README.md) 提供 API 检查与 390 × 844 浏览器烟测步骤。
+
+## 资产二维码标签
+
+在 **资产借还与到期** 中选择真实空间资产，或打开资产详情抽屉，即可打印标签。可选择 50 × 30 毫米小标签或 A4/Letter 标签纸，配置应用基础 URL、预览版式并设置起始标签位置。二维码会打开该资产现有详情抽屉，标签上也会打印可读资产编号。A105、A102、A201 的有序示例和 PDF/二维码解码烟测位于 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。

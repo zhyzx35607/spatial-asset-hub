@@ -1,0 +1,2 @@
+pypdfium2>=4.30.0
+zxing-cpp>=2.2.0
