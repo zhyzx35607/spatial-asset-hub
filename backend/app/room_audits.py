@@ -4,8 +4,9 @@ import csv
 import html
 import io
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
@@ -31,6 +32,16 @@ class UnexpectedAssetRequest(BaseModel):
 
 
 def _asset_dict(row: sqlite3.Row) -> dict:
+    due_date = row["checkout_due_date"]
+    current_holder = row["current_holder"]
+    due_status = None
+    if current_holder is not None and due_date:
+        due_day = date.fromisoformat(str(due_date))
+        today = datetime.now(UTC).date()
+        if due_day < today:
+            due_status = "overdue"
+        elif due_day <= today + timedelta(days=7):
+            due_status = "upcoming"
     return {
         "asset_id": str(row["asset_id"]),
         "name": str(row["name"]),
@@ -45,14 +56,24 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "assigned_room_name": str(row["assigned_room_name"])
         if row["assigned_room_name"] is not None
         else None,
+        "availability": "checked_out" if current_holder is not None else "available",
+        "current_holder": str(current_holder) if current_holder is not None else None,
+        "checkout_due_date": str(due_date) if due_date is not None else None,
+        "due_status": due_status,
+        "current_loan_id": int(row["current_loan_id"])
+        if row["current_loan_id"] is not None
+        else None,
     }
 
 
 def _asset_select() -> str:
     return """
-        SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name
+        SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name,
+               l.borrower AS current_holder, l.due_date AS checkout_due_date,
+               l.id AS current_loan_id
         FROM room_assets a
         LEFT JOIN rooms r ON r.id = a.assigned_room_id
+        LEFT JOIN equipment_loans l ON l.asset_id = a.asset_id AND l.returned_at IS NULL
     """
 
 
@@ -202,6 +223,16 @@ def register_room_audit_routes(app, get_db) -> None:
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
         location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
         values["location"] = html.escape(location or "Unassigned")
+        if asset["current_holder"]:
+            values["availability"] = "Overdue" if asset["due_status"] == "overdue" else "Checked out"
+            values["checkout"] = (
+                f"<dt>Borrower</dt><dd>{values['current_holder']}</dd>"
+                f"<dt>Due back</dt><dd>{values['checkout_due_date']}</dd>"
+                f"<dt>Current loan</dt><dd><a href=\"/api/equipment-checkout/loans/{values['current_loan_id']}/receipt.html\">Open loan</a></dd>"
+            )
+        else:
+            values["availability"] = "Available"
+            values["checkout"] = ""
         page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Asset details · {values['asset_id']}</title>
@@ -219,7 +250,9 @@ a {{ color: #1d4ed8; }}
 <dl><dt>Asset ID</dt><dd>{values['asset_id']}</dd>
 <dt>Type</dt><dd>{values['asset_type']}</dd>
 <dt>Serial number</dt><dd>{values['serial_number'] or '—'}</dd>
-<dt>Assigned room</dt><dd>{values['location']}</dd></dl>
+<dt>Assigned room</dt><dd>{values['location']}</dd>
+<dt>Availability</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
+<a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">Manage checkout</a>
 </main></body></html>"""
         return HTMLResponse(page)
 

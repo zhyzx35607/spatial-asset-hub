@@ -65,6 +65,7 @@ from .workflows import (
     list_audit_logs,
     transition_workflow_order,
 )
+from spatial_asset_hub.equipment_checkout.api import register_equipment_checkout_routes
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_ROOT / "spatial_asset_hub.db"
@@ -733,6 +734,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
 
     register_v2_routes(app, get_db, get_actor_context)
     register_checkout_routes(app, get_db)
+    register_equipment_checkout_routes(app, get_db)
     register_asset_label_routes(app, get_db)
     register_floorplan_routes(app, get_db)
     register_room_audit_routes(app, get_db)

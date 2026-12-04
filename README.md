@@ -46,18 +46,29 @@ Before the first deployment, a repository administrator must set **Settings → 
 
 Open **空间资产地图与清单** in the app and load the included `frontend/src/data/demo-assets.geojson` sample, or import a GeoJSON FeatureCollection of point and polygon assets. Search a property, draw a rectangle on the offline map, and add matching records to the shortlist. Each result opens its imported properties, while the shortlist exports selected records as GeoJSON and a compact CSV index. No map tile service is required.
 
-## Asset checkout
+## Equipment checkout
 
-The **资产借还与到期** view uses the room ledger IDs as asset IDs. It shows availability, current holders, overdue and upcoming returns, and exports current loans as CSV. Open a room from the list or floorplan to check it out, record a return, review its history, or print a handoff receipt.
+The **资产借还与到期** view uses the existing equipment catalog, including workstations, cameras, tablets, and other shared items. Search by asset details or borrower, filter available, checked-out, overdue, and due-soon equipment, then check items out with a due date and handover notes or record their return. Asset records show their current borrower and link to checkout history; active loans export as CSV. Borrower names are entered directly because this demo has no staff directory.
 
-For an end-to-end restart check, run the API against an isolated development database and use the two smoke phases below. Restart the API with the same database between the phases.
+To verify persistence across a restart, run the API against an isolated development database, then run the checkout phase, restart the API with the same database, and run the return phase:
 
 ```bash
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
+mkdir -p .tmp
+cd backend
+SPATIAL_HUB_DB_PATH=../.tmp/equipment-checkout.db python -m uvicorn app.main:app
 ```
 
-Running the smoke command without `--phase` checks out development assets, verifies the due views and exports, then records a return in one pass.
+In a second terminal from the repository root:
+
+```bash
+python3 scripts/smoke-equipment-checkout.py --base-url http://127.0.0.1:8000 --phase checkout --state-file .tmp/equipment-checkout-smoke.json
+```
+
+Restart the API with the same database, then run:
+
+```bash
+python3 scripts/smoke-equipment-checkout.py --base-url http://127.0.0.1:8000 --phase return --state-file .tmp/equipment-checkout-smoke.json
+```
 
 ## Room asset audits
 
@@ -65,7 +76,7 @@ Open **Room audit** to start or resume a checklist for a room. The audit snapsho
 
 ## Asset QR labels
 
-Select real room assets in **Asset checkout** or open an asset detail drawer to print a label. Choose a 50 × 30 mm label or an A4/Letter sheet, configure the application base URL, preview the sheet, and select its first label position. The QR opens the existing asset detail drawer, and each label also prints its readable asset ID. The ordered A105, A102, A201 example and PDF/QR decoder smoke are in [`examples/asset_labels/README.md`](examples/asset_labels/README.md).
+Open a spatial room record’s detail drawer to print its label. Choose a 50 × 30 mm label or an A4/Letter sheet, configure the application base URL, preview the sheet, and select its first label position. The QR opens the existing room detail drawer, and each label also prints its readable record ID. The ordered A105, A102, A201 example and PDF/QR decoder smoke are in [`examples/asset_labels/README.md`](examples/asset_labels/README.md).
 
 ## 本地运行与部署
 
@@ -111,15 +122,28 @@ ASCII DXF 解析器展开闭合多段线、圆/圆弧离散采样和块插入，
 
 在应用中打开“空间资产地图与清单”，加载 `frontend/src/data/demo-assets.geojson` 示例，或导入点和面资产的 GeoJSON FeatureCollection。可按属性搜索、在离线地图上拖动绘制矩形并将匹配记录加入清单。结果卡片展示导入记录的属性，清单可导出所选记录的 GeoJSON 和精简 CSV 索引，无需在线地图瓦片服务。
 
-## 资产借还
+## 设备借还
 
-“资产借还与到期”使用空间台账中的房间 ID 作为资产 ID，展示可用状态、当前借用人、逾期和即将到期记录，并支持导出当前借用 CSV。从清单或楼层平面图打开房间后，可办理借出和归还、查看历史记录并打印交接凭证。
+“资产借还与到期”使用现有设备目录中的工作站、相机、平板等共享设备。可按设备信息或借用人搜索，筛选可借用、借出中、逾期和即将到期的设备，并记录借用人、归还日期与交接备注，或办理归还。设备详情会显示当前借用人并链接到借用历史，当前借用记录可导出为 CSV。由于演示系统没有员工目录，借用人姓名由经办人填写。
 
-端到端重启检查需将 API 指向独立开发数据库，并分两阶段运行以下命令。两阶段之间使用同一数据库重启 API。
+如需验证重启后的数据持久性，请使用独立开发数据库运行 API，先运行借出阶段，再用同一个数据库重启 API 后运行归还阶段。启动命令如下：
 
 ```bash
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
+mkdir -p .tmp
+cd backend
+SPATIAL_HUB_DB_PATH=../.tmp/equipment-checkout.db python -m uvicorn app.main:app
+```
+
+在仓库根目录的另一个终端运行：
+
+```bash
+python3 scripts/smoke-equipment-checkout.py --base-url http://127.0.0.1:8000 --phase checkout --state-file .tmp/equipment-checkout-smoke.json
+```
+
+重启 API 后再运行：
+
+```bash
+python3 scripts/smoke-equipment-checkout.py --base-url http://127.0.0.1:8000 --phase return --state-file .tmp/equipment-checkout-smoke.json
 ```
 
 ## 房间资产盘点
@@ -128,4 +152,4 @@ python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --ph
 
 ## 资产二维码标签
 
-在 **资产借还与到期** 中选择真实空间资产，或打开资产详情抽屉，即可打印标签。可选择 50 × 30 毫米小标签或 A4/Letter 标签纸，配置应用基础 URL、预览版式并设置起始标签位置。二维码会打开该资产现有详情抽屉，标签上也会打印可读资产编号。A105、A102、A201 的有序示例和 PDF/二维码解码烟测位于 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。
+打开空间资产的详情抽屉即可打印标签。可选择 50 × 30 毫米小标签或 A4/Letter 标签纸，配置应用基础 URL、预览版式并设置起始标签位置。二维码会打开对应的空间记录详情抽屉，标签上也会打印可读记录编号。A105、A102、A201 的有序示例和 PDF/二维码解码烟测位于 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。

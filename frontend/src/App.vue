@@ -42,7 +42,9 @@ import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
 type TabKey = 'twin' | 'assets' | 'checkout' | 'room-audit' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
-const activeTab = ref<TabKey>('twin')
+const pageQuery = new URLSearchParams(window.location.search)
+const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
+const activeTab = ref<TabKey>(deepLinkEquipmentAssetId ? 'checkout' : 'twin')
 const isLiveBackend = ref(false)
 const toastMessage = ref<string | null>(null)
 const toastTone = ref<'info' | 'error'>('info')
@@ -63,7 +65,7 @@ const selectedFloorId = ref<number>(2) // Default to A栋 2F 核心研发层
 const selectedRoom = ref<Room | null>(null)
 const labelPrinterOpen = ref(false)
 const labelAssets = ref<Room[]>([])
-const deepLinkAssetId = Number(new URLSearchParams(window.location.search).get('asset_id'))
+const deepLinkAssetId = Number(pageQuery.get('asset_id'))
 let deepLinkHandled = false
 const floorplanTargetAssetId = ref<number | null>(null)
 const colorMode = ref<ColorMode>('status')
@@ -145,13 +147,6 @@ async function openDeepLinkedAsset() {
   } catch (error) {
     notify((error as Error).message || `Asset ${deepLinkAssetId} could not be opened.`, 'error')
   }
-}
-
-function handlePrintSelectedLabels(assetIds: number[]) {
-  const roomById = new Map(rooms.value.map((room) => [room.id, room]))
-  labelAssets.value = assetIds.map((id) => roomById.get(id)).filter((room): room is Room => Boolean(room))
-  if (!labelAssets.value.length) return
-  labelPrinterOpen.value = true
 }
 
 function handlePrintSingleLabel(room: Room) {
@@ -609,9 +604,9 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :live="isLiveBackend"
         :rooms="rooms"
         :selected-room-id="selectedRoom?.id ?? null"
+        :initial-asset-id="deepLinkEquipmentAssetId"
         @select-room="(room) => (selectedRoom = room)"
         @locate-asset="handleLocateOnFloorplan"
-        @print-labels="handlePrintSelectedLabels"
       />
 
       <RoomAuditCenter
