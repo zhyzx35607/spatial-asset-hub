@@ -28,6 +28,44 @@ export type ColorMode = 'status' | 'department' | 'quota_heat' | 'ownership'
 
 export type CheckoutAvailability = 'available' | 'checked_out' | 'overdue' | 'upcoming'
 
+export type AssetLabelLayout = 'small' | 'sheet'
+export type AssetLabelPaper = 'a4' | 'letter'
+
+export interface AssetLabelRequest {
+  asset_ids: number[]
+  base_url: string
+  layout: AssetLabelLayout
+  paper_size: AssetLabelPaper
+  start_position: number
+}
+
+export interface AssetLabelRecord {
+  id: number
+  room_code: string
+  room_name: string
+  asset_url: string
+  qr_svg: string
+}
+
+export interface AssetLabelPreview {
+  layout: AssetLabelLayout
+  paper_size: AssetLabelPaper | 'label'
+  labels: AssetLabelRecord[]
+  page_width_mm: number
+  page_height_mm: number
+  label_width_mm: number
+  label_height_mm: number
+  columns: number
+  rows: number
+  labels_per_page: number
+  start_position: number
+  column_gap_mm: number
+  row_gap_mm: number
+  margin_left_mm: number
+  margin_top_mm: number
+  pages: number
+}
+
 export interface CheckoutLoan {
   id: number
   room_id: number

@@ -14,6 +14,7 @@ import csv
 import io
 import json
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -23,7 +24,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+for source_root in Path(__file__).resolve().parents:
+    if (source_root / "spatial_asset_hub").is_dir():
+        sys.path.insert(0, str(source_root))
+        break
+
 from .analytics import capture_utilization
+from spatial_asset_hub.asset_labels.api import register_asset_label_routes
 from .checkout import register_checkout_routes, room_out
 
 from .database import db_session, init_schema, row_to_room_dict
@@ -726,6 +733,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
 
     register_v2_routes(app, get_db, get_actor_context)
     register_checkout_routes(app, get_db)
+    register_asset_label_routes(app, get_db)
     register_floorplan_routes(app, get_db)
     register_room_audit_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))

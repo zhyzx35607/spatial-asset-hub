@@ -1,5 +1,7 @@
 import type {
   AuditLog,
+  AssetLabelPreview,
+  AssetLabelRequest,
   Building,
   CheckoutAsset,
   CheckoutAvailability,
@@ -38,10 +40,30 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   return (await resp.json()) as T
 }
 
+async function requestPdf(path: string, payload: AssetLabelRequest): Promise<Blob> {
+  const resp = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`
+    try {
+      const err = await resp.json()
+      if (err?.detail) message = String(err.detail)
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(message)
+  }
+  return resp.blob()
+}
+
 export const spatialApi = {
   checkHealth: () => requestJson<{ status: string }>('/api/health'),
   getBuildings: () => requestJson<Building[]>('/api/buildings'),
   getFloors: () => requestJson<Floor[]>('/api/floors'),
+  getRoom: (roomId: number) => requestJson<Room>(`/api/rooms/${roomId}`),
   getFloorplan: (floorId: number) =>
     requestJson<FloorplanRecord | null>(`/api/floors/${floorId}/floorplan`),
   uploadFloorplan: (floorId: number, file: File) => {
@@ -78,6 +100,13 @@ export const spatialApi = {
     requestJson<CheckoutAsset[]>(`/api/checkout/assets?availability=${availability}`),
   getCheckoutAsset: (roomId: number) =>
     requestJson<CheckoutDetail>(`/api/checkout/assets/${roomId}`),
+  previewAssetLabels: (payload: AssetLabelRequest) =>
+    requestJson<AssetLabelPreview>('/api/asset-labels/preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  downloadAssetLabelsPdf: (payload: AssetLabelRequest) => requestPdf('/api/asset-labels/pdf', payload),
   getDueCheckoutAssets: (view: 'overdue' | 'upcoming') =>
     requestJson<CheckoutDueItem[]>(`/api/checkout/due?view=${view}`),
   checkoutAsset: (roomId: number, payload: { borrower: string; due_date: string; handoff_note: string }) =>

@@ -12,6 +12,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt
 COPY backend/app ./app
+COPY spatial_asset_hub ./spatial_asset_hub
 COPY backend/sample_data ./sample_data
 COPY --from=frontend /build/dist ./frontend
 EXPOSE 8000

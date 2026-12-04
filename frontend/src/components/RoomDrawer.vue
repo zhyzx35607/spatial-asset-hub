@@ -20,6 +20,7 @@ const emit = defineEmits<{
   (e: 'quick-workflow', room: Room, wfType: WorkflowType): void
   (e: 'checkout-updated'): void
   (e: 'locate-floorplan', roomId: number): void
+  (e: 'print-label', room: Room): void
 }>()
 
 const relatedWorkflows = computed(() =>
@@ -172,6 +173,14 @@ function dateLabel(value: string | null | undefined): string {
           </div>
         </div>
 
+        <div class="drawer-section asset-label-action">
+          <div>
+            <strong>QR asset label</strong>
+            <span>Print a label that opens this asset record.</span>
+          </div>
+          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">Print label</button>
+        </div>
+
         <div class="drawer-section floorplan-location-link">
           <div>
             <strong>Physical location</strong>
@@ -320,6 +329,33 @@ function dateLabel(value: string | null | undefined): string {
   border-radius: 9px;
   padding: 12px;
   background: #f7faf8;
+}
+
+.asset-label-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #dfe9e4;
+  border-radius: 9px;
+  padding: 12px;
+  background: #f7faf8;
+}
+
+.asset-label-action > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.asset-label-action strong {
+  color: #37574c;
+  font-size: 12px;
+}
+
+.asset-label-action span {
+  color: #778780;
+  font-size: 11px;
 }
 
 .floorplan-location-link > div {
