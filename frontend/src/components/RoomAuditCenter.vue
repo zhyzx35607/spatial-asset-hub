@@ -320,6 +320,10 @@ function goBack() {
                 <strong>{{ asset.asset_id }} · {{ asset.name }}</strong>
                 <span>{{ asset.asset_type }}<template v-if="asset.serial_number"> · SN {{ asset.serial_number }}</template></span>
                 <span>{{ asset.assigned_room_code ? `Assigned to ${asset.assigned_room_code} · ${asset.assigned_room_name}` : 'Unassigned' }}</span>
+                <span class="asset-loan-status" :class="`loan-${asset.due_status || asset.availability || 'available'}`">
+                  {{ asset.due_status === 'overdue' ? 'Overdue' : asset.availability === 'checked_out' ? 'Checked out' : 'Available' }}
+                  <template v-if="asset.current_holder"> · {{ asset.current_holder }} · due {{ asset.checkout_due_date }}</template>
+                </span>
               </button>
               <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
             </article>
@@ -395,6 +399,9 @@ function goBack() {
 .asset-result-select { display: grid; gap: 3px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .asset-result-select span { color: var(--muted); font-size: 12px; }
 .asset-search-result.selected { border-color: var(--primary); }
+.asset-loan-status { font-weight: 700; color: #166534; }
+.asset-loan-status.loan-checked_out, .asset-loan-status.loan-upcoming { color: #92400e; }
+.asset-loan-status.loan-overdue { color: #b91c1c; }
 .audit-complete-bar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
 .audit-complete-bar p { margin-right: auto; }
 .audit-discrepancies { display: grid; gap: 8px; }

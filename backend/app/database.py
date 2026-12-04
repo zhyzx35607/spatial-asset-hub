@@ -156,6 +156,21 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS equipment_loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    borrower TEXT NOT NULL,
+    checked_out_at TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    handoff_note TEXT NOT NULL DEFAULT '',
+    returned_at TEXT,
+    return_note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_one_active_per_asset
+    ON equipment_loans(asset_id) WHERE returned_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_equipment_due_date
+    ON equipment_loans(due_date) WHERE returned_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS room_audits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,

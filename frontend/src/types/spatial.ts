@@ -98,6 +98,38 @@ export interface CheckoutDueItem extends CheckoutLoan {
   overdue_days: number
 }
 
+export interface EquipmentCheckoutLoan {
+  id: number
+  asset_id: string
+  borrower: string
+  due_date: string
+  handoff_note: string
+  checked_out_at: string
+  returned_at: string | null
+  return_note: string | null
+}
+
+export interface EquipmentCheckoutAsset {
+  asset_id: string
+  name: string
+  asset_type: string
+  serial_number: string
+  assigned_room_id: number | null
+  assigned_room_code: string | null
+  assigned_room_name: string | null
+  availability: CheckoutAvailability
+  due_status: 'overdue' | 'upcoming' | null
+  current_holder: string | null
+  checkout_due_date: string | null
+  current_loan_id: number | null
+}
+
+export interface EquipmentCheckoutDetail {
+  asset: EquipmentCheckoutAsset
+  current_loan: EquipmentCheckoutLoan | null
+  history: EquipmentCheckoutLoan[]
+}
+
 export interface Building {
   id: number
   campus_id: number
