@@ -11,6 +11,7 @@ import CheckoutCenter from './components/CheckoutCenter.vue'
 import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import FloorplanLocator from './components/FloorplanLocator.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
+import { roomAuditApi } from './services/roomAuditApi'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
 import {
@@ -38,13 +39,15 @@ import type {
   WorkflowOrder,
   WorkflowType,
 } from './types/spatial'
+import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
 type TabKey = 'twin' | 'assets' | 'checkout' | 'room-audit' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
-const activeTab = ref<TabKey>(deepLinkEquipmentAssetId ? 'checkout' : 'twin')
+const deepLinkPrintAssetId = pageQuery.get('print_asset')?.trim() || null
+const activeTab = ref<TabKey>(deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
 const isLiveBackend = ref(false)
 const toastMessage = ref<string | null>(null)
 const toastTone = ref<'info' | 'error'>('info')
@@ -64,9 +67,10 @@ const selectedBuildingId = ref<number>(1)
 const selectedFloorId = ref<number>(2) // Default to A栋 2F 核心研发层
 const selectedRoom = ref<Room | null>(null)
 const labelPrinterOpen = ref(false)
-const labelAssets = ref<Room[]>([])
+const labelAssets = ref<CatalogAsset[]>([])
 const deepLinkAssetId = Number(pageQuery.get('asset_id'))
 let deepLinkHandled = false
+let deepLinkPrintHandled = false
 const floorplanTargetAssetId = ref<string | null>(null)
 const colorMode = ref<ColorMode>('status')
 const dxfPreview = ref<DxfParseResult | null>(null)
@@ -124,10 +128,12 @@ async function syncFromBackend() {
       selectedAuditOrderNo.value = wfList[0].workflow_no
     }
     await openDeepLinkedAsset()
+    await openDeepLinkedAssetLabel()
   } catch {
     isLiveBackend.value = false
     refreshOfflineDerived()
     await openDeepLinkedAsset()
+    await openDeepLinkedAssetLabel()
   }
 }
 
@@ -149,14 +155,20 @@ async function openDeepLinkedAsset() {
   }
 }
 
-function handlePrintSingleLabel(room: Room) {
-  labelAssets.value = [room]
-  labelPrinterOpen.value = true
+async function openDeepLinkedAssetLabel() {
+  if (deepLinkPrintHandled || !deepLinkPrintAssetId) return
+  deepLinkPrintHandled = true
+  if (!isLiveBackend.value) return
+  try {
+    const asset = await roomAuditApi.getAsset(deepLinkPrintAssetId)
+    handlePrintSelectedLabels([asset])
+  } catch (error) {
+    notify((error as Error).message || `Asset ${deepLinkPrintAssetId} could not be opened for label printing.`, 'error')
+  }
 }
 
-function handlePrintSelectedLabels(assetIds: number[]) {
-  const roomById = new Map(rooms.value.map((room) => [room.id, room]))
-  labelAssets.value = assetIds.map((id) => roomById.get(id)).filter((room): room is Room => Boolean(room))
+function handlePrintSelectedLabels(assets: CatalogAsset[]) {
+  labelAssets.value = assets
   if (labelAssets.value.length) labelPrinterOpen.value = true
 }
 
@@ -629,6 +641,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :live="isLiveBackend"
         :rooms="rooms"
         @locate-asset="handleLocateCatalogAsset"
+        @print-labels="handlePrintSelectedLabels"
       />
 
       <FloorplanLocator
@@ -660,7 +673,6 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @quick-workflow="handleQuickWorkflow"
       @checkout-updated="refreshRoomsAfterCheckout"
       @locate-floorplan="handleLocateOnFloorplan"
-      @print-label="handlePrintSingleLabel"
     />
 
     <AssetLabelPrinter

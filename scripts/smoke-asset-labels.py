@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Export label PDFs, decode their QR codes, and verify the linked room records."""
+"""Export equipment label PDFs, decode their QR codes, and open each asset detail."""
 
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import math
+import os
+import socket
+import subprocess
+import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,11 +55,10 @@ def request_bytes(url: str, payload: dict[str, Any]) -> bytes:
         return response.read()
 
 
-def application_asset_url(base_url: str, asset_id: int) -> str:
+def application_asset_url(base_url: str, asset_id: str) -> str:
     parts = urlsplit(base_url)
-    query = parse_qs(parts.query)
-    query["asset_id"] = [str(asset_id)]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query, doseq=True), ""))
+    path = f"{parts.path.rstrip('/')}/assets/{quote(asset_id, safe='')}"
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
 def decode_pdf(
@@ -79,7 +84,7 @@ def decode_pdf(
         page_text.append(page.get_textpage().get_text_range())
         image = page.render(scale=4).to_pil()
         barcodes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
-        positioned = []
+        positioned: list[tuple[float, float, DecodedQr]] = []
         for barcode in barcodes:
             position = barcode.position
             corners = (
@@ -90,17 +95,15 @@ def decode_pdf(
             )
             center_x = sum(point.x for point in corners) / 4
             center_y = sum(point.y for point in corners) / 4
-            positioned.append(
-                (
-                    center_y,
-                    center_x,
-                    DecodedQr(
-                        text=barcode.text,
-                        center_x_mm=center_x / image.width * page_width / POINTS_PER_MM,
-                        center_y_mm=center_y / image.height * page_height / POINTS_PER_MM,
-                    ),
-                )
-            )
+            positioned.append((
+                center_y,
+                center_x,
+                DecodedQr(
+                    text=barcode.text,
+                    center_x_mm=center_x / image.width * page_width / POINTS_PER_MM,
+                    center_y_mm=center_y / image.height * page_height / POINTS_PER_MM,
+                ),
+            ))
         positioned.sort(key=lambda item: (item[0], item[1]))
         decoded_pages.append([barcode for _y, _x, barcode in positioned])
     return decoded_pages, all_page_sizes, page_text
@@ -109,12 +112,12 @@ def decode_pdf(
 def assert_preview(
     preview: dict[str, Any],
     payload: dict[str, Any],
-    asset_ids: list[int],
+    asset_ids: list[str],
     expected_size: tuple[float, float],
     expected_pages: int,
 ) -> list[dict[str, Any]]:
     labels = preview["labels"]
-    if [label["id"] for label in labels] != asset_ids:
+    if [label["asset_id"] for label in labels] != asset_ids:
         raise AssertionError("Preview did not preserve the selected-asset order.")
     for key, expected in (
         ("layout", payload["layout"]),
@@ -156,12 +159,11 @@ def assert_decoded_order(
         raise AssertionError(f"{name} QR order mismatch. Expected {expected}, decoded {actual}")
 
 
-def assert_readable_text(page_text: list[str], labels: list[dict[str, Any]], name: str) -> None:
-    text = "\n".join(page_text)
+def assert_pdf_text(page_text: list[str], labels: list[dict[str, Any]], name: str) -> None:
+    text = " ".join(" ".join(page.split()) for page in page_text)
     for label in labels:
-        for expected in (label["room_name"], label["room_code"], f"ID {label['id']}"):
-            if expected not in text:
-                raise AssertionError(f"{name} PDF text is missing readable label text {expected!r}.")
+        if label["asset_id"] not in text or label["name"] not in text:
+            raise AssertionError(f"{name} PDF text is missing the name or identifier for {label['asset_id']}.")
 
 
 def assert_sheet_positions(
@@ -191,43 +193,46 @@ def assert_sheet_positions(
             and top <= barcode.center_y_mm <= top + layout["label_height_mm"]
         ):
             raise AssertionError(
-                f"{name} QR for asset {label['id']} is at "
-                f"({barcode.center_x_mm:.1f}, {barcode.center_y_mm:.1f}) mm, "
-                f"outside requested label position {slot_index + 1}."
+                f"{name} QR for asset {label['asset_id']} is outside requested label position {slot_index + 1}."
             )
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--api-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--application-base-url")
-    parser.add_argument("--room-codes", help="Comma-separated room codes in label order")
-    parser.add_argument("--output", type=Path, help="Keep the exported A4 PDF at this path")
-    args = parser.parse_args()
+def verify_asset_detail(api_url: str, label: dict[str, Any]) -> None:
+    asset_id = str(label["asset_id"])
+    page_url = label["asset_url"]
+    with urlopen(page_url, timeout=20) as response:
+        if response.status != 200:
+            raise AssertionError(f"Application page failed for {page_url}: {response.status}")
+        page = response.read().decode("utf-8")
+    escaped_name = html.escape(label["name"])
+    escaped_asset_id = html.escape(asset_id)
+    if f"<h1>{escaped_name}</h1>" not in page or f"<dd>{escaped_asset_id}</dd>" not in page:
+        raise AssertionError(f"Application detail page did not open the intended asset for {page_url}.")
 
-    api_url = args.api_url.rstrip("/")
-    selection = json.loads(EXAMPLE_SELECTION.read_text(encoding="utf-8"))
-    app_base_url = (
-        args.application_base_url or selection["application_base_url"]
-    ).rstrip("/")
-    room_codes = (
-        [code.strip() for code in args.room_codes.split(",") if code.strip()]
-        if args.room_codes
-        else selection["room_codes"]
+    record = request_json(f"{api_url}/api/assets/{quote(asset_id, safe='')}")
+    if record.get("asset_id") != asset_id or record.get("name") != label["name"]:
+        raise AssertionError(f"QR opened the wrong catalog record for {page_url}.")
+
+
+def run_smoke(args: argparse.Namespace, selection: dict[str, Any], api_url: str) -> int:
+    app_base_url = (args.application_base_url or api_url).rstrip("/")
+    asset_ids = (
+        [asset_id.strip() for asset_id in args.asset_ids.split(",") if asset_id.strip()]
+        if args.asset_ids
+        else selection["asset_ids"]
     )
-    if not room_codes or len(room_codes) != len(set(room_codes)):
-        raise ValueError("Provide a non-empty list of unique room codes.")
+    if not asset_ids or len(asset_ids) != len(set(asset_ids)):
+        raise ValueError("Provide a non-empty list of unique equipment IDs.")
 
     health = request_json(f"{api_url}/api/health")
     if health.get("status") != "ok":
         raise AssertionError(f"Asset API is not healthy: {health}")
-    catalog = request_json(f"{api_url}/api/rooms")
-    by_code = {room["room_code"]: room for room in catalog}
-    missing = [code for code in room_codes if code not in by_code]
+    catalog = request_json(f"{api_url}/api/assets")
+    by_id = {str(asset["asset_id"]): asset for asset in catalog}
+    missing = [asset_id for asset_id in asset_ids if asset_id not in by_id]
     if missing:
-        raise AssertionError(f"Example rooms are missing from the live catalog: {missing}")
-    selected = [by_code[code] for code in room_codes]
-    asset_ids = [room["id"] for room in selected]
+        raise AssertionError(f"Example equipment is missing from the live catalog: {missing}")
+    selected = [by_id[asset_id] for asset_id in asset_ids]
 
     base_payload = {
         "asset_ids": asset_ids,
@@ -238,14 +243,15 @@ def main() -> int:
     }
     preview = request_json(f"{api_url}/api/asset-labels/preview", base_payload)
     labels = assert_preview(preview, base_payload, asset_ids, (210, 297), 1)
-    for room, label in zip(selected, labels, strict=True):
-        expected_url = application_asset_url(app_base_url, room["id"])
+    for asset, label in zip(selected, labels, strict=True):
+        expected_url = application_asset_url(app_base_url, asset["asset_id"])
         if label["asset_url"] != expected_url:
             raise AssertionError(
-                f"QR URL for asset {room['id']} is {label['asset_url']}, expected {expected_url}"
+                f"QR URL for asset {asset['asset_id']} is {label['asset_url']}, expected {expected_url}"
             )
-        if label["room_code"] != room["room_code"] or label["room_name"] != room["room_name"]:
-            raise AssertionError(f"Preview label details do not match room {room['id']}.")
+        for field in ("asset_id", "name", "asset_type", "serial_number"):
+            if label.get(field) != asset.get(field):
+                raise AssertionError(f"Preview label {field} does not match asset {asset['asset_id']}.")
 
     saved_output = args.output.resolve() if args.output else None
     if saved_output:
@@ -283,7 +289,7 @@ def main() -> int:
                 )
             assert_page_sizes(page_sizes, expected_size, f"{layout}/{paper_size}")
             assert_decoded_order(decoded_pages, labels, f"{layout}/{paper_size}")
-            assert_readable_text(page_text, labels, f"{layout}/{paper_size}")
+            assert_pdf_text(page_text, labels, f"{layout}/{paper_size}")
             if layout == "sheet":
                 assert_sheet_positions(decoded_pages, labels, layout_preview, f"{paper_size} sheet")
 
@@ -294,25 +300,74 @@ def main() -> int:
             saved_output = temp_path / "asset-labels-a4.pdf"
         saved_output.write_bytes(a4_pdf)
         for label in labels:
-            page_url = label["asset_url"]
-            with urlopen(page_url, timeout=20) as response:
-                if response.status != 200:
-                    raise AssertionError(f"Application page failed for {page_url}: {response.status}")
-            asset_id = parse_qs(urlsplit(page_url).query).get("asset_id", [None])[0]
-            if asset_id != str(label["id"]):
-                raise AssertionError(f"QR URL does not identify real asset {label['id']}.")
-            record = request_json(f"{api_url}/api/rooms/{asset_id}")
-            if record["id"] != label["id"] or record["room_code"] != label["room_code"]:
-                raise AssertionError(f"QR opened the wrong asset record for {page_url}.")
+            verify_asset_detail(api_url, label)
 
         print(
-            "PASS: A4, Letter, and 50 × 30 mm PDF downloads contain readable names/IDs; "
-            "decoded QR payloads match the requested sheet positions and open existing records. "
-            f"Labels: {', '.join(room_codes)}."
+            "PASS: exported and decoded A4, Letter, and small-label PDFs. "
+            f"The ordered labels {', '.join(asset_ids)} open their existing asset details."
         )
         if args.output:
             print(f"A4 PDF saved to {saved_output}")
     return 0
+
+
+def start_local_app(data_dir: Path) -> tuple[str, subprocess.Popen[bytes]]:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+    environment = os.environ.copy()
+    environment["SPATIAL_HUB_DB_PATH"] = str(data_dir / "asset-label-smoke.db")
+    process = subprocess.Popen(
+        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+        cwd=ROOT / "backend",
+        env=environment,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    api_url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("The local asset app stopped during startup. Check backend dependencies.")
+        try:
+            if request_json(f"{api_url}/api/health").get("status") == "ok":
+                return api_url, process
+        except (HTTPError, URLError, TimeoutError):
+            time.sleep(0.25)
+    process.terminate()
+    process.wait(timeout=5)
+    raise RuntimeError("The local asset app did not become ready within 30 seconds.")
+
+
+def stop_local_app(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--api-url", help="Use an already running SpatialAssetHub API")
+    parser.add_argument("--application-base-url", help="Public URL encoded in QR labels")
+    parser.add_argument("--asset-ids", help="Comma-separated equipment IDs in label order")
+    parser.add_argument("--output", type=Path, help="Keep the exported A4 PDF at this path")
+    args = parser.parse_args()
+    selection = json.loads(EXAMPLE_SELECTION.read_text(encoding="utf-8"))
+
+    if args.api_url:
+        return run_smoke(args, selection, args.api_url.rstrip("/"))
+
+    with tempfile.TemporaryDirectory(prefix=".asset-label-app-", dir=ROOT) as temporary_dir:
+        api_url, process = start_local_app(Path(temporary_dir))
+        try:
+            return run_smoke(args, selection, api_url)
+        finally:
+            stop_local_app(process)
 
 
 if __name__ == "__main__":

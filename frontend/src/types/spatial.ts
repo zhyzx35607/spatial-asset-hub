@@ -32,7 +32,7 @@ export type AssetLabelLayout = 'small' | 'sheet'
 export type AssetLabelPaper = 'a4' | 'letter'
 
 export interface AssetLabelRequest {
-  asset_ids: number[]
+  asset_ids: string[]
   base_url: string
   layout: AssetLabelLayout
   paper_size: AssetLabelPaper
@@ -40,9 +40,10 @@ export interface AssetLabelRequest {
 }
 
 export interface AssetLabelRecord {
-  id: number
-  room_code: string
-  room_name: string
+  asset_id: string
+  name: string
+  asset_type: string
+  serial_number: string | null
   asset_url: string
   qr_svg: string
 }

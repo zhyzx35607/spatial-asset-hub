@@ -7,6 +7,7 @@ import type { Room } from '../types/spatial'
 const props = defineProps<{ live: boolean; rooms: Room[] }>()
 const emit = defineEmits<{
   (event: 'locate-asset', assetId: string): void
+  (event: 'print-labels', assets: CatalogAsset[]): void
 }>()
 
 const selectedRoomId = ref<number | null>(null)
@@ -53,6 +54,10 @@ async function loadRoomAssignments(roomId: number | null) {
 
 watch(() => [props.live, listStatus.value] as const, () => void loadList(), { immediate: true })
 watch(selectedRoomId, (roomId) => void loadRoomAssignments(roomId))
+
+function printCatalogAsset(asset: CatalogAsset) {
+  emit('print-labels', [asset])
+}
 
 function clearSearch() {
   searchText.value = ''
@@ -300,6 +305,7 @@ function goBack() {
             <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="audit-observation" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="Brief note, condition, or where it was found"></textarea>
             <div class="audit-entry-footer">
               <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">View catalog asset</a>
+              <button class="btn btn-outline" type="button" @click="printCatalogAsset(entry.asset)">Print label</button>
               <button class="btn btn-primary" type="button" :disabled="savingEntryId === entry.id || !draftFor(entry).status" :data-testid="`save-entry-${entry.asset_id}`" @click="saveEntry(entry)">{{ savingEntryId === entry.id ? 'Saving…' : 'Save item' }}</button>
             </div>
           </article>
@@ -329,6 +335,7 @@ function goBack() {
                 </span>
               </button>
               <div class="asset-result-actions">
+                <button class="btn btn-outline" type="button" :data-testid="`print-label-${asset.asset_id}`" @click="printCatalogAsset(asset)">Print label</button>
                 <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
                 <button class="btn btn-outline" type="button" :data-testid="`locate-asset-${asset.asset_id}`" @click="emit('locate-asset', asset.asset_id)">Find on floor plan</button>
               </div>
@@ -351,6 +358,7 @@ function goBack() {
             <span class="audit-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             <div><strong>{{ entry.asset.name }}</strong><span class="audit-id">{{ entry.asset_id }} · {{ entry.asset.asset_type }}</span><p v-if="entry.observation" class="audit-observation-text">{{ entry.observation }}</p></div>
             <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer" :data-testid="`asset-details-${entry.asset_id}`">Asset details</a>
+            <button class="btn btn-outline btn-xs" type="button" @click="printCatalogAsset(entry.asset)">Print label</button>
           </article>
         </div>
         <div class="audit-summary-totals"><strong>{{ audit.counts.not_found }} missing</strong><strong>{{ audit.counts.unexpected }} unexpected</strong><span>{{ audit.counts.found }} found</span></div>

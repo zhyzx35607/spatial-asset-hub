@@ -76,7 +76,7 @@ Open **Room audit** to start or resume a checklist for a room. The audit snapsho
 
 ## Asset QR labels
 
-Open a spatial room record’s detail drawer to print its label. Choose a 50 × 30 mm label or an A4/Letter sheet, configure the application base URL, preview the sheet, and select its first label position. The QR opens the existing room detail drawer, and each label also prints its readable record ID. The ordered A105, A102, A201 example and PDF/QR decoder smoke are in [`examples/asset_labels/README.md`](examples/asset_labels/README.md).
+Select equipment from the **Equipment checkout** catalog or open an equipment detail to print a label. Choose a 50 × 30 mm label or an A4/Letter sheet, configure the application base URL, preview the sheet, and select its first label position. The QR opens the existing mobile-friendly `/assets/{asset_id}` detail page, and each label prints the equipment name and readable asset ID. The seeded EQ-A105-001, EQ-A105-002, and EQ-A102-001 example and PDF/QR decoder smoke are in [`examples/asset_labels/README.md`](examples/asset_labels/README.md).
 
 ## 本地运行与部署
 
@@ -152,4 +152,4 @@ python3 scripts/smoke-equipment-checkout.py --base-url http://127.0.0.1:8000 --p
 
 ## 资产二维码标签
 
-打开空间资产的详情抽屉即可打印标签。可选择 50 × 30 毫米小标签或 A4/Letter 标签纸，配置应用基础 URL、预览版式并设置起始标签位置。二维码会打开对应的空间记录详情抽屉，标签上也会打印可读记录编号。A105、A102、A201 的有序示例和 PDF/二维码解码烟测位于 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。
+在 **Equipment checkout** 设备目录中选择设备，或打开设备详情，即可打印标签。可选择 50 × 30 毫米小标签或 A4/Letter 标签纸，配置应用基础 URL、预览版式并设置起始标签位置。二维码会打开现有移动友好的 `/assets/{asset_id}` 详情页，标签上会打印设备名称和可读资产编号。EQ-A105-001、EQ-A105-002、EQ-A102-001 示例和 PDF/二维码解码烟测位于 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。

@@ -6,7 +6,7 @@ import io
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
@@ -207,14 +207,14 @@ def register_room_audit_routes(app, get_db) -> None:
         rows = conn.execute(_asset_select() + f" {where} ORDER BY a.asset_id LIMIT 500", params).fetchall()
         return [_asset_dict(row) for row in rows]
 
-    @app.get("/api/assets/{asset_id}", tags=["Assets"])
+    @app.get("/api/assets/{asset_id:path}", tags=["Assets"])
     def get_asset(asset_id: str, conn: DbConn) -> dict:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         return _asset_dict(row)
 
-    @app.get("/assets/{asset_id}", tags=["Assets"], response_class=HTMLResponse)
+    @app.get("/assets/{asset_id:path}", tags=["Assets"], response_class=HTMLResponse)
     def asset_detail_page(asset_id: str, conn: DbConn) -> HTMLResponse:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:
@@ -223,6 +223,7 @@ def register_room_audit_routes(app, get_db) -> None:
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
         location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
         values["location"] = html.escape(location or "Unassigned")
+        print_label_url = html.escape(f"../?{urlencode({'print_asset': asset['asset_id']})}", quote=True)
         if asset["current_holder"]:
             values["availability"] = "Overdue" if asset["due_status"] == "overdue" else "Checked out"
             values["checkout"] = (
@@ -244,6 +245,7 @@ dl {{ display: grid; grid-template-columns: 9rem 1fr; gap: 12px; margin: 24px 0 
 dt {{ color: #64748b; }}
 dd {{ margin: 0; overflow-wrap: anywhere; font-weight: 600; }}
 a {{ color: #1d4ed8; }}
+.print-label {{ display: inline-block; margin-top: 24px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
 </style></head><body><main>
 <a href="/">SpatialAssetHub</a><p>Catalog record</p>
 <h1>{values['name']}</h1>
@@ -253,6 +255,7 @@ a {{ color: #1d4ed8; }}
 <dt>Assigned room</dt><dd>{values['location']}</dd>
 <dt>Availability</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">Manage checkout</a>
+<a class="print-label" href="{print_label_url}">Print label</a>
 </main></body></html>"""
         return HTMLResponse(page)
 
