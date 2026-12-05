@@ -8,6 +8,7 @@ import type {
   EquipmentCheckoutLoan,
   Room,
 } from '../types/spatial'
+import type { CatalogAsset } from '../types/roomAudit'
 
 const props = defineProps<{
   live: boolean
@@ -19,7 +20,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'select-room', room: Room): void
   (event: 'locate-asset', assetId: number): void
-  (event: 'print-labels', assetIds: number[]): void
+  (event: 'print-labels', assets: CatalogAsset[]): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
@@ -36,7 +37,7 @@ const filter = ref<CatalogFilter>('all')
 const search = ref('')
 const assets = ref<EquipmentCheckoutAsset[]>([])
 const selectedAssetId = ref<string | null>(null)
-const selectedLabelRoomIds = ref<number[]>([])
+const labelSelection = ref<Record<string, EquipmentCheckoutAsset>>({})
 const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
 const loading = ref(false)
 const detailLoading = ref(false)
@@ -63,10 +64,7 @@ const visibleAssets = computed(() => {
   )
 })
 
-const visibleLabelRoomIds = computed(() => [...new Set(visibleAssets.value.flatMap((asset) => {
-  if (asset.assigned_room_id === null || !props.rooms.some((room) => room.id === asset.assigned_room_id)) return []
-  return [asset.assigned_room_id]
-}))])
+const selectedLabelCount = computed(() => Object.keys(labelSelection.value).length)
 
 watch(() => [props.live, filter.value] as const, () => void loadAssets(), { immediate: true })
 watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
@@ -271,14 +269,22 @@ function locateRoom(asset: EquipmentCheckoutAsset) {
   if (asset.assigned_room_id !== null) emit('locate-asset', asset.assigned_room_id)
 }
 
-function toggleLabelRoom(roomId: number) {
-  selectedLabelRoomIds.value = selectedLabelRoomIds.value.includes(roomId)
-    ? selectedLabelRoomIds.value.filter((id) => id !== roomId)
-    : [...selectedLabelRoomIds.value, roomId]
+function toggleLabelAsset(asset: EquipmentCheckoutAsset, selected: boolean) {
+  const selection = { ...labelSelection.value }
+  if (selected) selection[asset.asset_id] = asset
+  else delete selection[asset.asset_id]
+  labelSelection.value = selection
 }
 
-function selectVisibleLabelRooms() {
-  selectedLabelRoomIds.value = [...new Set([...selectedLabelRoomIds.value, ...visibleLabelRoomIds.value])]
+function selectVisibleLabelAssets() {
+  const selection = { ...labelSelection.value }
+  for (const asset of visibleAssets.value) selection[asset.asset_id] = asset
+  labelSelection.value = selection
+}
+
+function printSelectedLabels() {
+  const selected = Object.values(labelSelection.value)
+  if (selected.length) emit('print-labels', selected)
 }
 </script>
 
@@ -308,10 +314,10 @@ function selectVisibleLabelRooms() {
     </div>
 
     <div class="checkout-label-actions">
-      <span>{{ selectedLabelRoomIds.length }} selected for labels</span>
-      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleLabelRoomIds.length" @click="selectVisibleLabelRooms">Select visible</button>
-      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedLabelRoomIds.length" @click="selectedLabelRoomIds = []">Clear selection</button>
-      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedLabelRoomIds.length" @click="emit('print-labels', [...selectedLabelRoomIds])">Print labels</button>
+      <span>{{ selectedLabelCount }} selected</span>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="selectVisibleLabelAssets">Select visible</button>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedLabelCount" @click="labelSelection = {}">Clear selection</button>
+      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedLabelCount" @click="printSelectedLabels">Print labels</button>
     </div>
 
     <p v-if="!live" class="checkout-offline">Connect the live backend to check out catalogued equipment.</p>
@@ -335,13 +341,7 @@ function selectVisibleLabelRooms() {
           <template v-for="asset in visibleAssets" :key="asset.asset_id">
             <tr :class="{ 'checkout-selected': selectedAssetId === asset.asset_id || (asset.assigned_room_id !== null && selectedRoomId === asset.assigned_room_id) }">
               <td>
-                <input
-                  v-if="asset.assigned_room_id !== null && rooms.some((room) => room.id === asset.assigned_room_id)"
-                  type="checkbox"
-                  :checked="selectedLabelRoomIds.includes(asset.assigned_room_id)"
-                  :aria-label="`Select ${asset.assigned_room_code} for label printing`"
-                  @change="toggleLabelRoom(asset.assigned_room_id)"
-                >
+                <input type="checkbox" :checked="Boolean(labelSelection[asset.asset_id])" :aria-label="`Select ${asset.asset_id} for label printing`" @change="toggleLabelAsset(asset, ($event.target as HTMLInputElement).checked)">
               </td>
               <td>
                 <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)" target="_blank" rel="noopener">{{ asset.name }}</a>
