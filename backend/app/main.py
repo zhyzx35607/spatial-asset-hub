@@ -31,6 +31,7 @@ for source_root in Path(__file__).resolve().parents:
 
 from .analytics import capture_utilization
 from spatial_asset_hub.asset_labels.api import register_asset_label_routes
+from spatial_asset_hub.room_inventory.api import register_room_inventory_routes
 from .checkout import register_checkout_routes, room_out
 
 from .database import db_session, init_schema, row_to_room_dict
@@ -86,11 +87,11 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
         yield
 
     app = FastAPI(
-        title="SpatialAssetHub API",
+        title="空间资产中枢 API",
         version="2.0.0",
         description=(
-            "Full-lifecycle campus & workplace spatial asset management platform "
-            "with CAD/DXF floorplan parser, department quota accounting, and optimistic-locked workflows."
+            "提供园区空间台账、CAD/DXF 图纸解析、部门面积定额、资产生命周期管理、"
+            "按楼层或房间盘点设备，以及版本校验的空间审批流程。"
         ),
         lifespan=lifespan,
     )
@@ -736,6 +737,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_asset_label_routes(app, get_db)
     register_floorplan_routes(app, get_db)
     register_room_audit_routes(app, get_db)
+    register_room_inventory_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))
     if static_dir.is_dir():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="frontend")

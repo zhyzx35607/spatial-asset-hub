@@ -183,6 +183,41 @@ CREATE TABLE IF NOT EXISTS room_audit_entries (
 CREATE INDEX IF NOT EXISTS idx_room_audit_entries_audit
     ON room_audit_entries(audit_id, id);
 
+CREATE TABLE IF NOT EXISTS room_inventories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_type TEXT NOT NULL CHECK (scope_type IN ('room', 'floor')),
+    room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE,
+    floor_id INTEGER REFERENCES floors(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'completed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    CHECK ((scope_type = 'room' AND room_id IS NOT NULL AND floor_id IS NULL)
+        OR (scope_type = 'floor' AND floor_id IS NOT NULL AND room_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_inventories_active_room
+    ON room_inventories(room_id) WHERE scope_type = 'room' AND status = 'in_progress';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_inventories_active_floor
+    ON room_inventories(floor_id) WHERE scope_type = 'floor' AND status = 'in_progress';
+
+CREATE TABLE IF NOT EXISTS room_inventory_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inventory_id INTEGER NOT NULL REFERENCES room_inventories(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    expected_room_id INTEGER,
+    asset_name TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    serial_number TEXT NOT NULL DEFAULT '',
+    is_expected INTEGER NOT NULL DEFAULT 1 CHECK (is_expected IN (0, 1)),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'found', 'not_found', 'location_mismatch')),
+    observed_room_id INTEGER,
+    observation TEXT NOT NULL DEFAULT '',
+    UNIQUE(inventory_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_inventory_entries_inventory
+    ON room_inventory_entries(inventory_id, id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_one_active_per_room
     ON checkout_loans(room_id) WHERE returned_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_checkout_due_date

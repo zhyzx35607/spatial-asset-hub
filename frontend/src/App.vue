@@ -8,7 +8,7 @@ import OptimizerStudio from './components/OptimizerStudio.vue'
 import AnalyticsBoard from './components/AnalyticsBoard.vue'
 import MapShortlist from './components/MapShortlist.vue'
 import CheckoutCenter from './components/CheckoutCenter.vue'
-import RoomAuditCenter from './components/RoomAuditCenter.vue'
+import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
 import FloorplanLocator from './components/FloorplanLocator.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
 import { validateOfflineTransition } from './utils/offlinePlanning'
@@ -61,6 +61,8 @@ const overview = ref<DashboardOverview>(computeDemoOverview(rooms.value, workflo
 const selectedBuildingId = ref<number>(1)
 const selectedFloorId = ref<number>(2) // Default to A栋 2F 核心研发层
 const selectedRoom = ref<Room | null>(null)
+const inventoryStartRequest = ref<{ roomId?: number; floorId?: number; nonce: number } | null>(null)
+let inventoryRequestNonce = 0
 const labelPrinterOpen = ref(false)
 const labelAssets = ref<Room[]>([])
 const deepLinkAssetId = Number(new URLSearchParams(window.location.search).get('asset_id'))
@@ -157,6 +159,12 @@ function handlePrintSelectedLabels(assetIds: number[]) {
 function handlePrintSingleLabel(room: Room) {
   labelAssets.value = [room]
   labelPrinterOpen.value = true
+}
+
+function handleStartRoomInventory(room: Room) {
+  selectedRoom.value = null
+  inventoryStartRequest.value = { roomId: room.id, nonce: ++inventoryRequestNonce }
+  activeTab.value = 'room-audit'
 }
 
 async function refreshRoomsAfterCheckout() {
@@ -554,7 +562,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       </button>
       <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
-      <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">Room audit</button>
+      <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">空间资产盘点</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">Find on floor plan</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
@@ -614,10 +622,13 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @print-labels="handlePrintSelectedLabels"
       />
 
-      <RoomAuditCenter
+      <RoomInventoryCenter
         v-else-if="activeTab === 'room-audit'"
         :live="isLiveBackend"
         :rooms="rooms"
+        :floors="floors"
+        :initial-scope="inventoryStartRequest"
+        @consume-scope="(nonce) => { if (inventoryStartRequest?.nonce === nonce) inventoryStartRequest = null }"
       />
 
       <FloorplanLocator
@@ -651,6 +662,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @checkout-updated="refreshRoomsAfterCheckout"
       @locate-floorplan="handleLocateOnFloorplan"
       @print-label="handlePrintSingleLabel"
+      @start-room-inventory="handleStartRoomInventory"
     />
 
     <AssetLabelPrinter

@@ -21,6 +21,7 @@ const emit = defineEmits<{
   (e: 'checkout-updated'): void
   (e: 'locate-floorplan', roomId: number): void
   (e: 'print-label', room: Room): void
+  (e: 'start-room-inventory', room: Room): void
 }>()
 
 const relatedWorkflows = computed(() =>
@@ -175,10 +176,18 @@ function dateLabel(value: string | null | undefined): string {
 
         <div class="drawer-section asset-label-action">
           <div>
-            <strong>QR asset label</strong>
-            <span>Print a label that opens this asset record.</span>
+            <strong>资产二维码标签</strong>
+            <span>打印后可直接打开此资产详情。</span>
           </div>
-          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">Print label</button>
+          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">打印标签</button>
+        </div>
+
+        <div class="drawer-section room-inventory-action">
+          <div>
+            <strong>盘点此房间资产</strong>
+            <span>建立或继续此房间的盘点，并保存应有资产快照。</span>
+          </div>
+          <button class="btn btn-primary" type="button" :disabled="!live" data-testid="start-room-inventory-from-detail" @click="emit('start-room-inventory', room)">开始盘点</button>
         </div>
 
         <div class="drawer-section floorplan-location-link">
@@ -340,6 +349,33 @@ function dateLabel(value: string | null | undefined): string {
   border-radius: 9px;
   padding: 12px;
   background: #f7faf8;
+}
+
+.room-inventory-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #dfe9e4;
+  border-radius: 9px;
+  padding: 12px;
+  background: #f7faf8;
+}
+
+.room-inventory-action > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.room-inventory-action strong {
+  color: #37574c;
+  font-size: 12px;
+}
+
+.room-inventory-action span {
+  color: #778780;
+  font-size: 11px;
 }
 
 .asset-label-action > div {

@@ -194,17 +194,77 @@ def register_room_audit_routes(app, get_db) -> None:
         return _asset_dict(row)
 
     @app.get("/assets/{asset_id}", tags=["Assets"], response_class=HTMLResponse)
-    def asset_detail_page(asset_id: str, conn: DbConn) -> HTMLResponse:
+    def asset_detail_page(
+        asset_id: str,
+        conn: DbConn,
+        inventory_id: int | None = None,
+        saved: str | None = None,
+    ) -> HTMLResponse:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         asset = _asset_dict(row)
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
         location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
-        values["location"] = html.escape(location or "Unassigned")
+        values["location"] = html.escape(location or "未分配")
+        room_options = conn.execute(
+            "SELECT id, room_code, room_name FROM rooms ORDER BY room_code"
+        ).fetchall()
+        observed_options = ['<option value="">暂不记录实际房间</option>'] + [
+            f'<option value="{int(room["id"])}">{html.escape(str(room["room_code"]))} · {html.escape(str(room["room_name"]))}</option>'
+            for room in room_options
+        ]
+        active_inventories = conn.execute(
+            """
+            SELECT i.id, i.scope_type, r.room_code, r.room_name,
+                   f.floor_label, b.code AS building_code
+            FROM room_inventories i
+            LEFT JOIN rooms r ON r.id = i.room_id
+            LEFT JOIN floors f ON f.id = COALESCE(i.floor_id, r.floor_id)
+            LEFT JOIN buildings b ON b.id = f.building_id
+            WHERE i.status = 'in_progress'
+            ORDER BY i.updated_at DESC, i.id DESC
+            """
+        ).fetchall()
+        options = []
+        for active in active_inventories:
+            label = (
+                f"{active['room_code']} · {active['room_name']}"
+                if active["scope_type"] == "room"
+                else " · ".join(
+                    str(part)
+                    for part in (active["building_code"], active["floor_label"])
+                    if part
+                )
+            )
+            selected = " selected" if inventory_id == int(active["id"]) else ""
+            options.append(
+                f'<option value="{int(active["id"])}"{selected}>{html.escape(label)}</option>'
+            )
+        saved_message = {
+            "found": "资产已记录为“已找到”。",
+            "location_mismatch": "资产已记录为“位置不符”。",
+        }.get(saved or "", "")
+        inventory_action = (
+            f"""<section class="inventory">
+<h2>加入当前盘点</h2>
+<form method="post" action="/room-inventories/from-label">
+<input type="hidden" name="asset_id" value="{values['asset_id']}">
+<label for="inventory">选择进行中的盘点</label>
+<select id="inventory" name="inventory_id">{''.join(options)}</select>
+<label for="observed-room">实际所在房间（位置不符时可填写）</label>
+<select id="observed-room" name="observed_room_id">{''.join(observed_options)}</select>
+<div class="actions"><button type="submit" name="status" value="found">记录为已找到</button>
+<button type="submit" name="status" value="location_mismatch" class="secondary">记录为位置不符</button></div>
+<p id="inventory-result" role="status">{saved_message}</p>
+</form>
+</section>"""
+            if active_inventories
+            else '<section class="inventory"><h2>加入当前盘点</h2><p>当前没有进行中的盘点，请先从空间详情创建盘点。</p></section>'
+        )
         page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Asset details · {values['asset_id']}</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>资产详情 · {values['asset_id']}</title>
 <style>
 body {{ margin: 0; padding: 24px 16px; color: #172033; background: #f8fafc; font: 16px/1.5 system-ui, sans-serif; }}
 main {{ max-width: 620px; margin: 0 auto; padding: 22px; border: 1px solid #dbe3ee; border-radius: 12px; background: #fff; }}
@@ -213,13 +273,23 @@ dl {{ display: grid; grid-template-columns: 9rem 1fr; gap: 12px; margin: 24px 0 
 dt {{ color: #64748b; }}
 dd {{ margin: 0; overflow-wrap: anywhere; font-weight: 600; }}
 a {{ color: #1d4ed8; }}
+label {{ display: block; margin: 12px 0 6px; }}
+select, button {{ min-height: 42px; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
+select {{ width: 100%; background: white; }}
+button {{ color: white; border-color: #1d4ed8; background: #1d4ed8; cursor: pointer; }}
+button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
+.inventory {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.inventory h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
+#inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
 </style></head><body><main>
-<a href="/">SpatialAssetHub</a><p>Catalog record</p>
+<a href="/">空间资产平台</a><p>资产标签详情</p>
 <h1>{values['name']}</h1>
-<dl><dt>Asset ID</dt><dd>{values['asset_id']}</dd>
-<dt>Type</dt><dd>{values['asset_type']}</dd>
-<dt>Serial number</dt><dd>{values['serial_number'] or '—'}</dd>
-<dt>Assigned room</dt><dd>{values['location']}</dd></dl>
+<dl><dt>资产编号</dt><dd>{values['asset_id']}</dd>
+<dt>类型</dt><dd>{values['asset_type']}</dd>
+<dt>序列号</dt><dd>{values['serial_number'] or '—'}</dd>
+<dt>当前归属</dt><dd>{values['location']}</dd></dl>
+{inventory_action}
 </main></body></html>"""
         return HTMLResponse(page)
 
