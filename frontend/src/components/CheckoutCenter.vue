@@ -1,32 +1,32 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
-import type { CheckoutAsset, CheckoutAvailability, CheckoutDueItem, Room } from '../types/spatial'
+import type {
+  CheckoutAvailability,
+  EquipmentCheckoutAsset,
+  EquipmentCheckoutDetail,
+  EquipmentCheckoutLoan,
+  Room,
+} from '../types/spatial'
+import type { CatalogAsset } from '../types/roomAudit'
 
 const props = defineProps<{
   live: boolean
   rooms: Room[]
   selectedRoomId: number | null
+  initialAssetId?: string | null
 }>()
 
 const emit = defineEmits<{
   (event: 'select-room', room: Room): void
   (event: 'locate-asset', assetId: number): void
-  (event: 'print-labels', assetIds: number[]): void
+  (event: 'print-labels', assets: CatalogAsset[]): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
-type CheckoutCatalogRow = {
-  id: number
-  room_code: string
-  room_name: string
-  availability: CheckoutAvailability
-  current_holder: string | null
-  checkout_due_date: string | null
-}
 
 const filters: Array<{ value: CatalogFilter; label: string }> = [
-  { value: 'all', label: 'All assets' },
+  { value: 'all', label: 'All equipment' },
   { value: 'available', label: 'Available' },
   { value: 'checked_out', label: 'Checked out' },
   { value: 'overdue', label: 'Overdue' },
@@ -35,69 +35,220 @@ const filters: Array<{ value: CatalogFilter; label: string }> = [
 
 const filter = ref<CatalogFilter>('all')
 const search = ref('')
-const assets = ref<CheckoutAsset[]>([])
-const dueItems = ref<CheckoutDueItem[]>([])
+const assets = ref<EquipmentCheckoutAsset[]>([])
+const selectedAssetId = ref<string | null>(null)
+const labelSelection = ref<Record<string, EquipmentCheckoutAsset>>({})
+const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
 const loading = ref(false)
+const detailLoading = ref(false)
+const saving = ref(false)
 const error = ref('')
-const selectedAssetIds = ref<number[]>([])
-
-const catalogRows = computed<CheckoutCatalogRow[]>(() => {
-  if (filter.value === 'overdue' || filter.value === 'upcoming') {
-    return dueItems.value.map((item) => ({
-      id: item.room_id,
-      room_code: item.room_code,
-      room_name: item.room_name,
-      availability: item.status,
-      current_holder: item.borrower,
-      checkout_due_date: item.due_date,
-    }))
-  }
-  return assets.value.map((asset) => ({
-    id: asset.id,
-    room_code: asset.room_code,
-    room_name: asset.room_name,
-    availability: asset.due_status ?? asset.availability ?? 'available',
-    current_holder: asset.current_holder ?? null,
-    checkout_due_date: asset.checkout_due_date ?? null,
-  }))
-})
+const borrower = ref('')
+const dueDate = ref(defaultDueDate())
+const handoffNote = ref('')
+const returnNote = ref('')
 
 const visibleAssets = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
-  if (!query) return catalogRows.value
-  return catalogRows.value.filter((asset) =>
-    [asset.room_code, asset.room_name, asset.current_holder ?? '']
-      .some((value) => value.toLocaleLowerCase().includes(query)),
+  if (!query) return assets.value
+  return assets.value.filter((asset) =>
+    [
+      asset.asset_id,
+      asset.name,
+      asset.asset_type,
+      asset.serial_number,
+      asset.assigned_room_code,
+      asset.assigned_room_name,
+      asset.current_holder,
+    ].some((value) => String(value ?? '').toLocaleLowerCase().includes(query)),
   )
 })
+
+const selectedLabelCount = computed(() => Object.keys(labelSelection.value).length)
+
+watch(() => [props.live, filter.value] as const, () => void loadAssets(), { immediate: true })
+watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
+  if (live && assetId) {
+    search.value = assetId
+    void openAsset(assetId)
+  }
+}, { immediate: true })
+
+function defaultDueDate(): string {
+  const date = new Date()
+  date.setDate(date.getDate() + 7)
+  return localDateString(date)
+}
+
+function todayDate(): string {
+  return localDateString(new Date())
+}
+
+function localDateString(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
 
 async function loadAssets() {
   error.value = ''
   if (!props.live) {
-    assets.value = props.rooms.map((room) => ({ ...room, availability: room.availability ?? 'available' }))
-    dueItems.value = []
+    assets.value = []
     return
   }
   loading.value = true
   try {
-    if (filter.value === 'overdue' || filter.value === 'upcoming') {
-      dueItems.value = await spatialApi.getDueCheckoutAssets(filter.value)
-      assets.value = []
-    } else {
-      assets.value = await spatialApi.getCheckoutAssets(filter.value)
-      dueItems.value = []
-    }
+    assets.value = await spatialApi.getEquipmentCheckoutAssets(filter.value)
   } catch (err) {
-    error.value = (err as Error).message || 'Could not load checkout assets.'
+    error.value = (err as Error).message || 'Could not load equipment.'
   } finally {
     loading.value = false
   }
 }
 
-watch(() => [props.live, props.rooms, filter.value] as const, () => void loadAssets(), { immediate: true })
+async function openAsset(assetId: string) {
+  selectedAssetId.value = assetId
+  selectedDetail.value = null
+  error.value = ''
+  borrower.value = ''
+  dueDate.value = defaultDueDate()
+  handoffNote.value = ''
+  returnNote.value = ''
+  detailLoading.value = true
+  try {
+    selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
+  } catch (err) {
+    error.value = (err as Error).message || 'Could not load equipment history.'
+  } finally {
+    detailLoading.value = false
+  }
+}
 
-function availabilityLabel(asset: { availability: CheckoutAvailability }): string {
-  switch (asset.availability) {
+async function toggleAsset(asset: EquipmentCheckoutAsset) {
+  if (selectedAssetId.value === asset.asset_id) {
+    selectedAssetId.value = null
+    selectedDetail.value = null
+    error.value = ''
+    return
+  }
+  await openAsset(asset.asset_id)
+}
+
+function isEquipmentLoan(value: unknown): value is EquipmentCheckoutLoan {
+  if (!value || typeof value !== 'object') return false
+  const loan = value as Partial<EquipmentCheckoutLoan>
+  return typeof loan.id === 'number'
+    && typeof loan.asset_id === 'string'
+    && typeof loan.borrower === 'string'
+    && typeof loan.due_date === 'string'
+}
+
+function dueStatus(value: string): 'overdue' | 'upcoming' | null {
+  const due = value.slice(0, 10)
+  const today = todayDate()
+  if (due < today) return 'overdue'
+  const windowEnd = new Date(`${today}T00:00:00`)
+  windowEnd.setDate(windowEnd.getDate() + 7)
+  return due <= localDateString(windowEnd) ? 'upcoming' : null
+}
+
+function showCurrentLoan(loan: EquipmentCheckoutLoan) {
+  if (!selectedDetail.value) return
+  const status = dueStatus(loan.due_date)
+  const asset = selectedDetail.value.asset
+  selectedDetail.value = {
+    asset: {
+      ...asset,
+      availability: 'checked_out',
+      current_holder: loan.borrower,
+      checkout_due_date: loan.due_date,
+      current_loan_id: loan.id,
+      due_status: status,
+    },
+    current_loan: loan,
+    history: [loan, ...selectedDetail.value.history.filter((item) => item.id !== loan.id)],
+  }
+  assets.value = assets.value.map((item) => item.asset_id === loan.asset_id
+    ? {
+      ...item,
+      availability: 'checked_out',
+      current_holder: loan.borrower,
+      checkout_due_date: loan.due_date,
+      current_loan_id: loan.id,
+      due_status: status,
+    }
+    : item)
+}
+
+async function refreshAfterChange(
+  assetId: string,
+  nextFilter: Exclude<CatalogFilter, 'all'>,
+) {
+  const filterChanges = filter.value !== 'all' && filter.value !== nextFilter
+  if (filterChanges) filter.value = nextFilter
+  if (filterChanges) {
+    selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
+  } else {
+    const [detail] = await Promise.all([
+      spatialApi.getEquipmentCheckoutAsset(assetId),
+      loadAssets(),
+    ])
+    selectedDetail.value = detail
+  }
+}
+
+async function checkOut() {
+  const assetId = selectedAssetId.value
+  if (!assetId) return
+  saving.value = true
+  error.value = ''
+  try {
+    await spatialApi.checkoutEquipmentAsset(assetId, {
+      borrower: borrower.value.trim(),
+      due_date: dueDate.value,
+      handoff_note: handoffNote.value.trim(),
+    })
+    await refreshAfterChange(assetId, 'checked_out')
+    error.value = ''
+  } catch (err) {
+    const apiError = err as Error & { status?: number; detail?: { current_loan?: unknown } }
+    const currentLoan = apiError.status === 409 && isEquipmentLoan(apiError.detail?.current_loan)
+      ? apiError.detail.current_loan
+      : null
+    if (currentLoan) {
+      showCurrentLoan(currentLoan)
+      error.value = 'This equipment was checked out in another session. The current loan is shown below.'
+    } else {
+      error.value = apiError.message || 'Could not check out this equipment.'
+    }
+  } finally {
+    saving.value = false
+  }
+}
+
+async function recordReturn() {
+  const loan = selectedDetail.value?.current_loan
+  const assetId = selectedAssetId.value
+  if (!loan || !assetId) return
+  saving.value = true
+  error.value = ''
+  try {
+    await spatialApi.returnEquipmentCheckout(loan.id, returnNote.value.trim())
+    returnNote.value = ''
+    await refreshAfterChange(assetId, 'available')
+  } catch (err) {
+    error.value = (err as Error).message || 'Could not record this return.'
+  } finally {
+    saving.value = false
+  }
+}
+
+function availabilityOf(asset: EquipmentCheckoutAsset): CheckoutAvailability {
+  return asset.due_status ?? asset.availability
+}
+
+function availabilityLabel(asset: EquipmentCheckoutAsset): string {
+  switch (availabilityOf(asset)) {
     case 'checked_out': return 'Checked out'
     case 'overdue': return 'Overdue'
     case 'upcoming': return 'Due soon'
@@ -109,20 +260,31 @@ function dateLabel(value: string | null | undefined): string {
   return value ? value.slice(0, 10) : '—'
 }
 
-function selectAsset(asset: { id: number }) {
-  const room = props.rooms.find((item) => item.id === asset.id)
+function selectRoom(asset: EquipmentCheckoutAsset) {
+  const room = props.rooms.find((item) => item.id === asset.assigned_room_id)
   if (room) emit('select-room', room)
 }
 
-function toggleSelectedAsset(assetId: number) {
-  selectedAssetIds.value = selectedAssetIds.value.includes(assetId)
-    ? selectedAssetIds.value.filter((id) => id !== assetId)
-    : [...selectedAssetIds.value, assetId]
+function locateRoom(asset: EquipmentCheckoutAsset) {
+  if (asset.assigned_room_id !== null) emit('locate-asset', asset.assigned_room_id)
 }
 
-function selectVisibleAssets() {
-  const visibleIds = visibleAssets.value.map((asset) => asset.id)
-  selectedAssetIds.value = [...new Set([...selectedAssetIds.value, ...visibleIds])]
+function toggleLabelAsset(asset: EquipmentCheckoutAsset, selected: boolean) {
+  const selection = { ...labelSelection.value }
+  if (selected) selection[asset.asset_id] = asset
+  else delete selection[asset.asset_id]
+  labelSelection.value = selection
+}
+
+function selectVisibleLabelAssets() {
+  const selection = { ...labelSelection.value }
+  for (const asset of visibleAssets.value) selection[asset.asset_id] = asset
+  labelSelection.value = selection
+}
+
+function printSelectedLabels() {
+  const selected = Object.values(labelSelection.value)
+  if (selected.length) emit('print-labels', selected)
 }
 </script>
 
@@ -130,14 +292,14 @@ function selectVisibleAssets() {
   <section class="panel checkout-center">
     <div class="section-header">
       <div>
-        <h3>Asset checkout</h3>
-        <p class="muted-text">Find an asset to see its checkout history, check it out, or record a return.</p>
+        <h3>Equipment checkout</h3>
+        <p class="muted-text">Search the equipment catalog, check items out to staff, and record returns.</p>
       </div>
-      <a v-if="live" class="btn btn-outline" :href="spatialApi.currentLoansCsvUrl()">Export current loans CSV</a>
+      <a v-if="live" class="btn btn-outline" :href="spatialApi.equipmentCurrentLoansCsvUrl()">Export current loans CSV</a>
     </div>
 
     <div class="filter-bar checkout-filter-bar">
-      <div class="checkout-filters" role="group" aria-label="Filter assets by checkout availability">
+      <div class="checkout-filters" role="group" aria-label="Filter equipment by checkout availability">
         <button
           v-for="option in filters"
           :key="option.value"
@@ -148,56 +310,115 @@ function selectVisibleAssets() {
           @click="filter = option.value"
         >{{ option.label }}</button>
       </div>
-      <input v-model="search" class="input-text checkout-search" type="search" aria-label="Search assets" placeholder="Search name, code, or holder">
+      <input v-model="search" class="input-text checkout-search" type="search" aria-label="Search equipment" placeholder="Search ID, name, type, room, or borrower">
     </div>
 
     <div class="checkout-label-actions">
-      <span>{{ selectedAssetIds.length }} selected</span>
-      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="selectVisibleAssets">Select visible</button>
-      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedAssetIds.length" @click="selectedAssetIds = []">Clear selection</button>
-      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', [...selectedAssetIds])">Print labels</button>
+      <span>{{ selectedLabelCount }} selected</span>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="selectVisibleLabelAssets">Select visible</button>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedLabelCount" @click="labelSelection = {}">Clear selection</button>
+      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedLabelCount" @click="printSelectedLabels">Print labels</button>
     </div>
 
-    <p v-if="!live" class="checkout-offline">Checkout records are available when the live backend is connected. Demo assets are read-only.</p>
+    <p v-if="!live" class="checkout-offline">Connect the live backend to check out catalogued equipment.</p>
     <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
-    <div v-if="loading" class="empty-tip">Loading assets…</div>
-    <div v-else-if="!visibleAssets.length" class="empty-tip">No assets match this view.</div>
+    <div v-if="loading" class="empty-tip">Loading equipment…</div>
+    <div v-else-if="!visibleAssets.length" class="empty-tip">No equipment matches this view.</div>
     <div v-else class="table-wrap">
       <table class="data-table checkout-table">
         <thead>
           <tr>
             <th><span class="sr-only">Select for label printing</span></th>
-            <th>Asset</th>
+            <th>Equipment</th>
             <th>Availability</th>
-            <th>Current holder</th>
+            <th>Current borrower</th>
             <th>Due back</th>
+            <th>Assigned room</th>
             <th></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="asset in visibleAssets" :key="asset.id" :class="{ 'checkout-selected': selectedRoomId === asset.id }">
-            <td>
-              <input
-                type="checkbox"
-                :checked="selectedAssetIds.includes(asset.id)"
-                :aria-label="`Select ${asset.room_code} for label printing`"
-                @change="toggleSelectedAsset(asset.id)"
-              >
-            </td>
-            <td>
-              <strong>{{ asset.room_code }} · {{ asset.room_name }}</strong>
-              <div class="muted-text">Asset ID {{ asset.id }}</div>
-            </td>
-            <td><span class="checkout-status" :class="`is-${asset.availability ?? 'available'}`">{{ availabilityLabel(asset) }}</span></td>
-            <td>{{ asset.current_holder || '—' }}</td>
-            <td>{{ dateLabel(asset.checkout_due_date) }}</td>
-            <td>
-              <div class="checkout-row-actions">
-                <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">View details</button>
-                <button class="btn btn-outline btn-xs" type="button" :disabled="!live" @click="emit('locate-asset', asset.id)">Find location</button>
-              </div>
-            </td>
-          </tr>
+          <template v-for="asset in visibleAssets" :key="asset.asset_id">
+            <tr :class="{ 'checkout-selected': selectedAssetId === asset.asset_id || (asset.assigned_room_id !== null && selectedRoomId === asset.assigned_room_id) }">
+              <td>
+                <input type="checkbox" :checked="Boolean(labelSelection[asset.asset_id])" :aria-label="`Select ${asset.asset_id} for label printing`" @change="toggleLabelAsset(asset, ($event.target as HTMLInputElement).checked)">
+              </td>
+              <td>
+                <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)" target="_blank" rel="noopener">{{ asset.name }}</a>
+                <div class="muted-text">{{ asset.asset_id }} · {{ asset.asset_type }}<span v-if="asset.serial_number"> · {{ asset.serial_number }}</span></div>
+              </td>
+              <td><span class="checkout-status" :class="`is-${availabilityOf(asset)}`">{{ availabilityLabel(asset) }}</span></td>
+              <td>{{ asset.current_holder || '—' }}</td>
+              <td>{{ dateLabel(asset.checkout_due_date) }}</td>
+              <td>{{ asset.assigned_room_code || 'Unassigned' }}</td>
+              <td>
+                <div class="checkout-row-actions">
+                  <button class="btn btn-primary btn-xs" type="button" @click="toggleAsset(asset)">{{ selectedAssetId === asset.asset_id ? 'Hide details' : 'Check out / details' }}</button>
+                  <button v-if="asset.assigned_room_id !== null" class="btn btn-outline btn-xs" type="button" @click="selectRoom(asset)">View room</button>
+                  <button v-if="asset.assigned_room_id !== null" class="btn btn-outline btn-xs" type="button" :disabled="!live" @click="locateRoom(asset)">Find location</button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="selectedAssetId === asset.asset_id" class="checkout-detail-row">
+              <td colspan="7">
+                <div v-if="detailLoading" class="empty-tip">Loading loan history…</div>
+                <div v-else-if="selectedDetail" class="equipment-detail">
+                  <div class="equipment-detail-heading">
+                    <div>
+                      <h4>{{ selectedDetail.asset.name }}</h4>
+                      <span class="muted-text">{{ selectedDetail.asset.asset_id }} · {{ selectedDetail.asset.asset_type }}</span>
+                    </div>
+                    <a :href="spatialApi.equipmentAssetDetailUrl(selectedDetail.asset.asset_id)" target="_blank" rel="noopener">Open asset record</a>
+                  </div>
+
+                  <form v-if="!selectedDetail.current_loan" class="checkout-form" @submit.prevent="checkOut">
+                    <label>
+                      Borrower
+                      <input v-model="borrower" class="input-text" type="text" maxlength="120" required autocomplete="name" placeholder="Staff member name">
+                    </label>
+                    <label>
+                      Due back
+                      <input v-model="dueDate" class="input-text" type="date" :min="todayDate()" required>
+                    </label>
+                    <label class="checkout-full-width">
+                      Handover notes
+                      <textarea v-model="handoffNote" class="input-text" rows="2" maxlength="1000" placeholder="Condition or accessories handed over"></textarea>
+                    </label>
+                    <button class="btn btn-primary checkout-full-width" type="submit" :disabled="saving || !borrower.trim() || !dueDate">{{ saving ? 'Saving…' : 'Check out equipment' }}</button>
+                  </form>
+                  <form v-else class="checkout-form" @submit.prevent="recordReturn">
+                    <div class="checkout-current-loan checkout-full-width">
+                      <strong>Held by {{ selectedDetail.current_loan.borrower }}</strong>
+                      <span>Due {{ dateLabel(selectedDetail.current_loan.due_date) }}</span>
+                      <a :href="spatialApi.equipmentCheckoutReceiptUrl(selectedDetail.current_loan.id)" target="_blank" rel="noopener">View current loan</a>
+                    </div>
+                    <label class="checkout-full-width">
+                      Return notes
+                      <textarea v-model="returnNote" class="input-text" rows="2" maxlength="1000" placeholder="Condition on return"></textarea>
+                    </label>
+                    <button class="btn btn-accent checkout-full-width" type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Record return' }}</button>
+                  </form>
+
+                  <div class="checkout-history">
+                    <h5>Lending history</h5>
+                    <p v-if="!selectedDetail.history.length" class="empty-tip">No lending history.</p>
+                    <ul v-else class="checkout-history-list">
+                      <li v-for="loan in selectedDetail.history" :key="loan.id">
+                        <div class="checkout-history-top">
+                          <strong>{{ loan.borrower }}</strong>
+                          <a :href="spatialApi.equipmentCheckoutReceiptUrl(loan.id)" target="_blank" rel="noopener">View loan</a>
+                        </div>
+                        <span>Checked out {{ dateLabel(loan.checked_out_at) }} · Due {{ dateLabel(loan.due_date) }}</span>
+                        <span v-if="loan.returned_at">Returned {{ dateLabel(loan.returned_at) }}</span>
+                        <span v-if="loan.handoff_note">Handover: {{ loan.handoff_note }}</span>
+                        <span v-if="loan.return_note">Return: {{ loan.return_note }}</span>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </div>
@@ -223,7 +444,7 @@ function selectVisibleAssets() {
 }
 
 .checkout-search {
-  min-width: min(280px, 100%);
+  min-width: min(300px, 100%);
 }
 
 .checkout-label-actions {
@@ -263,65 +484,167 @@ function selectVisibleAssets() {
 }
 
 .checkout-offline {
-  background: #f8fafc;
-  color: #475569;
+  color: #815b14;
+  background: #fff8e6;
 }
 
 .checkout-error {
-  background: #fef2f2;
-  color: #b91c1c;
+  color: #a12d35;
+  background: #fff0f0;
 }
 
 .checkout-table tbody tr {
-  cursor: pointer;
+  cursor: default;
 }
 
-.checkout-table tbody tr:hover,
-.checkout-table tbody tr.checkout-selected {
-  background: #eff6ff;
+.checkout-table tbody tr.checkout-selected td {
+  background: #f2f7fd;
+}
+
+.checkout-asset-link,
+.equipment-detail-heading a,
+.checkout-current-loan a,
+.checkout-history-top a {
+  color: var(--primary);
+  font-weight: 650;
+}
+
+.checkout-detail-row td {
+  padding: 0;
+  background: #f8fafc;
+}
+
+.equipment-detail {
+  padding: 18px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.equipment-detail-heading,
+.checkout-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.equipment-detail-heading h4,
+.checkout-history h5 {
+  margin: 0;
+}
+
+.checkout-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.checkout-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.checkout-form .input-text {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.checkout-full-width {
+  grid-column: 1 / -1;
+}
+
+.checkout-current-loan {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.checkout-history {
+  margin-top: 18px;
+}
+
+.checkout-history-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkout-history-list li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.checkout-history-top {
+  font-size: 13px;
 }
 
 .checkout-row-actions {
   display: flex;
-  gap: 6px;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .checkout-status {
-  display: inline-block;
-  padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: #dcfce7;
-  color: #166534;
-  font-size: 11.5px;
+  color: #1d6b4f;
+  background: #e7f6ef;
+  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .checkout-status.is-checked_out,
 .checkout-status.is-upcoming {
-  background: #fef3c7;
-  color: #92400e;
+  color: #8a5b0a;
+  background: #fff4d9;
 }
 
 .checkout-status.is-overdue {
-  background: #fee2e2;
-  color: #991b1b;
+  color: #a12d35;
+  background: #ffe8e8;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 780px) {
   .checkout-filter-bar {
-    align-items: stretch;
+    display: grid;
   }
 
   .checkout-search {
     width: 100%;
   }
+
   .checkout-label-actions {
     flex-wrap: wrap;
   }
-  .checkout-row-actions {
-    flex-wrap: wrap;
+
+  .checkout-form {
+    grid-template-columns: 1fr;
+  }
+
+  .checkout-full-width {
+    grid-column: auto;
+  }
+
+  .equipment-detail {
+    padding: 14px 10px;
   }
 }
 </style>

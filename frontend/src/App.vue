@@ -8,9 +8,11 @@ import OptimizerStudio from './components/OptimizerStudio.vue'
 import AnalyticsBoard from './components/AnalyticsBoard.vue'
 import MapShortlist from './components/MapShortlist.vue'
 import CheckoutCenter from './components/CheckoutCenter.vue'
+import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
 import FloorplanLocator from './components/FloorplanLocator.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
+import { roomAuditApi } from './services/roomAuditApi'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
 import {
@@ -38,11 +40,15 @@ import type {
   WorkflowOrder,
   WorkflowType,
 } from './types/spatial'
+import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'room-audit' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
-const activeTab = ref<TabKey>('twin')
+const pageQuery = new URLSearchParams(window.location.search)
+const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
+const deepLinkPrintAssetId = pageQuery.get('print_asset')?.trim() || null
+const activeTab = ref<TabKey>(deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
 const isLiveBackend = ref(false)
 const toastMessage = ref<string | null>(null)
 const toastTone = ref<'info' | 'error'>('info')
@@ -64,10 +70,11 @@ const selectedRoom = ref<Room | null>(null)
 const inventoryStartRequest = ref<{ roomId?: number; floorId?: number; nonce: number } | null>(null)
 let inventoryRequestNonce = 0
 const labelPrinterOpen = ref(false)
-const labelAssets = ref<Room[]>([])
-const deepLinkAssetId = Number(new URLSearchParams(window.location.search).get('asset_id'))
+const labelAssets = ref<CatalogAsset[]>([])
+const deepLinkAssetId = Number(pageQuery.get('asset_id'))
 let deepLinkHandled = false
-const floorplanTargetAssetId = ref<number | null>(null)
+let deepLinkPrintHandled = false
+const floorplanTargetAssetId = ref<string | null>(null)
 const colorMode = ref<ColorMode>('status')
 const dxfPreview = ref<DxfParseResult | null>(null)
 const dxfDiffPreview = ref<ReturnType<typeof compareDrawings> | null>(null)
@@ -124,10 +131,12 @@ async function syncFromBackend() {
       selectedAuditOrderNo.value = wfList[0].workflow_no
     }
     await openDeepLinkedAsset()
+    await openDeepLinkedAssetLabel()
   } catch {
     isLiveBackend.value = false
     refreshOfflineDerived()
     await openDeepLinkedAsset()
+    await openDeepLinkedAssetLabel()
   }
 }
 
@@ -149,22 +158,21 @@ async function openDeepLinkedAsset() {
   }
 }
 
-function handlePrintSelectedLabels(assetIds: number[]) {
-  const roomById = new Map(rooms.value.map((room) => [room.id, room]))
-  labelAssets.value = assetIds.map((id) => roomById.get(id)).filter((room): room is Room => Boolean(room))
-  if (!labelAssets.value.length) return
-  labelPrinterOpen.value = true
+async function openDeepLinkedAssetLabel() {
+  if (deepLinkPrintHandled || !deepLinkPrintAssetId) return
+  deepLinkPrintHandled = true
+  if (!isLiveBackend.value) return
+  try {
+    const asset = await roomAuditApi.getAsset(deepLinkPrintAssetId)
+    handlePrintSelectedLabels([asset])
+  } catch (error) {
+    notify((error as Error).message || `Asset ${deepLinkPrintAssetId} could not be opened for label printing.`, 'error')
+  }
 }
 
-function handlePrintSingleLabel(room: Room) {
-  labelAssets.value = [room]
-  labelPrinterOpen.value = true
-}
-
-function handleStartRoomInventory(room: Room) {
-  selectedRoom.value = null
-  inventoryStartRequest.value = { roomId: room.id, nonce: ++inventoryRequestNonce }
-  activeTab.value = 'room-audit'
+function handlePrintSelectedLabels(assets: CatalogAsset[]) {
+  labelAssets.value = assets
+  if (labelAssets.value.length) labelPrinterOpen.value = true
 }
 
 async function refreshRoomsAfterCheckout() {
@@ -196,7 +204,15 @@ function handleSelectBuilding(buildingId: number) {
 
 function handleSelectFloor(floorId: number) {
   selectedFloorId.value = floorId
+  const floor = floors.value.find((item) => item.id === floorId)
+  if (floor) selectedBuildingId.value = floor.building_id
   selectedRoom.value = null
+}
+
+function handleStartRoomInventory(room: Room) {
+  selectedRoom.value = null
+  inventoryStartRequest.value = { roomId: room.id, nonce: ++inventoryRequestNonce }
+  activeTab.value = 'room-inventory'
 }
 
 function handleLocateOnFloorplan(assetId: number) {
@@ -205,6 +221,12 @@ function handleLocateOnFloorplan(assetId: number) {
     selectedBuildingId.value = room.building_id
     selectedFloorId.value = room.floor_id
   }
+  floorplanTargetAssetId.value = null
+  selectedRoom.value = null
+  activeTab.value = 'floorplans'
+}
+
+function handleLocateCatalogAsset(assetId: string) {
   floorplanTargetAssetId.value = assetId
   selectedRoom.value = null
   activeTab.value = 'floorplans'
@@ -562,8 +584,9 @@ async function handleInspectAudits(order: WorkflowOrder) {
       </button>
       <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
-      <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">空间资产盘点</button>
-      <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">Find on floor plan</button>
+      <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
+      <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="activeTab = 'room-inventory'">空间资产盘点</button>
+      <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">楼层资产定位</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'analytics' }" @click="activeTab = 'analytics'">折旧与维修 SLA</button>
@@ -617,13 +640,22 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :live="isLiveBackend"
         :rooms="rooms"
         :selected-room-id="selectedRoom?.id ?? null"
+        :initial-asset-id="deepLinkEquipmentAssetId"
         @select-room="(room) => (selectedRoom = room)"
         @locate-asset="handleLocateOnFloorplan"
         @print-labels="handlePrintSelectedLabels"
       />
 
-      <RoomInventoryCenter
+      <RoomAuditCenter
         v-else-if="activeTab === 'room-audit'"
+        :live="isLiveBackend"
+        :rooms="rooms"
+        @locate-asset="handleLocateCatalogAsset"
+        @print-labels="handlePrintSelectedLabels"
+      />
+
+      <RoomInventoryCenter
+        v-else-if="activeTab === 'room-inventory'"
         :live="isLiveBackend"
         :rooms="rooms"
         :floors="floors"
@@ -639,7 +671,6 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :selected-floor-id="selectedFloorId"
         :initial-asset-id="floorplanTargetAssetId"
         @select-floor="handleSelectFloor"
-        @select-room="(room) => (selectedRoom = room)"
       />
 
       <OptimizerStudio v-else-if="activeTab === 'planning'" :rooms="rooms" :departments="departments" :live="isLiveBackend" :actor="currentActor" :role="currentRole" @created="(orders) => { workflows.unshift(...orders); refreshOfflineDerived(); activeTab = 'workflows' }" @notify="(message, error) => notify(message, error ? 'error' : 'info')" />
@@ -661,7 +692,6 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @quick-workflow="handleQuickWorkflow"
       @checkout-updated="refreshRoomsAfterCheckout"
       @locate-floorplan="handleLocateOnFloorplan"
-      @print-label="handlePrintSingleLabel"
       @start-room-inventory="handleStartRoomInventory"
     />
 

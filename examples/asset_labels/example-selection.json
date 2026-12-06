@@ -1,6 +1,5 @@
 {
-  "room_codes": ["A105", "A102", "A201"],
-  "application_base_url": "http://127.0.0.1:5173",
+  "asset_ids": ["EQ-A105-001", "EQ-A105-002", "EQ-A102-001"],
   "layout": "sheet",
   "paper_size": "a4",
   "start_position": 4

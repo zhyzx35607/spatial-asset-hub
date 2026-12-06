@@ -11,6 +11,9 @@ import type {
   DashboardOverview,
   Department,
   DxfParseResult,
+  EquipmentCheckoutAsset,
+  EquipmentCheckoutDetail,
+  EquipmentCheckoutLoan,
   Floor,
   FloorplanPin,
   FloorplanRecord,
@@ -27,14 +30,20 @@ export async function requestJson<T>(path: string, init?: RequestInit): Promise<
   const resp = await fetch(`${API_BASE}${path}`, init)
   if (!resp.ok) {
     let message = `HTTP ${resp.status}`
+    let detail: unknown
     try {
       const err = await resp.json()
-      if (err?.detail) message = String(err.detail)
+      detail = err?.detail
+      if (typeof detail === 'string') message = detail
+      else if (detail && typeof detail === 'object' && 'message' in detail) {
+        message = String(detail.message)
+      }
     } catch {
       // ignore non-json error body
     }
-    const error = new Error(message) as Error & { status?: number }
+    const error = new Error(message) as Error & { status?: number; detail?: unknown }
     error.status = resp.status
+    error.detail = detail
     throw error
   }
   return (await resp.json()) as T
@@ -74,7 +83,7 @@ export const spatialApi = {
       body,
     })
   },
-  addFloorplanPin: (floorId: number, payload: { asset_id: number; x: number; y: number }) =>
+  addFloorplanPin: (floorId: number, payload: { asset_id: string; x: number; y: number }) =>
     requestJson<FloorplanPin>(`/api/floors/${floorId}/floorplan/pins`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -100,6 +109,29 @@ export const spatialApi = {
     requestJson<CheckoutAsset[]>(`/api/checkout/assets?availability=${availability}`),
   getCheckoutAsset: (roomId: number) =>
     requestJson<CheckoutDetail>(`/api/checkout/assets/${roomId}`),
+  getEquipmentCheckoutAssets: (availability: CheckoutAvailability | 'all' = 'all') =>
+    requestJson<EquipmentCheckoutAsset[]>(`/api/equipment-checkout/assets?availability=${availability}`),
+  getEquipmentCheckoutAsset: (assetId: string) =>
+    requestJson<EquipmentCheckoutDetail>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}`),
+  checkoutEquipmentAsset: (
+    assetId: string,
+    payload: { borrower: string; due_date: string; handoff_note: string },
+  ) =>
+    requestJson<EquipmentCheckoutLoan>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}/checkout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  returnEquipmentCheckout: (loanId: number, return_note: string) =>
+    requestJson<EquipmentCheckoutLoan>(`/api/equipment-checkout/loans/${loanId}/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ return_note }),
+    }),
+  equipmentCheckoutReceiptUrl: (loanId: number) =>
+    `${API_BASE}/api/equipment-checkout/loans/${loanId}/receipt.html`,
+  equipmentCurrentLoansCsvUrl: () => `${API_BASE}/api/equipment-checkout/loans.csv`,
+  equipmentAssetDetailUrl: (assetId: string) => `${API_BASE}/assets/${encodeURIComponent(assetId)}`,
   previewAssetLabels: (payload: AssetLabelRequest) =>
     requestJson<AssetLabelPreview>('/api/asset-labels/preview', {
       method: 'POST',

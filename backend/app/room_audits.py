@@ -4,8 +4,9 @@ import csv
 import html
 import io
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
+from urllib.parse import quote, urlencode
 
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
@@ -31,6 +32,16 @@ class UnexpectedAssetRequest(BaseModel):
 
 
 def _asset_dict(row: sqlite3.Row) -> dict:
+    due_date = row["checkout_due_date"]
+    current_holder = row["current_holder"]
+    due_status = None
+    if current_holder is not None and due_date:
+        due_day = date.fromisoformat(str(due_date))
+        today = datetime.now(UTC).date()
+        if due_day < today:
+            due_status = "overdue"
+        elif due_day <= today + timedelta(days=7):
+            due_status = "upcoming"
     return {
         "asset_id": str(row["asset_id"]),
         "name": str(row["name"]),
@@ -45,14 +56,24 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "assigned_room_name": str(row["assigned_room_name"])
         if row["assigned_room_name"] is not None
         else None,
+        "availability": "checked_out" if current_holder is not None else "available",
+        "current_holder": str(current_holder) if current_holder is not None else None,
+        "checkout_due_date": str(due_date) if due_date is not None else None,
+        "due_status": due_status,
+        "current_loan_id": int(row["current_loan_id"])
+        if row["current_loan_id"] is not None
+        else None,
     }
 
 
 def _asset_select() -> str:
     return """
-        SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name
+        SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name,
+               l.borrower AS current_holder, l.due_date AS checkout_due_date,
+               l.id AS current_loan_id
         FROM room_assets a
         LEFT JOIN rooms r ON r.id = a.assigned_room_id
+        LEFT JOIN equipment_loans l ON l.asset_id = a.asset_id AND l.returned_at IS NULL
     """
 
 
@@ -186,14 +207,14 @@ def register_room_audit_routes(app, get_db) -> None:
         rows = conn.execute(_asset_select() + f" {where} ORDER BY a.asset_id LIMIT 500", params).fetchall()
         return [_asset_dict(row) for row in rows]
 
-    @app.get("/api/assets/{asset_id}", tags=["Assets"])
+    @app.get("/api/assets/{asset_id:path}", tags=["Assets"])
     def get_asset(asset_id: str, conn: DbConn) -> dict:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         return _asset_dict(row)
 
-    @app.get("/assets/{asset_id}", tags=["Assets"], response_class=HTMLResponse)
+    @app.get("/assets/{asset_id:path}", tags=["Assets"], response_class=HTMLResponse)
     def asset_detail_page(
         asset_id: str,
         conn: DbConn,
@@ -207,6 +228,22 @@ def register_room_audit_routes(app, get_db) -> None:
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
         location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
         values["location"] = html.escape(location or "未分配")
+        print_label_url = html.escape(f"/?{urlencode({'print_asset': asset['asset_id']})}", quote=True)
+        if asset["current_holder"]:
+            if asset["due_status"] == "overdue":
+                values["availability"] = "逾期"
+            elif asset["due_status"] == "upcoming":
+                values["availability"] = "即将到期"
+            else:
+                values["availability"] = "借出中"
+            values["checkout"] = (
+                f"<dt>当前借用人</dt><dd>{values['current_holder']}</dd>"
+                f"<dt>应归还日期</dt><dd>{values['checkout_due_date']}</dd>"
+                f"<dt>借用记录</dt><dd><a href=\"/api/equipment-checkout/loans/{values['current_loan_id']}/receipt.html\">查看借用记录</a></dd>"
+            )
+        else:
+            values["availability"] = "可借用"
+            values["checkout"] = ""
         room_options = conn.execute(
             "SELECT id, room_code, room_name FROM rooms ORDER BY room_code"
         ).fetchall()
@@ -264,7 +301,7 @@ def register_room_audit_routes(app, get_db) -> None:
         )
         page = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>资产详情 · {values['asset_id']}</title>
+<title>资产详情 · {values['asset_id']}</title><link rel="icon" href="data:,">
 <style>
 body {{ margin: 0; padding: 24px 16px; color: #172033; background: #f8fafc; font: 16px/1.5 system-ui, sans-serif; }}
 main {{ max-width: 620px; margin: 0 auto; padding: 22px; border: 1px solid #dbe3ee; border-radius: 12px; background: #fff; }}
@@ -282,13 +319,17 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .inventory h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
 #inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
+.print-label {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
 </style></head><body><main>
-<a href="/">空间资产平台</a><p>资产标签详情</p>
+<a href="/">空间资产中枢</a><p>设备台账详情</p>
 <h1>{values['name']}</h1>
 <dl><dt>资产编号</dt><dd>{values['asset_id']}</dd>
 <dt>类型</dt><dd>{values['asset_type']}</dd>
 <dt>序列号</dt><dd>{values['serial_number'] or '—'}</dd>
-<dt>当前归属</dt><dd>{values['location']}</dd></dl>
+<dt>当前归属</dt><dd>{values['location']}</dd>
+<dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
+<a class="print-label" href="{print_label_url}">打印二维码标签</a>
+<a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 {inventory_action}
 </main></body></html>"""
         return HTMLResponse(page)
