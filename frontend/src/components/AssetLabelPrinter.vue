@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
-import type { AssetLabelPreview, AssetLabelRecord, AssetLabelRequest, Room } from '../types/spatial'
+import type { CatalogAsset } from '../types/roomAudit'
+import type { AssetLabelPreview, AssetLabelRecord, AssetLabelRequest } from '../types/spatial'
 
-const props = defineProps<{ assets: Room[] }>()
+const props = defineProps<{ assets: CatalogAsset[] }>()
 const emit = defineEmits<{ (event: 'close'): void }>()
 
 const layout = ref<'small' | 'sheet'>('sheet')
@@ -18,7 +19,7 @@ const currentPage = ref(0)
 let previewTimer: ReturnType<typeof setTimeout> | undefined
 let previewRequest = 0
 
-const assetIds = computed(() => props.assets.map((asset) => asset.id))
+const assetIds = computed(() => props.assets.map((asset) => asset.asset_id))
 const requestPayload = computed<AssetLabelRequest>(() => ({
   asset_ids: assetIds.value,
   base_url: baseUrl.value.trim(),
@@ -172,9 +173,9 @@ async function downloadPdf() {
           <div class="label-asset-list">
             <strong>Selected assets</strong>
             <ol>
-              <li v-for="asset in assets" :key="asset.id">
-                <span>{{ asset.room_name }}</span>
-                <code>{{ asset.id }} · {{ asset.room_code }}</code>
+              <li v-for="asset in assets" :key="asset.asset_id">
+                <span>{{ asset.name }}</span>
+                <code>{{ asset.asset_id }} · {{ asset.asset_type }}</code>
               </li>
             </ol>
           </div>
@@ -190,13 +191,13 @@ async function downloadPdf() {
           <div v-if="preview" class="label-page-wrap">
             <div class="label-preview-page" :style="pageStyle">
               <div class="label-preview-grid" :style="gridStyle">
-                <article v-for="(label, index) in visibleSlots" :key="label?.id ?? `empty-${index}`" class="label-preview-item" :class="{ empty: !label }">
+                <article v-for="(label, index) in visibleSlots" :key="label?.asset_id ?? `empty-${index}`" class="label-preview-item" :class="{ empty: !label }">
                   <template v-if="label">
                     <div class="label-preview-qr" v-html="label.qr_svg" />
                     <div class="label-preview-copy">
-                      <strong>{{ label.room_name }}</strong>
-                      <span>{{ label.room_code }}</span>
-                      <code>ID {{ label.id }}</code>
+                      <strong>{{ label.name }}</strong>
+                      <span>{{ label.asset_type }}</span>
+                      <code>{{ label.asset_id }}</code>
                     </div>
                   </template>
                 </article>

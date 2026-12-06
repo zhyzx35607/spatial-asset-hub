@@ -30,6 +30,18 @@ jobs:
       - name: Run pytest suite
         run: pytest -v
 
+      - name: Run asset label tests
+        working-directory: .
+        run: python -m pytest tests/test_asset_labels.py -q
+
+      - name: Install asset label smoke dependencies
+        working-directory: .
+        run: pip install -r examples/asset_labels/requirements-smoke.txt
+
+      - name: Run asset label PDF and QR smoke
+        working-directory: .
+        run: python scripts/smoke-asset-labels.py
+
       - name: Check Python formatting and diagnostics
         run: ruff check --select E9,F63,F7,F82 app tests benchmarks
 
@@ -92,6 +104,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     steps:

@@ -20,7 +20,6 @@ const emit = defineEmits<{
   (e: 'quick-workflow', room: Room, wfType: WorkflowType): void
   (e: 'checkout-updated'): void
   (e: 'locate-floorplan', roomId: number): void
-  (e: 'print-label', room: Room): void
   (e: 'start-room-inventory', room: Room): void
 }>()
 
@@ -48,10 +47,10 @@ const availability = computed(() => {
   return asset?.availability ?? 'available'
 })
 const availabilityText = computed(() => {
-  if (availability.value === 'overdue') return 'Overdue'
-  if (availability.value === 'upcoming') return 'Due soon'
-  if (activeLoan.value) return 'Checked out'
-  return 'Available'
+  if (availability.value === 'overdue') return '逾期'
+  if (availability.value === 'upcoming') return '即将到期'
+  if (activeLoan.value) return '借出中'
+  return '可借用'
 })
 
 watch(() => [props.room?.id, props.live] as const, () => {
@@ -79,7 +78,7 @@ async function loadCheckoutDetail() {
     checkoutDetail.value = await spatialApi.getCheckoutAsset(props.room.id)
     checkoutError.value = ''
   } catch (error) {
-    checkoutError.value = (error as Error).message || 'Could not load checkout history.'
+    checkoutError.value = (error as Error).message || '无法加载设备借还记录。'
   } finally {
     checkoutLoading.value = false
   }
@@ -98,7 +97,7 @@ async function checkOut() {
     await loadCheckoutDetail()
     emit('checkout-updated')
   } catch (error) {
-    checkoutError.value = (error as Error).message || 'Could not check out this asset.'
+    checkoutError.value = (error as Error).message || '借出设备失败。'
   } finally {
     checkoutSaving.value = false
   }
@@ -114,7 +113,7 @@ async function recordReturn() {
     await loadCheckoutDetail()
     emit('checkout-updated')
   } catch (error) {
-    checkoutError.value = (error as Error).message || 'Could not record this return.'
+    checkoutError.value = (error as Error).message || '记录设备归还失败。'
   } finally {
     checkoutSaving.value = false
   }
@@ -174,14 +173,6 @@ function dateLabel(value: string | null | undefined): string {
           </div>
         </div>
 
-        <div class="drawer-section asset-label-action">
-          <div>
-            <strong>资产二维码标签</strong>
-            <span>打印后可直接打开此资产详情。</span>
-          </div>
-          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">打印标签</button>
-        </div>
-
         <div class="drawer-section room-inventory-action">
           <div>
             <strong>盘点此房间资产</strong>
@@ -192,60 +183,60 @@ function dateLabel(value: string | null | undefined): string {
 
         <div class="drawer-section floorplan-location-link">
           <div>
-            <strong>Physical location</strong>
-            <span>Open this asset on its floor plan</span>
+            <strong>所在楼层</strong>
+            <span>查看此空间在楼层图纸中的位置</span>
           </div>
-          <button class="btn btn-outline" type="button" @click="emit('locate-floorplan', room.id)">Find on floor plan</button>
+          <button class="btn btn-outline" type="button" @click="emit('locate-floorplan', room.id)">定位到楼层图纸</button>
         </div>
 
         <div class="drawer-section checkout-detail-section">
           <div class="checkout-detail-heading">
-            <h4>Checkout</h4>
+            <h4>设备借还</h4>
             <span class="checkout-status" :class="`is-${availability}`">{{ availabilityText }}</span>
           </div>
-          <div v-if="!live" class="empty-tip">Connect the live backend to record checkouts and returns.</div>
+          <div v-if="!live" class="empty-tip">连接资产服务后可办理设备借还。</div>
           <template v-else>
             <p v-if="checkoutError" class="checkout-error" role="alert">{{ checkoutError }}</p>
-            <p v-if="checkoutLoading" class="muted-text">Loading checkout history…</p>
+            <p v-if="checkoutLoading" class="muted-text">正在加载借还记录…</p>
             <form v-else-if="!activeLoan" class="checkout-form" @submit.prevent="checkOut">
               <label>
-                Borrower
+                借用人
                 <input v-model="borrower" class="input-text" type="text" maxlength="120" required autocomplete="name">
               </label>
               <label>
-                Due back
+                归还日期
                 <input v-model="dueDate" class="input-text" type="date" required>
               </label>
               <label class="checkout-full-width">
-                Handoff note
-                <textarea v-model="handoffNote" class="input-text" rows="2" maxlength="1000" placeholder="Condition or accessories handed over"></textarea>
+                交接备注
+                <textarea v-model="handoffNote" class="input-text" rows="2" maxlength="1000" placeholder="记录设备状态或交接配件"></textarea>
               </label>
-              <button class="btn btn-primary checkout-full-width" type="submit" :disabled="checkoutSaving || !borrower.trim() || !dueDate">{{ checkoutSaving ? 'Saving…' : 'Check out asset' }}</button>
+              <button class="btn btn-primary checkout-full-width" type="submit" :disabled="checkoutSaving || !borrower.trim() || !dueDate">{{ checkoutSaving ? '正在保存…' : '确认借出' }}</button>
             </form>
             <form v-else class="checkout-form" @submit.prevent="recordReturn">
               <div class="checkout-current-loan checkout-full-width">
-                <strong>Held by {{ activeLoan.borrower }}</strong>
-                <span>Due {{ dateLabel(activeLoan.due_date) }}</span>
+                <strong>当前借用人：{{ activeLoan.borrower }}</strong>
+                <span>应归还日期：{{ dateLabel(activeLoan.due_date) }}</span>
               </div>
               <label class="checkout-full-width">
-                Return note
-                <textarea v-model="returnNote" class="input-text" rows="2" maxlength="1000" placeholder="Condition on return"></textarea>
+                归还备注
+                <textarea v-model="returnNote" class="input-text" rows="2" maxlength="1000" placeholder="记录归还时的设备状态"></textarea>
               </label>
-              <button class="btn btn-accent checkout-full-width" type="submit" :disabled="checkoutSaving">{{ checkoutSaving ? 'Saving…' : 'Record return' }}</button>
+              <button class="btn btn-accent checkout-full-width" type="submit" :disabled="checkoutSaving">{{ checkoutSaving ? '正在保存…' : '确认归还' }}</button>
             </form>
             <div class="checkout-history">
-              <h5>Checkout history</h5>
-              <p v-if="!checkoutDetail?.history.length" class="empty-tip">No checkout history.</p>
+              <h5>借还历史</h5>
+              <p v-if="!checkoutDetail?.history.length" class="empty-tip">暂无借还记录。</p>
               <ul v-else class="checkout-history-list">
                 <li v-for="loan in checkoutDetail.history" :key="loan.id">
                   <div class="checkout-history-top">
                     <strong>{{ loan.borrower }}</strong>
-                    <a :href="spatialApi.checkoutReceiptUrl(loan.id)" target="_blank" rel="noopener">Print receipt</a>
+                    <a :href="spatialApi.checkoutReceiptUrl(loan.id)" target="_blank" rel="noopener">打印收据</a>
                   </div>
-                  <span>Checked out {{ dateLabel(loan.checked_out_at) }} · Due {{ dateLabel(loan.due_date) }}</span>
-                  <span v-if="loan.returned_at">Returned {{ dateLabel(loan.returned_at) }}</span>
-                  <span v-if="loan.handoff_note">Handoff: {{ loan.handoff_note }}</span>
-                  <span v-if="loan.return_note">Return: {{ loan.return_note }}</span>
+                  <span>借出于 {{ dateLabel(loan.checked_out_at) }} · 应归还于 {{ dateLabel(loan.due_date) }}</span>
+                  <span v-if="loan.returned_at">归还于 {{ dateLabel(loan.returned_at) }}</span>
+                  <span v-if="loan.handoff_note">交接备注：{{ loan.handoff_note }}</span>
+                  <span v-if="loan.return_note">归还备注：{{ loan.return_note }}</span>
                 </li>
               </ul>
             </div>
@@ -340,15 +331,20 @@ function dateLabel(value: string | null | undefined): string {
   background: #f7faf8;
 }
 
-.asset-label-action {
+.floorplan-location-link > div {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border: 1px solid #dfe9e4;
-  border-radius: 9px;
-  padding: 12px;
-  background: #f7faf8;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.floorplan-location-link strong {
+  color: #37574c;
+  font-size: 12px;
+}
+
+.floorplan-location-link span {
+  color: #778780;
+  font-size: 11px;
 }
 
 .room-inventory-action {
@@ -374,38 +370,6 @@ function dateLabel(value: string | null | undefined): string {
 }
 
 .room-inventory-action span {
-  color: #778780;
-  font-size: 11px;
-}
-
-.asset-label-action > div {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.asset-label-action strong {
-  color: #37574c;
-  font-size: 12px;
-}
-
-.asset-label-action span {
-  color: #778780;
-  font-size: 11px;
-}
-
-.floorplan-location-link > div {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.floorplan-location-link strong {
-  color: #37574c;
-  font-size: 12px;
-}
-
-.floorplan-location-link span {
   color: #778780;
   font-size: 11px;
 }
