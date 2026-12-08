@@ -151,7 +151,8 @@ CREATE TABLE IF NOT EXISTS room_assets (
     name TEXT NOT NULL,
     asset_type TEXT NOT NULL,
     serial_number TEXT NOT NULL DEFAULT '',
-    assigned_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL
+    assigned_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL,
+    condition_status TEXT NOT NULL DEFAULT 'normal'
 );
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
@@ -233,6 +234,46 @@ CREATE TABLE IF NOT EXISTS room_inventory_entries (
 CREATE INDEX IF NOT EXISTS idx_room_inventory_entries_inventory
     ON room_inventory_entries(inventory_id, id);
 
+CREATE TABLE IF NOT EXISTS maintenance_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_no TEXT NOT NULL UNIQUE,
+    asset_id TEXT NOT NULL,
+    room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL,
+    room_code TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL,
+    discovered_at TEXT NOT NULL,
+    assignee TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'in_progress', 'completed')),
+    actual_cost_cents INTEGER,
+    completed_asset_status TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_maintenance_orders_room_status
+    ON maintenance_orders(room_id, status, id DESC);
+CREATE INDEX IF NOT EXISTS idx_maintenance_orders_assignee_status
+    ON maintenance_orders(assignee, status, id DESC);
+
+CREATE TABLE IF NOT EXISTS maintenance_order_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES maintenance_orders(id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    image_data BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS maintenance_order_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id INTEGER NOT NULL REFERENCES maintenance_orders(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_one_active_per_room
     ON checkout_loans(room_id) WHERE returned_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_checkout_due_date
@@ -249,6 +290,13 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    room_asset_columns = {
+        str(row["name"]) for row in conn.execute("PRAGMA table_info(room_assets)")
+    }
+    if "condition_status" not in room_asset_columns:
+        conn.execute(
+            "ALTER TABLE room_assets ADD COLUMN condition_status TEXT NOT NULL DEFAULT 'normal'"
+        )
     pin_columns = {
         str(row["name"]): str(row["type"]).upper()
         for row in conn.execute("PRAGMA table_info(floorplan_pins)")

@@ -21,6 +21,7 @@ const emit = defineEmits<{
   (e: 'checkout-updated'): void
   (e: 'locate-floorplan', roomId: number): void
   (e: 'start-room-inventory', room: Room): void
+  (e: 'maintenance-room', roomId: number): void
   (e: 'print-label', room: Room): void
 }>()
 
@@ -257,9 +258,9 @@ function dateLabel(value: string | null | undefined): string {
             <button
               type="button"
               class="btn btn-secondary"
-              @click="emit('quick-workflow', room, 'maintenance_order')"
+              @click="emit('maintenance-room', room.id)"
             >
-              发起设施报修
+              查看此空间维修工单
             </button>
             <button
               type="button"
