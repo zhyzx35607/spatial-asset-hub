@@ -26,13 +26,13 @@ class SmokeError(RuntimeError):
 
 class ChineseArgumentParser(argparse.ArgumentParser):
     def format_usage(self) -> str:
-        return super().format_usage().replace("usage:", "用法：")
+        return super().format_usage().replace("usage: ", "用法：")
 
     def format_help(self) -> str:
         return (
             super()
             .format_help()
-            .replace("usage:", "用法：")
+            .replace("usage: ", "用法：")
             .replace("options:", "可选参数：")
             .replace("optional arguments:", "可选参数：")
         )

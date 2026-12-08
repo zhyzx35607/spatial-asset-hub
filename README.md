@@ -54,7 +54,7 @@ npm run dev
 
 盘点页面适合手机现场操作：可按资产编号搜索，逐项登记“已找到”“未找到”或“位置不符”，并填写发现位置和备注。完成数量与未核实数量会随记录更新；仍有未核实设备时也可结束本次盘点，之后查看或筛选这些条目。结束盘点不会自动把未找到设备标记为丢失，也不会根据发现位置改写资产目录中的房间归属。
 
-导出的 CSV 覆盖本次快照中的全部预期资产，包含资产编号、应在位置、盘点状态、发现位置和备注，便于保留完整结果并继续核查。五件资产的独立演示房间为 `STK-101`，资产编号为 `EQ-STK-101-001` 至 `EQ-STK-101-005`。运行应用、API 烟测和 390 × 844 手机视口浏览器烟测的步骤见 [`examples/room_audit/README.md`](examples/room_audit/README.md)；脚本参数可通过 `python scripts/smoke_room_inventory.py --help` 查看。
+导出的 CSV 覆盖本次快照中的全部预期资产，包含资产编号、应在位置、盘点状态、发现位置和备注，便于保留完整结果并继续核查。五件资产的独立演示房间为 `STK-101`，资产编号为 `EQ-STK-101-001` 至 `EQ-STK-101-005`。运行应用、API 烟测和 390 × 844 手机视口浏览器烟测的步骤见 [`examples/room_audit/README.md`](examples/room_audit/README.md)。API 烟测可通过 `python3 scripts/smoke_room_inventory.py --help` 查看帮助，浏览器烟测可通过 `node scripts/smoke-room-stocktake.mjs --help` 查看选项和环境变量。
 
 ## 打印资产二维码标签
 

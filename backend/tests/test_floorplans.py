@@ -95,7 +95,11 @@ def test_legacy_room_pins_are_preserved_and_only_unambiguous_pins_migrate(tmp_pa
             id INTEGER PRIMARY KEY,
             floor_id INTEGER NOT NULL REFERENCES floors(id)
         );
-        CREATE TABLE rooms (id INTEGER PRIMARY KEY);
+        CREATE TABLE rooms (
+            id INTEGER PRIMARY KEY,
+            room_code TEXT NOT NULL,
+            room_name TEXT NOT NULL
+        );
         CREATE TABLE room_assets (
             asset_id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -113,7 +117,7 @@ def test_legacy_room_pins_are_preserved_and_only_unambiguous_pins_migrate(tmp_pa
         );
         INSERT INTO floors VALUES (1);
         INSERT INTO floorplans VALUES (1, 1);
-        INSERT INTO rooms VALUES (10), (20);
+        INSERT INTO rooms VALUES (10, 'R-10', 'Single-asset room'), (20, 'R-20', 'Ambiguous room');
         INSERT INTO room_assets VALUES
             ('EQ-10-001', 'One asset', 'Device', '', 10),
             ('EQ-20-001', 'First asset', 'Device', '', 20),

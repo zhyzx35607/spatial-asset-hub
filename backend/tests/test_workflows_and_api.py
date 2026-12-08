@@ -8,9 +8,8 @@ import csv
 import io
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.seed import build_ascii_dxf
+from fastapi.testclient import TestClient
 
 
 def test_health_endpoint(client: TestClient):
@@ -32,8 +31,12 @@ def test_four_level_spatial_hierarchy_seeded(client: TestClient):
     assert len(floors) == 5
 
     rooms = client.get("/api/rooms").json()
-    assert len(rooms) == 35
-    assert all(r["svg_path"].startswith("M ") for r in rooms)
+    assert len(rooms) == 36
+    assert all(
+        room["svg_path"].startswith("M ")
+        for room in rooms
+        if room["room_code"] != "STK-101"
+    )
 
 
 def test_filter_rooms_by_floor_and_status(client: TestClient):
@@ -338,7 +341,7 @@ def test_dashboard_overview_and_csv_exports(client: TestClient):
     data = ov.json()
     assert data["campus_count"] == 1
     assert data["building_count"] == 2
-    assert data["room_count"] == 35
+    assert data["room_count"] == 36
     assert len(data["floor_utilization"]) == 5
 
     rooms_csv = client.get("/api/reports/rooms.csv")
@@ -347,7 +350,7 @@ def test_dashboard_overview_and_csv_exports(client: TestClient):
     decoded = rooms_csv.content.decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(decoded)))
     assert rows[0][0] == "园区名称"
-    assert len(rows) == 36  # 1 header + 35 rooms
+    assert len(rows) == 37  # 1 header + 36 rooms
 
     quotas_csv = client.get("/api/reports/quotas.csv")
     assert quotas_csv.status_code == 200

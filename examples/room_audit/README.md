@@ -36,13 +36,13 @@ CSV 导出包含五件预期资产的完整结果，至少有“资产编号”�
 确认 API 已在运行后，在仓库根目录执行。该脚本使用 `STK-101` 和五件演示资产，检查创建清单、保存并恢复进度、三种登记状态、完成后筛选和 CSV 内容，以及资产目录原位置不变。运行后，独立数据库中会留下盘点记录。
 
 ```bash
-python scripts/smoke_room_inventory.py
+python3 scripts/smoke_room_inventory.py
 ```
 
 查看可用参数与帮助：
 
 ```bash
-python scripts/smoke_room_inventory.py --help
+python3 scripts/smoke_room_inventory.py --help
 ```
 
 ## 手机尺寸浏览器烟测
@@ -61,6 +61,12 @@ cd ..
 ```bash
 PLAYWRIGHT_BROWSERS_PATH="$PWD/frontend/.pw-browsers" \
   node scripts/smoke-room-stocktake.mjs --base-url http://127.0.0.1:5173
+```
+
+运行 `--help` 可查看 `--base-url`、`--chromium` 和对应的环境变量。
+
+```bash
+node scripts/smoke-room-stocktake.mjs --help
 ```
 
 ## 代码检查

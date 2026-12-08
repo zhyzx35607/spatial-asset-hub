@@ -21,6 +21,27 @@ const smokeRows = ASSET_IDS.map((assetId, index) => ({
   note: `现场盘点记录 ${index + 1}`,
 }))
 
+const HELP = `房间资产盘点浏览器冒烟
+
+在运行中的应用中，通过 390 × 844 手机视口验证 STK-101 房间的现场盘点、续盘、状态筛选和 CSV 导出。
+脚本会创建并完成一条盘点记录。运行前请将应用连接到包含五件虚构演示资产的隔离数据库。
+
+用法
+  node scripts/smoke-room-stocktake.mjs [选项]
+
+选项
+  --base-url <地址>    前端应用地址，默认 http://127.0.0.1:5173
+                       也可通过 SMOKE_BASE_URL 设置
+  --chromium <路径>    Chromium 可执行文件路径
+                       也可通过 SMOKE_CHROMIUM 设置
+  -h, --help           显示此帮助并退出
+
+示例
+  node scripts/smoke-room-stocktake.mjs --help
+  node scripts/smoke-room-stocktake.mjs --base-url http://127.0.0.1:5173
+  node scripts/smoke-room-stocktake.mjs --chromium /usr/bin/chromium
+`
+
 function argument(name, fallback) {
   const index = process.argv.indexOf(name)
   return index === -1 ? fallback : process.argv[index + 1]
@@ -123,7 +144,7 @@ async function verifyFilter(page, label, count) {
 async function run() {
   const baseUrl = argument('--base-url', process.env.SMOKE_BASE_URL || 'http://127.0.0.1:5173')
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
-    console.log('用法：node scripts/smoke-room-stocktake.mjs [--base-url http://127.0.0.1:5173]')
+    console.log(HELP)
     return
   }
 
