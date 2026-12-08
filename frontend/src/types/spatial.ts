@@ -32,7 +32,7 @@ export type AssetLabelLayout = 'small' | 'sheet'
 export type AssetLabelPaper = 'a4' | 'letter'
 
 export interface AssetLabelRequest {
-  asset_ids: number[]
+  asset_ids: string[]
   base_url: string
   layout: AssetLabelLayout
   paper_size: AssetLabelPaper
@@ -44,9 +44,10 @@ export interface AssetLabelRequest {
 }
 
 export interface AssetLabelRecord {
-  id: number
-  room_code: string
-  room_name: string
+  asset_id: string
+  name: string
+  asset_type: string
+  serial_number: string | null
   asset_url: string
   qr_svg: string
 }
@@ -102,6 +103,38 @@ export interface CheckoutDueItem extends CheckoutLoan {
   overdue_days: number
 }
 
+export interface EquipmentCheckoutLoan {
+  id: number
+  asset_id: string
+  borrower: string
+  due_date: string
+  handoff_note: string
+  checked_out_at: string
+  returned_at: string | null
+  return_note: string | null
+}
+
+export interface EquipmentCheckoutAsset {
+  asset_id: string
+  name: string
+  asset_type: string
+  serial_number: string
+  assigned_room_id: number | null
+  assigned_room_code: string | null
+  assigned_room_name: string | null
+  availability: CheckoutAvailability
+  due_status: 'overdue' | 'upcoming' | null
+  current_holder: string | null
+  checkout_due_date: string | null
+  current_loan_id: number | null
+}
+
+export interface EquipmentCheckoutDetail {
+  asset: EquipmentCheckoutAsset
+  current_loan: EquipmentCheckoutLoan | null
+  history: EquipmentCheckoutLoan[]
+}
+
 export interface Building {
   id: number
   campus_id: number
@@ -130,10 +163,25 @@ export interface Floor {
 export interface FloorplanPin {
   id: number
   floorplan_id: number
-  asset_id: number
+  asset_id: string
   x: number
   y: number
-  asset?: Pick<Room, 'id' | 'room_code' | 'room_name' | 'floor_id'>
+  asset?: {
+    id?: string
+    asset_id: string
+    name: string
+    asset_type: string
+    serial_number: string | null
+    asset_url?: string
+    assigned_room_id: number | null
+    assigned_room_code: string | null
+    assigned_room_name: string | null
+    floor_id?: number | null
+    floor_label?: string | null
+    building_id?: number | null
+    building_code?: string | null
+    building_name?: string | null
+  }
 }
 
 export interface FloorplanRecord {

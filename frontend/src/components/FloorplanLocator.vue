@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
+import { roomAuditApi } from '../services/roomAuditApi'
+import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, FloorplanPin, FloorplanRecord, Room } from '../types/spatial'
 
 const props = defineProps<{
@@ -8,29 +10,32 @@ const props = defineProps<{
   floors: Floor[]
   rooms: Room[]
   selectedFloorId: number
-  initialAssetId: number | null
+  initialAssetId: string | null
 }>()
 
 const emit = defineEmits<{
   (event: 'select-floor', floorId: number): void
-  (event: 'select-room', room: Room): void
 }>()
 
 const floorplan = ref<FloorplanRecord | null>(null)
+const imageVersion = ref(0)
 const selectedFloorId = ref(props.selectedFloorId)
-const selectedAssetId = ref<number | null>(props.initialAssetId)
+const selectedAssetId = ref<string | null>(props.initialAssetId)
 const search = ref('')
+const assetResults = ref<CatalogAsset[]>([])
+const searchingAssets = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const zoom = ref(1)
 const panX = ref(0)
 const panY = ref(0)
-const placementAssetId = ref<number | null>(null)
+const placementAssetId = ref<string | null>(null)
 const activePinId = ref<number | null>(null)
 const reviewPending = ref(false)
 const reviewedPinIds = ref<number[]>([])
 const stageRef = ref<HTMLElement | null>(null)
+const stageAspectRatio = ref(1.6)
 const previewUrl = ref<string | null>(null)
 const previewAspectRatio = ref(1.6)
 const replacementFile = ref<File | null>(null)
@@ -39,19 +44,20 @@ const draggedPosition = ref<{ x: number; y: number } | null>(null)
 const isPanning = ref(false)
 const panStart = ref<{ x: number; y: number; panX: number; panY: number } | null>(null)
 let loadSequence = 0
+let assetSearchSequence = 0
+let assetSearchTimer: ReturnType<typeof setTimeout> | null = null
 
 const currentFloor = computed(() => props.floors.find((floor) => floor.id === selectedFloorId.value) ?? null)
-const activeAsset = computed(() => props.rooms.find((room) => room.id === selectedAssetId.value) ?? null)
+const floorplanImageUrl = computed(() => {
+  if (!floorplan.value) return ''
+  const separator = floorplan.value.image_url.includes('?') ? '&' : '?'
+  return `${floorplan.value.image_url}${separator}v=${imageVersion.value}`
+})
+const activeAsset = computed(() => assetResults.value.find((asset) => asset.asset_id === selectedAssetId.value)
+  ?? pins.value.find((pin) => pin.asset_id === selectedAssetId.value)?.asset
+  ?? null)
 const pins = computed(() => floorplan.value?.pins ?? [])
 const pinByAsset = computed(() => new Map(pins.value.map((pin) => [pin.asset_id, pin])))
-const filteredRooms = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase()
-  if (!query) return props.rooms
-  return props.rooms.filter((room) =>
-    [room.room_code, room.room_name, room.department_name ?? '']
-      .some((value) => value.toLocaleLowerCase().includes(query)),
-  )
-})
 const displayedPinPosition = computed(() => {
   const positions = new Map<number, { x: number; y: number }>()
   for (const pin of pins.value) positions.set(pin.id, pin.id === dragPinId.value && draggedPosition.value ? draggedPosition.value : { x: pin.x, y: pin.y })
@@ -66,12 +72,32 @@ watch(() => props.selectedFloorId, (id) => {
 
 watch(selectedFloorId, (floorId) => {
   emit('select-floor', floorId)
+  resetView()
   void loadFloorplan(floorId)
 })
 
 watch(() => props.initialAssetId, (assetId) => {
-  if (assetId !== null) void focusAsset(assetId)
+  if (assetId !== null) {
+    selectedAssetId.value = assetId
+    search.value = assetId
+    if (props.live) void focusAsset(assetId)
+  } else {
+    selectedAssetId.value = null
+    activePinId.value = null
+    search.value = ''
+  }
 }, { immediate: true })
+
+watch(() => [props.live, search.value] as const, ([live, query]) => {
+  const sequence = ++assetSearchSequence
+  if (assetSearchTimer) clearTimeout(assetSearchTimer)
+  if (!live || !query.trim()) {
+    assetResults.value = []
+    searchingAssets.value = false
+    return
+  }
+  assetSearchTimer = setTimeout(() => void searchAssets(query, sequence), 180)
+})
 
 watch(() => props.live, (live) => {
   if (live) void loadFloorplan(selectedFloorId.value)
@@ -81,8 +107,26 @@ watch(() => props.live, (live) => {
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', movePin)
   window.removeEventListener('pointerup', finishPinMove)
+  if (assetSearchTimer) clearTimeout(assetSearchTimer)
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
+
+async function searchAssets(query: string, sequence: number) {
+  searchingAssets.value = true
+  try {
+    const results = await roomAuditApi.searchAssets(query.trim())
+    if (sequence !== assetSearchSequence) return
+    assetResults.value = results
+    if (props.initialAssetId && query.trim() === props.initialAssetId) {
+      const match = assetResults.value.find((asset) => asset.asset_id === props.initialAssetId)
+      if (match) await focusAsset(match.asset_id)
+    }
+  } catch (err) {
+    if (sequence === assetSearchSequence) error.value = (err as Error).message || 'Could not search the asset catalog.'
+  } finally {
+    if (sequence === assetSearchSequence) searchingAssets.value = false
+  }
+}
 
 async function loadFloorplan(floorId: number) {
   if (!props.live || !floorId) return
@@ -93,8 +137,9 @@ async function loadFloorplan(floorId: number) {
     const record = await spatialApi.getFloorplan(floorId)
     if (sequence !== loadSequence) return
     floorplan.value = record
+    imageVersion.value += 1
     activePinId.value = record?.pins.find((pin) => pin.asset_id === selectedAssetId.value)?.id ?? null
-    if (props.initialAssetId !== null) await focusPinForAsset(props.initialAssetId)
+    if (selectedAssetId.value !== null) await focusPinForAsset(selectedAssetId.value)
   } catch (err) {
     if (sequence === loadSequence) error.value = (err as Error).message || 'Could not load this floor plan.'
   } finally {
@@ -102,18 +147,46 @@ async function loadFloorplan(floorId: number) {
   }
 }
 
-async function focusAsset(assetId: number) {
-  const room = props.rooms.find((item) => item.id === assetId)
-  if (room && room.floor_id !== selectedFloorId.value) selectedFloorId.value = room.floor_id
+async function focusAsset(assetId: string) {
   selectedAssetId.value = assetId
-  const pin = pins.value.find((item) => item.asset_id === assetId)
-  if (pin) {
-    activePinId.value = pin.id
-    await focusPin(pin)
+  let asset = assetResults.value.find((item) => item.asset_id === assetId)
+  if (!asset && props.live) {
+    try {
+      asset = await roomAuditApi.getAsset(assetId)
+      assetResults.value = [asset, ...assetResults.value.filter((item) => item.asset_id !== assetId)]
+    } catch (err) {
+      error.value = (err as Error).message || 'Could not load this asset.'
+      return
+    }
+  }
+  let floorId = asset ? assetFloorId(asset) : null
+  if (floorId === null && !pins.value.some((pin) => pin.asset_id === assetId)) {
+    try {
+      floorId = await findFloorplanForAsset(assetId)
+    } catch (err) {
+      error.value = (err as Error).message || 'Could not find this asset on a floor plan.'
+      return
+    }
+  }
+  if (floorId !== null) {
+    if (floorId !== selectedFloorId.value) selectedFloorId.value = floorId
+    if (floorplan.value?.floor_id !== floorId) await loadFloorplan(floorId)
+    await focusPinForAsset(assetId)
+  } else {
+    const pin = pins.value.find((item) => item.asset_id === assetId)
+    if (pin) {
+      activePinId.value = pin.id
+      await focusPin(pin)
+    }
   }
 }
 
-async function focusPinForAsset(assetId: number) {
+async function findFloorplanForAsset(assetId: string) {
+  const records = await Promise.all(props.floors.map((floor) => spatialApi.getFloorplan(floor.id)))
+  return records.find((record) => record?.pins.some((pin) => pin.asset_id === assetId))?.floor_id ?? null
+}
+
+async function focusPinForAsset(assetId: string) {
   await nextTick()
   const pin = pins.value.find((item) => item.asset_id === assetId)
   if (pin) {
@@ -142,22 +215,17 @@ function selectFloor(event: Event) {
   resetView()
 }
 
-function selectSearchResult(room: Room) {
-  selectedAssetId.value = room.id
-  if (room.floor_id !== selectedFloorId.value) {
-    selectedFloorId.value = room.floor_id
-  } else {
-    const pin = pinByAsset.value.get(room.id)
-    activePinId.value = pin?.id ?? null
-    if (pin) void focusPin(pin)
-  }
+function selectSearchResult(asset: CatalogAsset) {
+  selectedAssetId.value = asset.asset_id
+  void focusAsset(asset.asset_id)
 }
 
-function startPinPlacement(room: Room) {
-  selectedAssetId.value = room.id
-  placementAssetId.value = room.id
+function startPinPlacement(asset: CatalogAsset) {
+  selectedAssetId.value = asset.asset_id
+  placementAssetId.value = asset.asset_id
   activePinId.value = null
-  if (room.floor_id !== selectedFloorId.value) selectedFloorId.value = room.floor_id
+  const floorId = assetFloorId(asset)
+  if (floorId !== null && floorId !== selectedFloorId.value) selectedFloorId.value = floorId
 }
 
 function setZoom(value: number) {
@@ -290,10 +358,6 @@ async function removePin(pin: FloorplanPin) {
   }
 }
 
-function openAssetDetails() {
-  if (activeAsset.value) emit('select-room', activeAsset.value)
-}
-
 function markPinReviewed(pinId: number) {
   if (!reviewedPinIds.value.includes(pinId)) reviewedPinIds.value.push(pinId)
 }
@@ -328,6 +392,7 @@ async function saveImage(file: File) {
   error.value = ''
   try {
     floorplan.value = await spatialApi.uploadFloorplan(selectedFloorId.value, file)
+    imageVersion.value += 1
     reviewPending.value = floorplan.value.pins.length > 0
     reviewedPinIds.value = []
     placementAssetId.value = null
@@ -351,7 +416,30 @@ function cancelReplacement() {
 }
 
 function assetForPin(pin: FloorplanPin) {
-  return props.rooms.find((room) => room.id === pin.asset_id) ?? pin.asset ?? null
+  return assetResults.value.find((asset) => asset.asset_id === pin.asset_id) ?? pin.asset ?? null
+}
+
+function assetFloorId(asset: CatalogAsset) {
+  if (asset.floor_id != null) return asset.floor_id
+  if (asset.assigned_room_id === null) return null
+  return props.rooms.find((room) => room.id === asset.assigned_room_id)?.floor_id ?? null
+}
+
+function assetLocation(asset: CatalogAsset) {
+  const mappedAsset = pinByAsset.value.get(asset.asset_id)?.asset
+  const floorId = assetFloorId(asset) ?? mappedAsset?.floor_id ?? null
+  const floor = floorId === null ? null : props.floors.find((item) => item.id === floorId)
+  const building = asset.building_name ?? mappedAsset?.building_name ?? floor?.building_name
+  const floorName = asset.floor_label ?? mappedAsset?.floor_label ?? floor?.floor_label
+  const room = asset.assigned_room_code ?? asset.assigned_room_name
+  return [building, floorName, room].filter(Boolean).join(' · ') || 'Unassigned'
+}
+
+function setStageAspectRatio(event: Event) {
+  const image = event.currentTarget as HTMLImageElement
+  if (image.naturalWidth && image.naturalHeight) {
+    stageAspectRatio.value = image.naturalWidth / image.naturalHeight
+  }
 }
 
 function floorLabel(floor: Floor) {
@@ -391,9 +479,9 @@ function floorLabel(floor: Floor) {
               <button class="locator-button locator-primary" type="button" :disabled="saving" @click="confirmImageReplacement">{{ saving ? 'Saving…' : 'Replace and review pins' }}</button>
             </div>
           </div>
-          <div class="replacement-preview" :style="{ aspectRatio: previewAspectRatio }">
+          <div class="replacement-preview" :style="{ aspectRatio: String(previewAspectRatio), width: `min(100%, ${190 * previewAspectRatio}px)` }">
             <img :src="previewUrl ?? ''" alt="Replacement floor plan preview">
-            <span v-for="pin in pins" :key="pin.id" class="preview-pin" :style="{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }">{{ assetForPin(pin)?.room_code ?? pin.asset_id }}</span>
+            <span v-for="pin in pins" :key="pin.id" class="preview-pin" :style="{ left: `${pin.x * 100}%`, top: `${pin.y * 100}%` }">{{ assetForPin(pin)?.asset_id ?? pin.asset_id }}</span>
           </div>
         </div>
 
@@ -426,7 +514,7 @@ function floorLabel(floor: Floor) {
           ref="stageRef"
           class="floorplan-stage"
           :class="{ placing: placementAssetId !== null, panning: isPanning }"
-          :style="{ aspectRatio: floorplan.image_url ? '16 / 10' : '16 / 10' }"
+          :style="{ aspectRatio: String(stageAspectRatio) }"
           data-testid="floorplan-stage"
           @pointerdown="startPan"
           @pointermove="pan"
@@ -436,7 +524,7 @@ function floorLabel(floor: Floor) {
           @wheel.prevent="setZoom(zoom + ( $event.deltaY < 0 ? 0.1 : -0.1))"
         >
           <div class="floorplan-content" :style="{ transform: stageTransform }">
-            <img class="floorplan-image" :src="floorplan.image_url" :alt="`${currentFloor?.floor_label ?? 'Floor'} floor plan`">
+            <img class="floorplan-image" :src="floorplanImageUrl" :alt="`${currentFloor?.floor_label ?? 'Floor'} floor plan`" @load="setStageAspectRatio">
             <button
               v-for="pin in pins"
               :key="pin.id"
@@ -444,50 +532,52 @@ function floorLabel(floor: Floor) {
               class="floorplan-pin"
               :class="{ active: activePinId === pin.id, review: reviewPending && !reviewedPinIds.includes(pin.id) }"
               :style="{ left: `${(displayedPinPosition.get(pin.id)?.x ?? pin.x) * 100}%`, top: `${(displayedPinPosition.get(pin.id)?.y ?? pin.y) * 100}%` }"
-              :aria-label="`Asset ${assetForPin(pin)?.room_code ?? pin.asset_id}, drag to move pin`"
+              :aria-label="`Asset ${assetForPin(pin)?.name ?? pin.asset_id}, drag to move pin`"
               :data-asset-id="pin.asset_id"
               @pointerdown="startPinMove($event, pin)"
               @click.stop="selectPin(pin)"
             >
               <span class="pin-dot"></span>
-              <span class="pin-label">{{ assetForPin(pin)?.room_code ?? `Asset ${pin.asset_id}` }}</span>
+              <span class="pin-label">{{ assetForPin(pin)?.asset_id ?? pin.asset_id }}</span>
             </button>
             <span v-if="placementAssetId !== null" class="placement-crosshair" aria-hidden="true">＋</span>
           </div>
-          <div v-if="placementAssetId !== null" class="placement-instruction">Click the image to place {{ props.rooms.find((room) => room.id === placementAssetId)?.room_code }}</div>
+          <div v-if="placementAssetId !== null" class="placement-instruction">Click the image to place {{ activeAsset?.name ?? placementAssetId }}</div>
         </div>
         <p v-if="floorplan" class="locator-help">Drag to pan · Scroll or use − / + to zoom · Drag a pin to move it</p>
       </section>
 
       <aside class="locator-sidebar">
         <div class="asset-search-block">
-          <label for="locator-asset-search">Search existing assets</label>
-          <input id="locator-asset-search" v-model="search" type="search" placeholder="Name, code, or department" autocomplete="off">
+          <label for="locator-asset-search">Search equipment catalog</label>
+          <input id="locator-asset-search" v-model="search" type="search" placeholder="Name, asset ID, type, or serial" autocomplete="off" :disabled="!live">
           <div class="locator-results" role="listbox" aria-label="Existing assets">
             <button
-              v-for="room in filteredRooms"
-              :key="room.id"
+              v-for="asset in assetResults"
+              :key="asset.asset_id"
               type="button"
               class="locator-result"
-              :class="{ selected: selectedAssetId === room.id, pinned: pinByAsset.has(room.id) && selectedFloorId === room.floor_id }"
+              :class="{ selected: selectedAssetId === asset.asset_id, pinned: pinByAsset.has(asset.asset_id) }"
               role="option"
-              :aria-selected="selectedAssetId === room.id"
-              @click="selectSearchResult(room)"
+              :aria-selected="selectedAssetId === asset.asset_id"
+              :data-testid="`locator-asset-result-${asset.asset_id}`"
+              @click="selectSearchResult(asset)"
             >
-              <span class="result-copy"><strong>{{ room.room_code }} · {{ room.room_name }}</strong><small>{{ room.department_name || 'Unassigned' }} · {{ floors.find((floor) => floor.id === room.floor_id)?.floor_label ?? `Floor ${room.floor_id}` }}</small></span>
-              <span v-if="pinByAsset.has(room.id) && selectedFloorId === room.floor_id" class="mapped-tag">Pinned</span>
+              <span class="result-copy"><strong>{{ asset.asset_id }} · {{ asset.name }}</strong><small>{{ asset.asset_type }} · {{ assetLocation(asset) }}</small></span>
+              <span v-if="pinByAsset.has(asset.asset_id)" class="mapped-tag">Pinned</span>
               <span v-else class="result-arrow">↗</span>
             </button>
-            <p v-if="!filteredRooms.length" class="locator-no-results">No assets match this search.</p>
+            <p v-if="searchingAssets" class="locator-no-results">Searching catalog…</p>
+            <p v-else-if="!assetResults.length" class="locator-no-results">{{ search ? 'No assets match this search.' : 'Search by name, asset ID, type, or serial number.' }}</p>
           </div>
           <button
-            v-if="activeAsset && floorplan && !pinByAsset.has(activeAsset.id)"
+            v-if="activeAsset && floorplan && !pinByAsset.has(activeAsset.asset_id)"
             class="locator-button locator-primary locator-place-button"
             type="button"
-            :disabled="!live || saving || activeAsset.floor_id !== selectedFloorId"
+            :disabled="!live || saving || (assetFloorId(activeAsset) !== null && assetFloorId(activeAsset) !== selectedFloorId)"
             @click="startPinPlacement(activeAsset)"
-          >Place pin for {{ activeAsset.room_code }}</button>
-          <p v-if="activeAsset && activeAsset.floor_id !== selectedFloorId" class="asset-floor-note">This asset belongs to another floor. Selecting it will switch floors.</p>
+          >Place pin for {{ activeAsset.name }}</button>
+          <p v-if="activeAsset && assetFloorId(activeAsset) !== null && assetFloorId(activeAsset) !== selectedFloorId" class="asset-floor-note">This asset is assigned to another floor. Selecting it will switch floors.</p>
         </div>
 
         <div class="locator-pin-list">
@@ -495,15 +585,15 @@ function floorLabel(floor: Floor) {
           <p v-if="!pins.length" class="pin-list-empty">No assets have a pin on this floor.</p>
           <button v-for="pin in pins" :key="pin.id" class="pin-list-row" :class="{ active: activePinId === pin.id }" type="button" @click="selectPin(pin); void focusPin(pin)">
             <span class="pin-list-icon">⌖</span>
-            <span><strong>{{ assetForPin(pin)?.room_code ?? `Asset ${pin.asset_id}` }}</strong><small>{{ assetForPin(pin)?.room_name ?? 'Asset record' }}</small></span>
+            <span><strong>{{ assetForPin(pin)?.asset_id ?? pin.asset_id }}</strong><small>{{ assetForPin(pin)?.name ?? 'Asset record' }}</small></span>
             <span class="pin-row-arrow">›</span>
           </button>
         </div>
 
         <div v-if="activeAsset" class="selected-asset-card">
-          <div class="selected-asset-copy"><span>Selected asset</span><strong>{{ activeAsset.room_code }} · {{ activeAsset.room_name }}</strong><small>{{ activeAsset.department_name || 'Unassigned department' }}</small></div>
+          <div class="selected-asset-copy"><span>Selected equipment</span><strong>{{ activeAsset.asset_id }} · {{ activeAsset.name }}</strong><small>{{ activeAsset.asset_type }}<template v-if="activeAsset.serial_number"> · SN {{ activeAsset.serial_number }}</template><br>{{ assetLocation(activeAsset) }}</small></div>
           <div class="selected-asset-actions">
-            <button class="locator-button locator-secondary" type="button" @click="openAssetDetails">Open asset details</button>
+            <a class="locator-button locator-secondary" :href="roomAuditApi.assetUrl(activeAsset.asset_id)" target="_blank" rel="noreferrer" data-testid="locator-asset-details">Open asset details</a>
             <button v-if="activePinId !== null" class="locator-danger-button" type="button" :disabled="saving" @click="removePin(pins.find((pin) => pin.id === activePinId)!)">Remove pin</button>
           </div>
         </div>
@@ -600,7 +690,7 @@ function floorLabel(floor: Floor) {
 .replacement-copy { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 9px; }
 .replacement-copy strong { color: #36564b; font-size: 10px; }
 .replacement-copy p { max-width: 520px; margin: 4px 0 0; color: #788982; font-size: 9px; line-height: 1.45; }
-.replacement-preview { position: relative; overflow: hidden; max-height: 190px; border: 1px solid #d5dfda; border-radius: 6px; background: #e8ede9; }
+.replacement-preview { position: relative; overflow: hidden; max-width: 100%; margin-inline: auto; border: 1px solid #d5dfda; border-radius: 6px; background: #e8ede9; }
 .replacement-preview img { display: block; width: 100%; height: 100%; object-fit: fill; }
 .preview-pin { position: absolute; border: 1px solid white; border-radius: 4px; padding: 2px 4px; background: #236b58e8; color: white; font-size: 7px; font-weight: 800; transform: translate(-50%, -50%); }
 @media (max-width: 960px) { .locator-layout { grid-template-columns: 1fr; } .locator-sidebar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .selected-asset-card { grid-column: 1 / -1; } }

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import io
 import sqlite3
-from typing import Literal
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from typing import Annotated, Literal
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import qrcode
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from qrcode.image.svg import SvgPathImage
 from reportlab.lib.colors import black, white
 from reportlab.lib.pagesizes import A4, letter
@@ -24,7 +24,7 @@ pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
 
 
 class LabelRequest(BaseModel):
-    asset_ids: list[int] = Field(min_length=1, max_length=500)
+    asset_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(min_length=1, max_length=500)
     base_url: str = Field(min_length=1, max_length=2048)
     layout: Literal["small", "sheet"] = "sheet"
     paper_size: Literal["a4", "letter"] = "a4"
@@ -34,14 +34,34 @@ class LabelRequest(BaseModel):
     show_name: bool = True
     show_code: bool = True
 
+    @field_validator("asset_ids")
+    @classmethod
+    def normalize_asset_ids(cls, asset_ids: list[str]) -> list[str]:
+        normalized = [asset_id.strip() for asset_id in asset_ids]
+        if any(not asset_id for asset_id in normalized):
+            raise ValueError("Asset identifiers cannot be blank.")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Each asset identifier may appear only once.")
+        return normalized
 
-def _asset_url(base_url: str, asset_id: int) -> str:
-    parsed = urlsplit(base_url.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.username or parsed.password:
+
+def _asset_url(base_url: str, asset_id: str) -> str:
+    try:
+        parsed = urlsplit(base_url.strip())
+        host = parsed.hostname
+        parsed.port
+    except ValueError as exc:
+        raise HTTPException(422, "Application base URL is invalid.") from exc
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not host
+        or any(character.isspace() for character in host)
+        or parsed.username
+        or parsed.password
+    ):
         raise HTTPException(422, "Application base URL must be an http or https URL without credentials.")
-    query = [(key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True) if key != "asset_id"]
-    query.append(("asset_id", str(asset_id)))
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), ""))
+    path = f"{parsed.path.rstrip('/')}/assets/{quote(str(asset_id), safe='')}"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
 
 def _qr_svg(payload: str) -> str:
@@ -53,28 +73,29 @@ def _qr_svg(payload: str) -> str:
 
 
 def _load_labels(conn: sqlite3.Connection, req: LabelRequest) -> list[dict[str, object]]:
-    if len(set(req.asset_ids)) != len(req.asset_ids):
-        raise HTTPException(422, "Each asset ID may appear only once.")
     placeholders = ",".join("?" for _ in req.asset_ids)
     rows = conn.execute(
-        f"SELECT id, room_code, room_name FROM rooms WHERE id IN ({placeholders})",
+        f"SELECT asset_id, name, asset_type, serial_number FROM room_assets WHERE asset_id IN ({placeholders})",
         req.asset_ids,
     ).fetchall()
-    records = {int(row["id"]): row for row in rows}
+    records = {str(row["asset_id"]): row for row in rows}
     missing = [asset_id for asset_id in req.asset_ids if asset_id not in records]
     if missing:
-        raise HTTPException(404, f"Asset records not found: {', '.join(map(str, missing))}.")
+        raise HTTPException(404, f"Asset records not found: {', '.join(missing)}.")
 
-    return [
-        {
-            "id": asset_id,
-            "room_code": records[asset_id]["room_code"],
-            "room_name": records[asset_id]["room_name"],
-            "asset_url": _asset_url(req.base_url, asset_id),
-            "qr_svg": _qr_svg(_asset_url(req.base_url, asset_id)),
-        }
-        for asset_id in req.asset_ids
-    ]
+    labels = []
+    for asset_id in req.asset_ids:
+        record = records[asset_id]
+        asset_url = _asset_url(req.base_url, asset_id)
+        labels.append({
+            "asset_id": asset_id,
+            "name": str(record["name"]),
+            "asset_type": str(record["asset_type"]),
+            "serial_number": str(record["serial_number"]),
+            "asset_url": asset_url,
+            "qr_svg": _qr_svg(asset_url),
+        })
+    return labels
 
 
 def _layout(req: LabelRequest) -> dict[str, object]:

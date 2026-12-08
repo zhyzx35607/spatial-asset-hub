@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS floorplans (
 CREATE TABLE IF NOT EXISTS floorplan_pins (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     floorplan_id INTEGER NOT NULL REFERENCES floorplans(id) ON DELETE CASCADE,
-    asset_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     x REAL NOT NULL CHECK (x >= 0 AND x <= 1),
     y REAL NOT NULL CHECK (y >= 0 AND y <= 1),
     UNIQUE(floorplan_id, asset_id)
@@ -156,6 +156,21 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS equipment_loans (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    borrower TEXT NOT NULL,
+    checked_out_at TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    handoff_note TEXT NOT NULL DEFAULT '',
+    returned_at TEXT,
+    return_note TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_one_active_per_asset
+    ON equipment_loans(asset_id) WHERE returned_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_equipment_due_date
+    ON equipment_loans(due_date) WHERE returned_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS room_audits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -183,6 +198,41 @@ CREATE TABLE IF NOT EXISTS room_audit_entries (
 CREATE INDEX IF NOT EXISTS idx_room_audit_entries_audit
     ON room_audit_entries(audit_id, id);
 
+CREATE TABLE IF NOT EXISTS room_inventories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_type TEXT NOT NULL CHECK (scope_type IN ('room', 'floor')),
+    room_id INTEGER REFERENCES rooms(id) ON DELETE CASCADE,
+    floor_id INTEGER REFERENCES floors(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'completed')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    CHECK ((scope_type = 'room' AND room_id IS NOT NULL AND floor_id IS NULL)
+        OR (scope_type = 'floor' AND floor_id IS NOT NULL AND room_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_inventories_active_room
+    ON room_inventories(room_id) WHERE scope_type = 'room' AND status = 'in_progress';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_room_inventories_active_floor
+    ON room_inventories(floor_id) WHERE scope_type = 'floor' AND status = 'in_progress';
+
+CREATE TABLE IF NOT EXISTS room_inventory_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inventory_id INTEGER NOT NULL REFERENCES room_inventories(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    expected_room_id INTEGER,
+    asset_name TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    serial_number TEXT NOT NULL DEFAULT '',
+    is_expected INTEGER NOT NULL DEFAULT 1 CHECK (is_expected IN (0, 1)),
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'found', 'not_found', 'location_mismatch')),
+    observed_room_id INTEGER,
+    observation TEXT NOT NULL DEFAULT '',
+    UNIQUE(inventory_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_inventory_entries_inventory
+    ON room_inventory_entries(inventory_id, id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_one_active_per_room
     ON checkout_loans(room_id) WHERE returned_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_checkout_due_date
@@ -199,6 +249,35 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    pin_columns = {
+        str(row["name"]): str(row["type"]).upper()
+        for row in conn.execute("PRAGMA table_info(floorplan_pins)")
+    }
+    if pin_columns.get("asset_id") != "TEXT":
+        # Keep every old room-level pin readable. Copy only rows whose room has one
+        # catalog asset, since that is the only safe room-to-equipment association.
+        conn.execute("ALTER TABLE floorplan_pins RENAME TO floorplan_room_pins")
+        conn.execute(
+            "ALTER TABLE floorplan_room_pins RENAME COLUMN asset_id TO room_id"
+        )
+        conn.execute(
+            """CREATE TABLE floorplan_pins (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   floorplan_id INTEGER NOT NULL REFERENCES floorplans(id) ON DELETE CASCADE,
+                   asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+                   x REAL NOT NULL CHECK (x >= 0 AND x <= 1),
+                   y REAL NOT NULL CHECK (y >= 0 AND y <= 1),
+                   UNIQUE(floorplan_id, asset_id)
+               )"""
+        )
+        conn.execute(
+            """INSERT INTO floorplan_pins (floorplan_id, asset_id, x, y)
+               SELECT legacy.floorplan_id, assets.asset_id, legacy.x, legacy.y
+               FROM floorplan_room_pins AS legacy
+               JOIN room_assets AS assets ON assets.assigned_room_id = legacy.room_id
+               GROUP BY legacy.id
+               HAVING COUNT(*) = 1"""
+        )
     conn.commit()
 
 

@@ -30,7 +30,7 @@ npm run dev -- --host 127.0.0.1
 
 ```bash
 python -m pip install -r backend/requirements.txt -r examples/asset_labels/requirements-smoke.txt
-python scripts/smoke-asset-labels.py --output .tmp/asset-labels-a4.pdf
+python scripts/smoke-asset-labels.py
 ```
 
 脚本读取演示房间，在运行中的 API 上预览并导出 A4、Letter 与单张标签 PDF；使用 `pypdfium2` 检查页数、纸张尺寸，使用 `zxing-cpp` 解码标签二维码，并逐个访问生成的资产链接和对应 API 记录。默认 A4 示例把标签放在第 4 格以演示已使用部分标签纸的起始位置。打印前也可在标签设置中选取打印机纸张模板，并在浏览器打印对话框中保存 PDF。
@@ -39,8 +39,9 @@ python scripts/smoke-asset-labels.py --output .tmp/asset-labels-a4.pdf
 
 ```bash
 python scripts/smoke-asset-labels.py \
-  --room-codes A105,A102,A201 \
-  --application-base-url http://127.0.0.1:5173 \
+  --api-url http://127.0.0.1:8000 \
+  --asset-ids EQ-A105-001,EQ-A105-002,EQ-A102-001 \
+  --application-base-url https://assets.example.com \
   --output .tmp/asset-labels-a4.pdf
 ```
 

@@ -5,6 +5,8 @@ export default defineConfig({
   base: process.env.GITHUB_ACTIONS ? '/spatial-asset-hub/' : '/',
   define: { __STATIC_SANDBOX__: JSON.stringify(Boolean(process.env.GITHUB_ACTIONS)) },
   plugins: [vue()],
+  // Keep built bundle URLs clear of the backend's /assets/{asset_id} route.
+  build: { assetsDir: 'static' },
   server: {
     port: 5173,
     proxy: {
