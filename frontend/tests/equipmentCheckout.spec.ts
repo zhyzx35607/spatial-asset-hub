@@ -62,14 +62,14 @@ it('shows a conflicting borrower and links the asset record and current loan fro
   await wrapper.get('.checkout-form').trigger('submit')
   await flushPromises()
 
-  expect(wrapper.get('[role="alert"]').text()).toContain('checked out in another session')
+  expect(wrapper.get('[role="alert"]').text()).toContain('其他会话中借出')
   expect(wrapper.get('.checkout-asset-link').attributes('href')).toBe('/assets/EQ-A105-002')
-  expect(wrapper.get('.checkout-status').text()).toBe('Checked out')
+  expect(wrapper.get('.checkout-status').text()).toBe('借出中')
   expect(wrapper.text()).toContain('Morgan Lee')
   expect(wrapper.get('.checkout-current-loan a').attributes('href'))
     .toBe('/api/equipment-checkout/loans/482/receipt.html')
 
-  await wrapper.get('[aria-label="Search equipment"]').setValue('Morgan Lee')
+  await wrapper.get('[aria-label="搜索设备"]').setValue('Morgan Lee')
   expect(wrapper.findAll('.checkout-asset-link')).toHaveLength(1)
   expect(wrapper.text()).toContain('Morgan Lee')
   wrapper.unmount()

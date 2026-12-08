@@ -284,8 +284,8 @@ function printLabels() {
                   <template v-if="label">
                     <div class="label-preview-qr" v-html="label.qr_svg" />
                     <div class="label-preview-copy">
-                      <strong v-if="showName">{{ label.room_name }}</strong>
-                      <span v-if="showCode">资产编号 {{ label.room_code }}</span>
+                      <strong v-if="showName">{{ label.name }}</strong>
+                      <span v-if="showCode">资产编号 {{ label.asset_id }}</span>
                     </div>
                   </template>
                 </article>
@@ -296,7 +296,7 @@ function printLabels() {
             <span v-if="previewLoading">正在生成二维码标签…</span>
             <span v-else>请输入可访问的应用地址以生成预览。</span>
           </div>
-          <nav v-if="pageCount > 1" class="label-preview-pages" aria-label="Preview pages">
+          <nav v-if="pageCount > 1" class="label-preview-pages" aria-label="预览分页">
             <button class="btn btn-outline btn-xs" type="button" :disabled="currentPage === 0" @click="currentPage -= 1">上一页</button>
             <button class="btn btn-outline btn-xs" type="button" :disabled="currentPage + 1 >= pageCount" @click="currentPage += 1">下一页</button>
           </nav>
@@ -307,12 +307,12 @@ function printLabels() {
         <div class="label-print-document" aria-hidden="true">
           <div v-for="(slots, pageIndex) in printPages" :key="pageIndex" class="label-print-page" :style="printPageStyle()">
             <div class="label-print-grid" :class="{ single: layout === 'small' }">
-              <article v-for="(label, index) in slots" :key="label?.id ?? `print-empty-${pageIndex}-${index}`" class="label-print-item" :class="{ empty: !label }">
+              <article v-for="(label, index) in slots" :key="label?.asset_id ?? `print-empty-${pageIndex}-${index}`" class="label-print-item" :class="{ empty: !label }">
                 <template v-if="label">
                   <div class="label-print-qr" v-html="label.qr_svg" />
                   <div class="label-print-copy">
-                    <strong v-if="showName">{{ label.room_name }}</strong>
-                    <span v-if="showCode">资产编号 {{ label.room_code }}</span>
+                    <strong v-if="showName">{{ label.name }}</strong>
+                    <span v-if="showCode">资产编号 {{ label.asset_id }}</span>
                   </div>
                 </template>
               </article>

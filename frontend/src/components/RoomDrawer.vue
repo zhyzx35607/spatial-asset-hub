@@ -21,6 +21,7 @@ const emit = defineEmits<{
   (e: 'checkout-updated'): void
   (e: 'locate-floorplan', roomId: number): void
   (e: 'start-room-inventory', room: Room): void
+  (e: 'print-label', room: Room): void
 }>()
 
 const relatedWorkflows = computed(() =>
@@ -175,10 +176,10 @@ function dateLabel(value: string | null | undefined): string {
 
         <div class="drawer-section room-inventory-action">
           <div>
-            <strong>资产二维码标签</strong>
-            <span>打印标签后，可扫码打开此资产详情。</span>
+            <strong>房间设备二维码标签</strong>
+            <span>批量打印本房间设备标签，扫码可打开对应设备详情。</span>
           </div>
-          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">打印标签</button>
+          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">打印本房间设备标签</button>
         </div>
 
         <div class="drawer-section floorplan-location-link">

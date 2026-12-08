@@ -175,6 +175,20 @@ function handlePrintSelectedLabels(assets: CatalogAsset[]) {
   if (labelAssets.value.length) labelPrinterOpen.value = true
 }
 
+async function handlePrintRoomLabels(room: Room) {
+  try {
+    const assets = await spatialApi.getEquipmentCheckoutAssets('all')
+    const roomAssets = assets.filter((asset) => asset.assigned_room_id === room.id)
+    if (!roomAssets.length) {
+      notify(`房间 ${room.room_code} 暂无可打印的设备标签。`)
+      return
+    }
+    handlePrintSelectedLabels(roomAssets)
+  } catch (error) {
+    notify((error as Error).message || `房间 ${room.room_code} 的设备列表加载失败。`, 'error')
+  }
+}
+
 async function refreshRoomsAfterCheckout() {
   if (!isLiveBackend.value) return
   try {
@@ -693,6 +707,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @checkout-updated="refreshRoomsAfterCheckout"
       @locate-floorplan="handleLocateOnFloorplan"
       @start-room-inventory="handleStartRoomInventory"
+      @print-label="handlePrintRoomLabels"
     />
 
     <AssetLabelPrinter
