@@ -26,14 +26,15 @@ type CheckoutCatalogRow = {
 }
 
 const filters: Array<{ value: CatalogFilter; label: string }> = [
-  { value: 'all', label: 'All assets' },
-  { value: 'available', label: 'Available' },
-  { value: 'checked_out', label: 'Checked out' },
-  { value: 'overdue', label: 'Overdue' },
-  { value: 'upcoming', label: 'Due soon' },
+  { value: 'all', label: '全部设备' },
+  { value: 'available', label: '可借用' },
+  { value: 'checked_out', label: '借出中' },
+  { value: 'overdue', label: '已逾期' },
+  { value: 'upcoming', label: '即将到期' },
 ]
 
 const filter = ref<CatalogFilter>('all')
+const roomFilterId = ref<number | null>(null)
 const search = ref('')
 const assets = ref<CheckoutAsset[]>([])
 const dueItems = ref<CheckoutDueItem[]>([])
@@ -62,14 +63,19 @@ const catalogRows = computed<CheckoutCatalogRow[]>(() => {
   }))
 })
 
+const roomOptions = computed(() => props.rooms)
 const visibleAssets = computed(() => {
   const query = search.value.trim().toLocaleLowerCase()
-  if (!query) return catalogRows.value
-  return catalogRows.value.filter((asset) =>
-    [asset.room_code, asset.room_name, asset.current_holder ?? '']
-      .some((value) => value.toLocaleLowerCase().includes(query)),
-  )
+  return catalogRows.value.filter((asset) => {
+    if (roomFilterId.value !== null && asset.id !== roomFilterId.value) return false
+    if (!query) return true
+    return [asset.room_code, asset.room_name, asset.current_holder ?? '']
+      .some((value) => value.toLocaleLowerCase().includes(query))
+  })
 })
+const allVisibleSelected = computed(() =>
+  visibleAssets.value.length > 0 && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.id)),
+)
 
 async function loadAssets() {
   error.value = ''
@@ -88,7 +94,7 @@ async function loadAssets() {
       dueItems.value = []
     }
   } catch (err) {
-    error.value = (err as Error).message || 'Could not load checkout assets.'
+    error.value = (err as Error).message || '设备列表加载失败。'
   } finally {
     loading.value = false
   }
@@ -98,10 +104,10 @@ watch(() => [props.live, props.rooms, filter.value] as const, () => void loadAss
 
 function availabilityLabel(asset: { availability: CheckoutAvailability }): string {
   switch (asset.availability) {
-    case 'checked_out': return 'Checked out'
-    case 'overdue': return 'Overdue'
-    case 'upcoming': return 'Due soon'
-    default: return 'Available'
+    case 'checked_out': return '借出中'
+    case 'overdue': return '已逾期'
+    case 'upcoming': return '即将到期'
+    default: return '可借用'
   }
 }
 
@@ -120,9 +126,11 @@ function toggleSelectedAsset(assetId: number) {
     : [...selectedAssetIds.value, assetId]
 }
 
-function selectVisibleAssets() {
+function toggleVisibleAssets() {
   const visibleIds = visibleAssets.value.map((asset) => asset.id)
-  selectedAssetIds.value = [...new Set([...selectedAssetIds.value, ...visibleIds])]
+  selectedAssetIds.value = allVisibleSelected.value
+    ? selectedAssetIds.value.filter((id) => !visibleIds.includes(id))
+    : [...new Set([...selectedAssetIds.value, ...visibleIds])]
 }
 </script>
 
@@ -130,14 +138,14 @@ function selectVisibleAssets() {
   <section class="panel checkout-center">
     <div class="section-header">
       <div>
-        <h3>Asset checkout</h3>
-        <p class="muted-text">Find an asset to see its checkout history, check it out, or record a return.</p>
+        <h3>资产借还与标签</h3>
+        <p class="muted-text">按房间筛选并勾选设备，可一次生成多张二维码标签；也可查看借还状态。</p>
       </div>
-      <a v-if="live" class="btn btn-outline" :href="spatialApi.currentLoansCsvUrl()">Export current loans CSV</a>
+      <a v-if="live" class="btn btn-outline" :href="spatialApi.currentLoansCsvUrl()">导出当前借用 CSV</a>
     </div>
 
     <div class="filter-bar checkout-filter-bar">
-      <div class="checkout-filters" role="group" aria-label="Filter assets by checkout availability">
+      <div class="checkout-filters" role="group" aria-label="按借用状态筛选设备">
         <button
           v-for="option in filters"
           :key="option.value"
@@ -148,29 +156,38 @@ function selectVisibleAssets() {
           @click="filter = option.value"
         >{{ option.label }}</button>
       </div>
-      <input v-model="search" class="input-text checkout-search" type="search" aria-label="Search assets" placeholder="Search name, code, or holder">
+      <div class="checkout-catalog-filters">
+        <label class="checkout-room-filter">
+          <span>房间</span>
+          <select v-model="roomFilterId" class="input-text" aria-label="按房间筛选">
+            <option :value="null">全部房间</option>
+            <option v-for="room in roomOptions" :key="room.id" :value="room.id">{{ room.room_code }} · {{ room.room_name }}</option>
+          </select>
+        </label>
+        <input v-model="search" class="input-text checkout-search" type="search" aria-label="搜索设备" placeholder="搜索名称、编号或借用人">
+      </div>
     </div>
 
     <div class="checkout-label-actions">
-      <span>{{ selectedAssetIds.length }} selected</span>
-      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="selectVisibleAssets">Select visible</button>
-      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedAssetIds.length" @click="selectedAssetIds = []">Clear selection</button>
-      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', [...selectedAssetIds])">Print labels</button>
+      <span>已勾选 {{ selectedAssetIds.length }} 台</span>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="toggleVisibleAssets">{{ allVisibleSelected ? '取消当前结果' : '全选当前结果' }}</button>
+      <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedAssetIds.length" @click="selectedAssetIds = []">清空勾选</button>
+      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', [...selectedAssetIds])">打印所选标签</button>
     </div>
 
-    <p v-if="!live" class="checkout-offline">Checkout records are available when the live backend is connected. Demo assets are read-only.</p>
+    <p v-if="!live" class="checkout-offline">演示设备仅供查看；连接实时后台后可使用借还记录和标签打印。</p>
     <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
-    <div v-if="loading" class="empty-tip">Loading assets…</div>
-    <div v-else-if="!visibleAssets.length" class="empty-tip">No assets match this view.</div>
+    <div v-if="loading" class="empty-tip">正在加载设备…</div>
+    <div v-else-if="!visibleAssets.length" class="empty-tip">没有符合筛选条件的设备。</div>
     <div v-else class="table-wrap">
       <table class="data-table checkout-table">
         <thead>
           <tr>
-            <th><span class="sr-only">Select for label printing</span></th>
-            <th>Asset</th>
-            <th>Availability</th>
-            <th>Current holder</th>
-            <th>Due back</th>
+            <th><span class="sr-only">勾选打印标签</span></th>
+            <th>设备</th>
+            <th>借用状态</th>
+            <th>当前借用人</th>
+            <th>归还日期</th>
             <th></th>
           </tr>
         </thead>
@@ -180,21 +197,21 @@ function selectVisibleAssets() {
               <input
                 type="checkbox"
                 :checked="selectedAssetIds.includes(asset.id)"
-                :aria-label="`Select ${asset.room_code} for label printing`"
+                :aria-label="`勾选 ${asset.room_code} 打印标签`"
                 @change="toggleSelectedAsset(asset.id)"
               >
             </td>
             <td>
               <strong>{{ asset.room_code }} · {{ asset.room_name }}</strong>
-              <div class="muted-text">Asset ID {{ asset.id }}</div>
+              <div class="muted-text">资产编号 {{ asset.room_code }} · ID {{ asset.id }}</div>
             </td>
             <td><span class="checkout-status" :class="`is-${asset.availability ?? 'available'}`">{{ availabilityLabel(asset) }}</span></td>
             <td>{{ asset.current_holder || '—' }}</td>
             <td>{{ dateLabel(asset.checkout_due_date) }}</td>
             <td>
               <div class="checkout-row-actions">
-                <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">View details</button>
-                <button class="btn btn-outline btn-xs" type="button" :disabled="!live" @click="emit('locate-asset', asset.id)">Find location</button>
+                <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">查看详情</button>
+                <button class="btn btn-outline btn-xs" type="button" :disabled="!live" @click="emit('locate-asset', asset.id)">定位房间</button>
               </div>
             </td>
           </tr>
@@ -220,6 +237,25 @@ function selectVisibleAssets() {
   border-color: var(--primary);
   background: var(--primary);
   color: #fff;
+}
+
+.checkout-catalog-filters {
+  display: flex;
+  flex: 1;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.checkout-room-filter {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.checkout-room-filter select {
+  min-width: 190px;
 }
 
 .checkout-search {
@@ -315,6 +351,14 @@ function selectVisibleAssets() {
   }
 
   .checkout-search {
+    width: 100%;
+  }
+  .checkout-catalog-filters {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .checkout-room-filter select {
     width: 100%;
   }
   .checkout-label-actions {
