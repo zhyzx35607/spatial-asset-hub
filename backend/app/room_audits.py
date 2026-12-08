@@ -182,7 +182,7 @@ def _audit_summary(conn: sqlite3.Connection, audit: sqlite3.Row) -> dict:
     }
 
 
-def register_room_audit_routes(app, get_db) -> None:
+def register_room_audit_routes(app, get_db, auth) -> None:
     DbConn = Annotated[sqlite3.Connection, Depends(get_db)]
 
     @app.get("/api/assets", tags=["Assets"])
@@ -209,7 +209,11 @@ def register_room_audit_routes(app, get_db) -> None:
         return [_asset_dict(row) for row in rows]
 
     @app.get("/api/assets/{asset_id:path}", tags=["Assets"])
-    def get_asset(asset_id: str, conn: DbConn) -> dict:
+    def get_asset(
+        asset_id: str,
+        conn: DbConn,
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> dict:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
@@ -221,6 +225,9 @@ def register_room_audit_routes(app, get_db) -> None:
         conn: DbConn,
         inventory_id: int | None = None,
         saved: str | None = None,
+        _principal=Depends(
+            auth.require_roles("admin", "manager", "requester", "auditor", login_redirect=True)
+        ),
     ) -> HTMLResponse:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:

@@ -14,11 +14,12 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from http.cookiejar import CookieJar
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.request import HTTPCookieProcessor, OpenerDirector, Request, build_opener, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_SELECTION = ROOT / "examples" / "asset_labels" / "example-selection.json"
@@ -32,20 +33,25 @@ class DecodedQr:
     center_y_mm: float
 
 
-def request_json(url: str, payload: dict[str, Any] | None = None) -> Any:
+def request_json(
+    url: str,
+    payload: dict[str, Any] | None = None,
+    opener: OpenerDirector | None = None,
+) -> Any:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     request = Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urlopen(request, timeout=20) as response:
+    open_request = opener.open if opener else urlopen
+    with open_request(request, timeout=20) as response:
         return json.loads(response.read())
 
 
-def request_bytes(url: str, payload: dict[str, Any]) -> bytes:
+def request_bytes(url: str, payload: dict[str, Any], opener: OpenerDirector) -> bytes:
     request = Request(
         url,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
     )
-    with urlopen(request, timeout=30) as response:
+    with opener.open(request, timeout=30) as response:
         if response.headers.get_content_type() != "application/pdf":
             raise AssertionError(
                 f"PDF download returned {response.headers.get_content_type()}, expected application/pdf."
@@ -197,10 +203,58 @@ def assert_sheet_positions(
             )
 
 
-def verify_asset_detail(api_url: str, label: dict[str, Any]) -> None:
+def expect_unauthenticated_access_is_rejected(api_url: str, label: dict[str, Any]) -> None:
+    asset_id = str(label["asset_id"])
+    for url, payload in (
+        (f"{api_url}/api/assets/{quote(asset_id, safe='')}", None),
+        (f"{api_url}/api/asset-labels/preview", {"asset_ids": [asset_id], "base_url": api_url}),
+        (f"{api_url}/api/asset-labels/pdf", {"asset_ids": [asset_id], "base_url": api_url}),
+    ):
+        request = Request(
+            url,
+            data=json.dumps(payload).encode("utf-8") if payload else None,
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urlopen(request, timeout=20) as response:
+                status = response.status
+        except HTTPError as exc:
+            status = exc.code
+        if status != 401:
+            raise AssertionError(f"Unauthenticated request to {url} returned {status}, expected 401.")
+
+    with urlopen(label["asset_url"], timeout=20) as response:
+        if urlsplit(response.url).path != "/auth/login" or "登录" not in response.read().decode("utf-8"):
+            raise AssertionError(f"Unauthenticated QR URL did not redirect to the login page: {label['asset_url']}")
+
+
+def login_opener(base_url: str, username: str, password: str) -> OpenerDirector:
+    cookies = CookieJar()
+    opener = build_opener(HTTPCookieProcessor(cookies))
+    login = Request(
+        f"{base_url.rstrip('/')}/auth/login",
+        data=urlencode(
+            {"username": username, "password": password, "next": "/api/health"}
+        ).encode("utf-8"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with opener.open(login, timeout=20) as response:
+        if response.status != 200 or json.loads(response.read()).get("status") != "ok":
+            raise AssertionError(f"Could not authenticate smoke account against {base_url}.")
+    if not any(cookie.name == "spatial_hub_session" for cookie in cookies):
+        raise AssertionError(f"Login at {base_url} did not set the application session cookie.")
+    return opener
+
+
+def verify_asset_detail(
+    api_url: str,
+    label: dict[str, Any],
+    api_opener: OpenerDirector,
+    app_opener: OpenerDirector,
+) -> None:
     asset_id = str(label["asset_id"])
     page_url = label["asset_url"]
-    with urlopen(page_url, timeout=20) as response:
+    with app_opener.open(page_url, timeout=20) as response:
         if response.status != 200:
             raise AssertionError(f"Application page failed for {page_url}: {response.status}")
         page = response.read().decode("utf-8")
@@ -209,12 +263,20 @@ def verify_asset_detail(api_url: str, label: dict[str, Any]) -> None:
     if f"<h1>{escaped_name}</h1>" not in page or f"<dd>{escaped_asset_id}</dd>" not in page:
         raise AssertionError(f"Application detail page did not open the intended asset for {page_url}.")
 
-    record = request_json(f"{api_url}/api/assets/{quote(asset_id, safe='')}")
+    record = request_json(
+        f"{api_url}/api/assets/{quote(asset_id, safe='')}", opener=api_opener
+    )
     if record.get("asset_id") != asset_id or record.get("name") != label["name"]:
         raise AssertionError(f"QR opened the wrong catalog record for {page_url}.")
 
 
-def run_smoke(args: argparse.Namespace, selection: dict[str, Any], api_url: str) -> int:
+def run_smoke(
+    args: argparse.Namespace,
+    selection: dict[str, Any],
+    api_url: str,
+    username: str,
+    password: str,
+) -> int:
     app_base_url = (args.application_base_url or api_url).rstrip("/")
     asset_ids = (
         [asset_id.strip() for asset_id in args.asset_ids.split(",") if asset_id.strip()]
@@ -227,6 +289,12 @@ def run_smoke(args: argparse.Namespace, selection: dict[str, Any], api_url: str)
     health = request_json(f"{api_url}/api/health")
     if health.get("status") != "ok":
         raise AssertionError(f"Asset API is not healthy: {health}")
+    api_opener = login_opener(api_url, username, password)
+    app_opener = (
+        api_opener
+        if app_base_url == api_url
+        else login_opener(app_base_url, username, password)
+    )
     catalog = request_json(f"{api_url}/api/assets")
     by_id = {str(asset["asset_id"]): asset for asset in catalog}
     missing = [asset_id for asset_id in asset_ids if asset_id not in by_id]
@@ -249,9 +317,13 @@ def run_smoke(args: argparse.Namespace, selection: dict[str, Any], api_url: str)
             raise AssertionError(
                 f"QR URL for asset {asset['asset_id']} is {label['asset_url']}, expected {expected_url}"
             )
-        for field in ("asset_id", "name", "asset_type", "serial_number"):
+        for field in ("asset_id", "name"):
             if label.get(field) != asset.get(field):
                 raise AssertionError(f"Preview label {field} does not match asset {asset['asset_id']}.")
+        if "asset_type" in label or "serial_number" in label:
+            raise AssertionError("Label preview exposed fields that are not needed on equipment labels.")
+
+    expect_unauthenticated_access_is_rejected(api_url, labels[0])
 
     saved_output = args.output.resolve() if args.output else None
     if saved_output:
@@ -279,7 +351,7 @@ def run_smoke(args: argparse.Namespace, selection: dict[str, Any], api_url: str)
                 label["asset_url"] for label in labels
             ]:
                 raise AssertionError(f"{layout}/{paper_size} preview changed the QR payloads.")
-            pdf_bytes = request_bytes(f"{api_url}/api/asset-labels/pdf", payload)
+            pdf_bytes = request_bytes(f"{api_url}/api/asset-labels/pdf", payload, api_opener)
             if not pdf_bytes.startswith(b"%PDF-"):
                 raise AssertionError(f"{layout}/{paper_size} export did not return a PDF.")
             decoded_pages, page_sizes, page_text = decode_pdf(pdf_bytes)
@@ -300,7 +372,7 @@ def run_smoke(args: argparse.Namespace, selection: dict[str, Any], api_url: str)
             saved_output = temp_path / "asset-labels-a4.pdf"
         saved_output.write_bytes(a4_pdf)
         for label in labels:
-            verify_asset_detail(api_url, label)
+            verify_asset_detail(api_url, label, api_opener, app_opener)
 
         print(
             "PASS: exported and decoded A4, Letter, and small-label PDFs. "
@@ -318,6 +390,11 @@ def start_local_app(data_dir: Path) -> tuple[str, subprocess.Popen[bytes]]:
 
     environment = os.environ.copy()
     environment["SPATIAL_HUB_DB_PATH"] = str(data_dir / "asset-label-smoke.db")
+    environment["SPATIAL_HUB_SESSION_SECRET"] = "asset-label-smoke-session-secret-32-bytes-minimum"
+    environment["SPATIAL_HUB_AUTH_USERS_JSON"] = json.dumps(
+        {"asset-label-smoke": {"password": "asset-label-smoke-pass", "role": "admin"}}
+    )
+    environment["SPATIAL_HUB_COOKIE_SECURE"] = "false"
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=ROOT / "backend",
@@ -352,7 +429,10 @@ def stop_local_app(process: subprocess.Popen[bytes]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--api-url", help="Use an already running SpatialAssetHub API")
+    parser.add_argument(
+        "--api-url",
+        help="Use a running API (set SPATIAL_HUB_SMOKE_USERNAME and SPATIAL_HUB_SMOKE_PASSWORD)",
+    )
     parser.add_argument("--application-base-url", help="Public URL encoded in QR labels")
     parser.add_argument("--asset-ids", help="Comma-separated equipment IDs in label order")
     parser.add_argument("--output", type=Path, help="Keep the exported A4 PDF at this path")
@@ -360,12 +440,20 @@ def main() -> int:
     selection = json.loads(EXAMPLE_SELECTION.read_text(encoding="utf-8"))
 
     if args.api_url:
-        return run_smoke(args, selection, args.api_url.rstrip("/"))
+        username = os.getenv("SPATIAL_HUB_SMOKE_USERNAME", "")
+        password = os.getenv("SPATIAL_HUB_SMOKE_PASSWORD", "")
+        if not username or not password:
+            raise ValueError(
+                "Set SPATIAL_HUB_SMOKE_USERNAME and SPATIAL_HUB_SMOKE_PASSWORD for the running API."
+            )
+        return run_smoke(args, selection, args.api_url.rstrip("/"), username, password)
 
     with tempfile.TemporaryDirectory(prefix=".asset-label-app-", dir=ROOT) as temporary_dir:
         api_url, process = start_local_app(Path(temporary_dir))
         try:
-            return run_smoke(args, selection, api_url)
+            return run_smoke(
+                args, selection, api_url, "asset-label-smoke", "asset-label-smoke-pass"
+            )
         finally:
             stop_local_app(process)
 

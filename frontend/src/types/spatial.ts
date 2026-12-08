@@ -46,8 +46,6 @@ export interface AssetLabelRequest {
 export interface AssetLabelRecord {
   asset_id: string
   name: string
-  asset_type: string
-  serial_number: string | null
   asset_url: string
   qr_svg: string
 }

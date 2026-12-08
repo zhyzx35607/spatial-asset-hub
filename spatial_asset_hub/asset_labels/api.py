@@ -75,7 +75,7 @@ def _qr_svg(payload: str) -> str:
 def _load_labels(conn: sqlite3.Connection, req: LabelRequest) -> list[dict[str, object]]:
     placeholders = ",".join("?" for _ in req.asset_ids)
     rows = conn.execute(
-        f"SELECT asset_id, name, asset_type, serial_number FROM room_assets WHERE asset_id IN ({placeholders})",
+        f"SELECT asset_id, name FROM room_assets WHERE asset_id IN ({placeholders})",
         req.asset_ids,
     ).fetchall()
     records = {str(row["asset_id"]): row for row in rows}
@@ -90,8 +90,6 @@ def _load_labels(conn: sqlite3.Connection, req: LabelRequest) -> list[dict[str, 
         labels.append({
             "asset_id": asset_id,
             "name": str(record["name"]),
-            "asset_type": str(record["asset_type"]),
-            "serial_number": str(record["serial_number"]),
             "asset_url": asset_url,
             "qr_svg": _qr_svg(asset_url),
         })
@@ -260,16 +258,26 @@ def _create_pdf(labels: list[dict[str, object]], req: LabelRequest, layout: dict
     return output.getvalue()
 
 
-def register_asset_label_routes(app: FastAPI, get_db):
+def register_asset_label_routes(app: FastAPI, get_db, auth):
+    manage_labels = auth.require_roles("admin", "manager")
+
     @app.post("/api/asset-labels/preview", tags=["Asset labels"])
-    def preview_asset_labels(req: LabelRequest, conn=Depends(get_db)):
+    def preview_asset_labels(
+        req: LabelRequest,
+        conn=Depends(get_db),
+        _principal=Depends(manage_labels),
+    ):
         labels = _load_labels(conn, req)
         layout = _layout(req)
         pages = len(labels) if req.layout == "small" else (req.start_position - 1 + len(labels) + layout["labels_per_page"] - 1) // layout["labels_per_page"]
         return {**layout, "pages": pages, "labels": labels}
 
     @app.post("/api/asset-labels/pdf", tags=["Asset labels"], response_class=Response)
-    def download_asset_labels(req: LabelRequest, conn=Depends(get_db)):
+    def download_asset_labels(
+        req: LabelRequest,
+        conn=Depends(get_db),
+        _principal=Depends(manage_labels),
+    ):
         labels = _load_labels(conn, req)
         layout = _layout(req)
         data = _create_pdf(labels, req, layout)

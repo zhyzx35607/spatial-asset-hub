@@ -13,9 +13,11 @@ PNG = (
 )
 
 
-def test_floorplan_pins_survive_replacement_restart_and_removal(tmp_path: Path):
+def test_floorplan_pins_survive_replacement_restart_and_removal(
+    tmp_path: Path, authenticated_client_factory
+):
     db_path = tmp_path / "floorplans.db"
-    with TestClient(create_app(db_path)) as client:
+    with authenticated_client_factory(create_app(db_path)) as client:
         rooms = {room["id"]: room for room in client.get("/api/rooms").json()}
         catalog = client.get("/api/assets").json()
         assets_by_floor: dict[int, list[dict]] = {}
@@ -60,7 +62,7 @@ def test_floorplan_pins_survive_replacement_restart_and_removal(tmp_path: Path):
         assert replacement.json()["image_replaced"] is True
         assert len(replacement.json()["pins"]) == 3
 
-    with TestClient(create_app(db_path)) as restarted:
+    with authenticated_client_factory(create_app(db_path)) as restarted:
         floorplan = restarted.get(f"/api/floors/{floor['id']}/floorplan").json()
         assert floorplan["image_name"] == "revised-floor.png"
         assert len(floorplan["pins"]) == 3

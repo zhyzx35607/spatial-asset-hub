@@ -5,13 +5,15 @@ from fastapi.testclient import TestClient
 from app.main import create_app
 
 
-def test_repair_flow_survives_restart_and_keeps_asset_and_checkout_data(tmp_path):
+def test_repair_flow_survives_restart_and_keeps_asset_and_checkout_data(
+    tmp_path, authenticated_client_factory
+):
     db_path = tmp_path / "maintenance.db"
     asset_id = "EQ-A105-001"
     second_asset_id = "EQ-A102-001"
     actor_headers = {"X-Actor": "maintainer.li", "X-Role": "requester"}
 
-    with TestClient(create_app(db_path=db_path, seed=True)) as client:
+    with authenticated_client_factory(create_app(db_path=db_path, seed=True)) as client:
         before = client.get(f"/api/equipment-checkout/assets/{asset_id}").json()
         room_id = before["asset"]["assigned_room_id"]
         room_status = client.get(f"/api/rooms/{room_id}").json()["status"]
@@ -92,7 +94,7 @@ def test_repair_flow_survives_restart_and_keeps_asset_and_checkout_data(tmp_path
         assert second_completed.status_code == 200
         assert second_completed.json()["asset_status_label"] == "暂不可用"
 
-    with TestClient(create_app(db_path=db_path, seed=True)) as restarted:
+    with authenticated_client_factory(create_app(db_path=db_path, seed=True)) as restarted:
         room_orders = restarted.get(
             "/api/maintenance-orders", params={"room_id": room_id}
         ).json()

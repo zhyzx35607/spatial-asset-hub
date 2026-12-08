@@ -38,6 +38,7 @@ from .database import db_session, init_schema, row_to_room_dict
 from .dxf_parser import parse_dxf_floorplan
 from .floorplans import register_floorplan_routes
 from .quota_engine import evaluate_department_quotas
+from .qr_auth import QrSessionAuth
 from .room_audits import register_room_audit_routes
 from .schemas import (
     AuditLogOut,
@@ -98,6 +99,8 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.db_path = resolved_db
+    app.state.qr_auth = QrSessionAuth.from_environment()
+    app.state.qr_auth.register_routes(app)
 
     app.add_middleware(
         CORSMiddleware,
@@ -738,9 +741,9 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_checkout_routes(app, get_db)
     register_equipment_checkout_routes(app, get_db)
     register_maintenance_order_routes(app, get_db)
-    register_asset_label_routes(app, get_db)
+    register_asset_label_routes(app, get_db, app.state.qr_auth)
     register_floorplan_routes(app, get_db)
-    register_room_audit_routes(app, get_db)
+    register_room_audit_routes(app, get_db, app.state.qr_auth)
     register_room_stocktake_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))
     if static_dir.is_dir():

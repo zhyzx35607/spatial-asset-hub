@@ -219,7 +219,7 @@ function printLabels() {
           <label class="label-field label-field-wide">
             <span>应用访问地址</span>
             <input v-model="baseUrl" class="input-text" type="url" autocomplete="url" spellcheck="false">
-            <small>二维码指向现有资产详情路径。当前仓库未配置登录会话，实际部署需由可信身份认证层保护扫码访问的详情页和 API。</small>
+            <small>二维码打开现有资产详情页；扫码时须登录，并受该账户现有访问权限控制。二维码不包含私人字段。</small>
           </label>
 
           <fieldset class="label-layout-options">
