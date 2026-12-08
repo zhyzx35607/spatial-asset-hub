@@ -180,131 +180,8 @@ async function openAsset(assetId: string) {
   }
 }
 
-async function toggleAsset(asset: EquipmentCheckoutAsset) {
-  if (selectedAssetId.value === asset.asset_id) {
-    selectedAssetId.value = null
-    selectedDetail.value = null
-    error.value = ''
-    return
-  }
-  await openAsset(asset.asset_id)
-}
-
-function isEquipmentLoan(value: unknown): value is EquipmentCheckoutLoan {
-  if (!value || typeof value !== 'object') return false
-  const loan = value as Partial<EquipmentCheckoutLoan>
-  return typeof loan.id === 'number'
-    && typeof loan.asset_id === 'string'
-    && typeof loan.borrower === 'string'
-    && typeof loan.due_date === 'string'
-}
-
-function dueStatus(value: string): 'overdue' | 'upcoming' | null {
-  const due = value.slice(0, 10)
-  const today = todayDate()
-  if (due < today) return 'overdue'
-  const windowEnd = new Date(`${today}T00:00:00`)
-  windowEnd.setDate(windowEnd.getDate() + 7)
-  return due <= localDateString(windowEnd) ? 'upcoming' : null
-}
-
-function showCurrentLoan(loan: EquipmentCheckoutLoan) {
-  if (!selectedDetail.value) return
-  const status = dueStatus(loan.due_date)
-  const asset = selectedDetail.value.asset
-  selectedDetail.value = {
-    asset: {
-      ...asset,
-      availability: 'checked_out',
-      current_holder: loan.borrower,
-      checkout_due_date: loan.due_date,
-      current_loan_id: loan.id,
-      due_status: status,
-    },
-    current_loan: loan,
-    history: [loan, ...selectedDetail.value.history.filter((item) => item.id !== loan.id)],
-  }
-  assets.value = assets.value.map((item) => item.asset_id === loan.asset_id
-    ? {
-      ...item,
-      availability: 'checked_out',
-      current_holder: loan.borrower,
-      checkout_due_date: loan.due_date,
-      current_loan_id: loan.id,
-      due_status: status,
-    }
-    : item)
-}
-
-async function refreshAfterChange(
-  assetId: string,
-  nextFilter: Exclude<CatalogFilter, 'all'>,
-) {
-  const filterChanges = filter.value !== 'all' && filter.value !== nextFilter
-  if (filterChanges) filter.value = nextFilter
-  if (filterChanges) {
-    selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
-  } else {
-    const [detail] = await Promise.all([
-      spatialApi.getEquipmentCheckoutAsset(assetId),
-      loadAssets(),
-    ])
-    selectedDetail.value = detail
-  }
-}
-
-async function checkOut() {
-  const assetId = selectedAssetId.value
-  if (!assetId) return
-  saving.value = true
-  error.value = ''
-  try {
-    await spatialApi.checkoutEquipmentAsset(assetId, {
-      borrower: borrower.value.trim(),
-      due_date: dueDate.value,
-      handoff_note: handoffNote.value.trim(),
-    })
-    await refreshAfterChange(assetId, 'checked_out')
-    error.value = ''
-  } catch (err) {
-    const apiError = err as Error & { status?: number; detail?: { current_loan?: unknown } }
-    const currentLoan = apiError.status === 409 && isEquipmentLoan(apiError.detail?.current_loan)
-      ? apiError.detail.current_loan
-      : null
-    if (currentLoan) {
-      showCurrentLoan(currentLoan)
-      error.value = '该设备已在其他会话中借出，当前借用记录已显示在下方。'
-    } else {
-      error.value = apiError.message || '设备借出失败。'
-    }
-  } finally {
-    saving.value = false
-  }
-}
-
-async function recordReturn() {
-  const loan = selectedDetail.value?.current_loan
-  const assetId = selectedAssetId.value
-  if (!loan || !assetId) return
-  saving.value = true
-  error.value = ''
-  try {
-    await spatialApi.returnEquipmentCheckout(loan.id, returnNote.value.trim())
-    returnNote.value = ''
-    await refreshAfterChange(assetId, 'available')
-  } catch (err) {
-    error.value = (err as Error).message || '设备归还失败。'
-  } finally {
-    saving.value = false
-  }
-}
-
-function availabilityOf(asset: EquipmentCheckoutAsset): CheckoutAvailability {
-  return asset.due_status ?? asset.availability
-}
-
-function availabilityLabel(asset: EquipmentCheckoutAsset): string {
-  switch (availabilityOf(asset)) {
+function availabilityLabel(availability: CheckoutAvailability): string {
+  switch (availability) {
     case 'checked_out': return '借出中'
     case 'overdue': return '已逾期'
     case 'upcoming': return '即将到期'
@@ -562,7 +439,7 @@ async function refreshDashboard() {
               <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)">{{ asset.name }}</a>
               <div class="muted-text">{{ asset.asset_id }} · {{ asset.asset_type }}<span v-if="asset.assigned_room_code"> · {{ asset.assigned_room_code }}</span></div>
             </td>
-            <td><span class="checkout-status" :class="`is-${assetAvailability(asset)}`">{{ availabilityLabel({ availability: assetAvailability(asset) }) }}</span></td>
+            <td><span class="checkout-status" :class="`is-${assetAvailability(asset)}`">{{ availabilityLabel(assetAvailability(asset)) }}</span></td>
             <td>{{ asset.current_holder || '—' }}</td>
             <td>{{ dateLabel(asset.checkout_due_date) }}</td>
             <td>

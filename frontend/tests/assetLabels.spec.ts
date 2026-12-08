@@ -11,7 +11,7 @@ vi.mock('../src/services/api', () => ({
     downloadAssetLabelsPdf: vi.fn(),
     getEquipmentCheckoutAssets: vi.fn(),
     getEquipmentCheckoutAsset: vi.fn(),
-    equipmentCurrentLoansCsvUrl: vi.fn(() => '/api/equipment-checkout/loans.csv'),
+    equipmentLoansCsvUrl: vi.fn(() => '/api/equipment-checkout/loans.csv'),
     equipmentAssetDetailUrl: vi.fn((assetId: string) => `/assets/${assetId}`),
   },
 }))

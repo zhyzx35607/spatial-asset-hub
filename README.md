@@ -13,7 +13,7 @@ SpatialAssetHub 是面向园区与办公空间的资产管理示例应用，提�
 
 ## 安装与运行
 
-需要 Python 3.12、Node.js 22 和 npm。使用 Docker Compose 可一次启动前后端：
+需要 Python 3.11 或更高版本、Node.js 22 和 npm。使用 Docker Compose 可一次启动前后端：
 
 ```bash
 docker compose up --build
