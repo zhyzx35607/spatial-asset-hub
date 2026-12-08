@@ -47,6 +47,7 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "name": str(row["name"]),
         "asset_type": str(row["asset_type"]),
         "serial_number": str(row["serial_number"]),
+        "condition_status": str(row["condition_status"]),
         "assigned_room_id": int(row["assigned_room_id"])
         if row["assigned_room_id"] is not None
         else None,
@@ -257,6 +258,60 @@ def register_room_audit_routes(app, get_db) -> None:
         )
         location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
         values["location"] = html.escape(location or "未分配")
+        condition_labels = {
+            "normal": "正常使用",
+            "observing": "观察使用",
+            "unavailable": "暂不可用",
+            "assessment_required": "待评估",
+        }
+        values["condition_status"] = condition_labels.get(
+            str(asset.get("condition_status", "normal")), "未知"
+        )
+        maintenance_orders = conn.execute(
+            "SELECT * FROM maintenance_orders WHERE asset_id = ? ORDER BY id DESC",
+            (asset_id,),
+        ).fetchall()
+        repair_status_labels = {
+            "pending": "待处理",
+            "in_progress": "处理中",
+            "completed": "已完成",
+        }
+        repair_cards = []
+        for order in maintenance_orders:
+            photos = conn.execute(
+                "SELECT id, file_name FROM maintenance_order_photos WHERE order_id = ? ORDER BY id",
+                (order["id"],),
+            ).fetchall()
+            photo_links = " ".join(
+                f'<a href="/api/maintenance-orders/photos/{int(photo["id"])}" target="_blank" rel="noopener">{html.escape(str(photo["file_name"]))}</a>'
+                for photo in photos
+            )
+            records = conn.execute(
+                "SELECT actor, action, note, created_at FROM maintenance_order_records WHERE order_id = ? ORDER BY id",
+                (order["id"],),
+            ).fetchall()
+            record_list = "".join(
+                f"<li><strong>{html.escape(str(record['action']))}</strong> · {html.escape(str(record['actor']))} · {html.escape(str(record['created_at']))}<br>{html.escape(str(record['note']))}</li>"
+                for record in records
+            )
+            cost = (
+                "—"
+                if order["actual_cost_cents"] is None
+                else f"¥{int(order['actual_cost_cents']) / 100:.2f}"
+            )
+            completed_status = condition_labels.get(
+                str(order["completed_asset_status"] or ""), "—"
+            )
+            repair_cards.append(
+                f"""<article class="repair-record">
+<h3>{html.escape(str(order['order_no']))} · {repair_status_labels.get(str(order['status']), '未知')}</h3>
+<p>{html.escape(str(order['description']))}</p>
+<p>发现于 {html.escape(str(order['discovered_at']))} · 处理人 {html.escape(str(order['assignee']))}</p>
+<p>实际费用 {cost} · 结单设备状态 {completed_status}</p>
+<ul>{record_list}</ul><p>{photo_links}</p></article>"""
+            )
+        repair_history = "".join(repair_cards) or '<p>暂无维修记录。</p>'
+        maintenance_url = f"/?maintenance_asset_id={quote(asset_id, safe='')}"
         print_label_url = html.escape(f"/?{urlencode({'print_asset': asset['asset_id']})}", quote=True)
         if asset["current_holder"]:
             if asset["due_status"] == "overdue":
@@ -384,6 +439,11 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
 #inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
 .print-label {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
+.repair-record {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
+.repair-record h3 {{ margin: 0; font-size: 1rem; }}
+.repair-record ul {{ padding-left: 20px; }}
+.repair-record li {{ margin-top: 8px; }}
+.maintenance-link {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #0f766e; text-decoration: none; font-weight: 600; }}
 </style></head><body><main>
 <a href="/">空间资产中枢</a><p>设备台账详情</p>
 <h1>{values['name']}</h1>
@@ -391,8 +451,10 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>类型</dt><dd>{values['asset_type']}</dd>
 <dt>序列号</dt><dd>{values['serial_number'] or '—'}</dd>
 <dt>当前归属</dt><dd>{values['location']}</dd>
+<dt>设备状态</dt><dd>{values['condition_status']}</dd>
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
+<a class="maintenance-link" href="{maintenance_url}">登记报修 / 打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 {loan_history_html}
 {inventory_action}

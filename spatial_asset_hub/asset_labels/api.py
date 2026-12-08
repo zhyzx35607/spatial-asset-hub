@@ -197,13 +197,13 @@ def _draw_label(
     line_y = y + height - 7 * mm
     if show_name:
         pdf.setFont("STSong-Light", font_size)
-        name_lines = simpleSplit(str(label["room_name"]), "STSong-Light", font_size, text_width)
+        name_lines = simpleSplit(str(label["name"]), "STSong-Light", font_size, text_width)
         for line in name_lines[:2]:
             pdf.drawString(text_x, line_y, line)
             line_y -= (font_size + 1) * 0.42 * mm
     if show_code:
         pdf.setFont("STSong-Light", 8 if height > 30 * mm else 6.5)
-        pdf.drawString(text_x, max(y + 5 * mm, line_y - 1.2 * mm), f"资产编号 {label['room_code']}")
+        pdf.drawString(text_x, max(y + 5 * mm, line_y - 1.2 * mm), f"资产编号 {label['asset_id']}")
     pdf.restoreState()
 
 

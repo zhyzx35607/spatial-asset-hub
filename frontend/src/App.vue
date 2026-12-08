@@ -12,6 +12,7 @@ import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
 import FloorplanLocator from './components/FloorplanLocator.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
+import MaintenanceOrderCenter from './components/MaintenanceOrderCenter.vue'
 import { roomAuditApi } from './services/roomAuditApi'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
@@ -43,12 +44,13 @@ import type {
 import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'maintenance' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
 const deepLinkPrintAssetId = pageQuery.get('print_asset')?.trim() || null
-const activeTab = ref<TabKey>(deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
+const deepLinkMaintenanceAssetId = pageQuery.get('maintenance_asset_id')?.trim() || null
+const activeTab = ref<TabKey>(deepLinkMaintenanceAssetId ? 'maintenance' : deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
 const isLiveBackend = ref(false)
 const toastMessage = ref<string | null>(null)
 const toastTone = ref<'info' | 'error'>('info')
@@ -67,6 +69,7 @@ const overview = ref<DashboardOverview>(computeDemoOverview(rooms.value, workflo
 const selectedBuildingId = ref<number>(1)
 const selectedFloorId = ref<number>(2) // Default to A栋 2F 核心研发层
 const selectedRoom = ref<Room | null>(null)
+const maintenanceRoomId = ref<number | null>(null)
 const inventoryStartRequest = ref<{ roomId?: number; floorId?: number; nonce: number } | null>(null)
 let inventoryRequestNonce = 0
 const labelPrinterOpen = ref(false)
@@ -175,6 +178,20 @@ function handlePrintSelectedLabels(assets: CatalogAsset[]) {
   if (labelAssets.value.length) labelPrinterOpen.value = true
 }
 
+async function handlePrintRoomLabels(room: Room) {
+  try {
+    const assets = await spatialApi.getEquipmentCheckoutAssets('all')
+    const roomAssets = assets.filter((asset) => asset.assigned_room_id === room.id)
+    if (!roomAssets.length) {
+      notify(`房间 ${room.room_code} 暂无可打印的设备标签。`)
+      return
+    }
+    handlePrintSelectedLabels(roomAssets)
+  } catch (error) {
+    notify((error as Error).message || `房间 ${room.room_code} 的设备列表加载失败。`, 'error')
+  }
+}
+
 async function refreshRoomsAfterCheckout() {
   if (!isLiveBackend.value) return
   try {
@@ -213,6 +230,12 @@ function handleStartRoomInventory(room: Room) {
   selectedRoom.value = null
   inventoryStartRequest.value = { roomId: room.id, nonce: ++inventoryRequestNonce }
   activeTab.value = 'room-inventory'
+}
+
+function handleOpenRoomMaintenance(roomId: number) {
+  maintenanceRoomId.value = roomId
+  selectedRoom.value = null
+  activeTab.value = 'maintenance'
 }
 
 function handleLocateOnFloorplan(assetId: number) {
@@ -525,6 +548,13 @@ async function handleInspectAudits(order: WorkflowOrder) {
             <option value="requester">requester (部门经办人)</option>
             <option value="auditor">auditor (只读合规审计)</option>
           </select>
+          <span>当前成员：</span>
+          <select v-model="currentActor" class="input-select compact" aria-label="当前成员">
+            <option value="admin.nebula">管理员 · admin.nebula</option>
+            <option value="maintainer.li">李工 · maintainer.li</option>
+            <option value="maintainer.wang">王工 · maintainer.wang</option>
+            <option value="support.zhou">周工 · support.zhou</option>
+          </select>
         </label>
       </div>
     </header>
@@ -584,6 +614,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       </button>
       <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
+      <button type="button" class="tab-btn" data-testid="maintenance-orders-tab" :class="{ active: activeTab === 'maintenance' }" @click="activeTab = 'maintenance'">设备报修与维修记录</button>
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
       <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="activeTab = 'room-inventory'">空间资产盘点</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">楼层资产定位</button>
@@ -646,6 +677,16 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @print-labels="handlePrintSelectedLabels"
       />
 
+      <MaintenanceOrderCenter
+        v-else-if="activeTab === 'maintenance'"
+        :live="isLiveBackend"
+        :rooms="rooms"
+        :actor="currentActor"
+        :role="currentRole"
+        :initial-asset-id="deepLinkMaintenanceAssetId"
+        :initial-room-id="maintenanceRoomId"
+      />
+
       <RoomAuditCenter
         v-else-if="activeTab === 'room-audit'"
         :live="isLiveBackend"
@@ -693,6 +734,8 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @checkout-updated="refreshRoomsAfterCheckout"
       @locate-floorplan="handleLocateOnFloorplan"
       @start-room-inventory="handleStartRoomInventory"
+      @maintenance-room="handleOpenRoomMaintenance"
+      @print-label="handlePrintRoomLabels"
     />
 
     <AssetLabelPrinter
