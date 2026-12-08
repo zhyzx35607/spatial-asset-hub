@@ -433,6 +433,8 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .inventory h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .loan-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .loan-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.maintenance-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.maintenance-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .loan-record {{ padding: 14px 0; border-top: 1px solid #e2e8f0; }}
 .loan-record h3 {{ margin: 0; font-size: 1rem; }}
 .loan-details {{ margin: 12px 0 0; grid-template-columns: 8rem 1fr; gap: 8px 12px; }}
@@ -457,6 +459,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <a class="maintenance-link" href="{maintenance_url}">登记报修 / 打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 {loan_history_html}
+<section class="maintenance-history"><h2>维修记录</h2>{repair_history}</section>
 {inventory_action}
 </main></body></html>"""
         return HTMLResponse(page)
