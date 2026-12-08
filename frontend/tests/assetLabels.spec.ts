@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import AssetLabelPrinter from '../src/components/AssetLabelPrinter.vue'
 import CheckoutCenter from '../src/components/CheckoutCenter.vue'
 import { spatialApi } from '../src/services/api'
-import type { AssetLabelPreview } from '../src/types/spatial'
+import type { AssetLabelPreview, Room } from '../src/types/spatial'
 
 vi.mock('../src/services/api', () => ({
   spatialApi: {
@@ -67,7 +67,7 @@ describe('asset label printer', () => {
       show_name: true,
       show_code: true,
     }))
-    expect(wrapper.get('label.label-field-wide').text()).toContain('Application base URL')
+    expect(wrapper.get('label.label-field-wide').text()).toContain('应用访问地址')
     expect((wrapper.get('input[type="url"]').element as HTMLInputElement).value).toBeTruthy()
     expect(wrapper.findAll('.label-preview-item:not(.empty)')).toHaveLength(3)
     expect(wrapper.get('[data-testid="print-asset-labels"]').text()).toContain('浏览器打印')
@@ -92,13 +92,22 @@ describe('asset label printer', () => {
     vi.mocked(spatialApi.getEquipmentCheckoutAssets).mockResolvedValue(assets)
 
     const checkout = mount(CheckoutCenter, {
-      props: { live: true, rooms: [], selectedRoomId: null },
+      props: {
+        live: true,
+        rooms: [
+          { id: 1, room_code: 'A101', room_name: 'Room 1' } as Room,
+          { id: 2, room_code: 'A102', room_name: 'Room 2' } as Room,
+        ],
+        selectedRoomId: null,
+      },
     })
     await flushPromises()
-    await checkout.get('[aria-label="Select EQ-A105-001 for label printing"]').setValue(true)
+    await checkout.get('[aria-label="按房间筛选"]').setValue('2')
+    expect(checkout.findAll('a.checkout-asset-link')).toHaveLength(1)
+    await checkout.get('[aria-label="勾选 EQ-A102-001 打印标签"]').setValue(true)
     await checkout.get('[data-testid="print-selected-asset-labels"]').trigger('click')
-    expect(checkout.emitted('print-labels')).toEqual([[[assets[0]]]])
-    expect(checkout.get('a.checkout-asset-link').attributes('href')).toBe('/assets/EQ-A105-001')
+    expect(checkout.emitted('print-labels')).toEqual([[[assets[1]]]])
+    expect(checkout.get('a.checkout-asset-link').attributes('href')).toBe('/assets/EQ-A102-001')
     checkout.unmount()
   })
 
