@@ -31,6 +31,7 @@ frontend/coverage/
 # Local Chromium downloads and incomplete browser-install chunks
 frontend/.pw-browsers/
 frontend/.tmp/
+.tmp/
 
 # OS & IDE
 .DS_Store
