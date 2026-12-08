@@ -35,22 +35,29 @@ const listFilters = [
 ] as const
 const entryFilters: Array<{ value: 'all' | RoomInventoryOutcome; label: string }> = [
   { value: 'all', label: '全部资产' },
-  { value: 'pending', label: '未盘' },
+  { value: 'pending', label: '未核实' },
   { value: 'found', label: '已找到' },
   { value: 'not_found', label: '未找到' },
   { value: 'location_mismatch', label: '位置不符' },
 ]
-const canComplete = computed(() => Boolean(inventory.value && inventory.value.status === 'in_progress' && inventory.value.counts.pending === 0))
+const canComplete = computed(() => Boolean(inventory.value && inventory.value.status === 'in_progress'))
 const discrepancies = computed(() => inventory.value?.entries.filter((entry) => entry.status === 'not_found' || entry.status === 'location_mismatch') ?? [])
+const unverifiedEntries = computed(() => {
+  const query = searchQuery.value.trim().toLocaleLowerCase()
+  return (inventory.value?.entries ?? []).filter((entry) => entry.status === 'pending' && matchesQuery(entry, query))
+})
 const visibleEntries = computed(() => {
   const query = searchQuery.value.trim().toLocaleLowerCase()
   return (inventory.value?.entries ?? []).filter((entry) => {
     const matchesStatus = entryStatusFilter.value === 'all' || entry.status === entryStatusFilter.value
-    const matchesQuery = !query || [entry.asset_id, entry.asset.name, entry.asset.asset_type, entry.asset.serial_number ?? '']
-      .some((value) => value.toLocaleLowerCase().includes(query))
-    return matchesStatus && matchesQuery
+    return matchesStatus && matchesQuery(entry, query)
   })
 })
+
+function matchesQuery(entry: RoomInventoryEntry, query: string) {
+  return !query || [entry.asset_id, entry.asset.name, entry.asset.asset_type, entry.asset.serial_number ?? '']
+    .some((value) => value.toLocaleLowerCase().includes(query))
+}
 
 watch(() => [props.live, listStatus.value] as const, () => void loadList(), { immediate: true })
 watch(() => [props.live, props.initialScope?.nonce] as const, ([live, nonce]) => {
@@ -173,7 +180,9 @@ async function completeInventory() {
     applyUpdatedInventory(await roomInventoryApi.complete(inventory.value.id))
     listStatus.value = 'all'
     await loadList()
-    message.value = '盘点已完成，可查看差异并导出清单。'
+    message.value = inventory.value.counts.pending
+      ? `盘点已结束，仍有 ${inventory.value.counts.pending} 项未核实，可查看并导出完整清单。`
+      : '盘点已完成，可查看并导出完整清单。'
   } catch (err) {
     error.value = (err as Error).message || '无法完成盘点。'
   } finally {
@@ -189,16 +198,23 @@ function goBack() {
 }
 
 function statusLabel(status: RoomInventoryOutcome) {
-  return ({ pending: '未盘', found: '已找到', not_found: '未找到', location_mismatch: '位置不符' })[status]
+  return ({ pending: '未核实', found: '已找到', not_found: '未找到', location_mismatch: '位置不符' })[status]
 }
 
 function dateLabel(value: string | null | undefined) {
   return value ? new Date(value).toLocaleString('zh-CN') : '—'
 }
 
-function expectedRoomLabel(roomId: number | null) {
+function roomLabel(roomId: number | null) {
+  if (roomId === null) return '未分配'
   const room = props.rooms.find((item) => item.id === roomId)
   return room ? `${room.room_code} · ${room.room_name}` : '空间信息不可用'
+}
+
+function expectedRoomLabel(entry: RoomInventoryEntry) {
+  const { assigned_room_code: code, assigned_room_name: name } = entry.asset
+  if (code || name) return [code, name].filter(Boolean).join(' · ')
+  return roomLabel(entry.expected_room_id)
 }
 
 function floorLabel(floor: Floor) {
@@ -210,7 +226,7 @@ function floorLabel(floor: Floor) {
   <section class="panel room-inventory">
     <div class="section-header">
       <div>
-        <h3>空间资产盘点</h3>
+        <h3>房间盘点</h3>
         <p class="muted-text">按楼层或房间建立盘点，逐项记录实物状态；盘点差异不会改写资产归属。</p>
       </div>
       <button v-if="view === 'inventory'" class="btn btn-outline" type="button" data-testid="room-inventory-back" @click="goBack">返回盘点列表</button>
@@ -247,12 +263,13 @@ function floorLabel(floor: Floor) {
         <button v-for="filter in listFilters" :key="filter[0]" class="btn btn-outline" :class="{ active: listStatus === filter[0] }" type="button" :aria-pressed="listStatus === filter[0]" @click="listStatus = filter[0]">{{ filter[1] }}</button>
       </div>
       <p v-if="loading && !inventories.length" class="empty-tip">正在加载盘点记录…</p>
-      <p v-else-if="!inventories.length" class="empty-tip">暂无盘点记录，选择楼层或房间即可开始。</p>
+        <p v-else-if="!inventories.length" class="empty-tip">暂无盘点记录，选择楼层或房间即可开始。</p>
       <div v-else class="inventory-list">
         <article v-for="item in inventories" :key="item.id" class="inventory-list-item" :data-testid="`inventory-row-${item.id}`">
           <div>
             <strong>{{ item.scope_label }}</strong>
-            <p class="muted-text">应盘 {{ item.counts.expected }} 项 · 已找到 {{ item.counts.found }} · 未找到 {{ item.counts.not_found }} · 位置不符 {{ item.counts.location_mismatch }} · 未盘 {{ item.counts.pending }}</p>
+            <p class="muted-text">应盘 {{ item.counts.expected }} 项 · 已登记 {{ item.counts.expected - item.counts.pending }} · 未核实 {{ item.counts.pending }}</p>
+            <p class="muted-text">已找到 {{ item.counts.found }} · 未找到 {{ item.counts.not_found }} · 位置不符 {{ item.counts.location_mismatch }}</p>
             <p class="muted-text">{{ item.status === 'completed' ? '完成于' : '最近更新' }} {{ dateLabel(item.completed_at ?? item.updated_at) }}</p>
           </div>
           <button class="btn btn-primary" type="button" :data-testid="`open-inventory-${item.id}`" @click="showInventory(item.id)">{{ item.status === 'completed' ? '查看差异' : '继续盘点' }}</button>
@@ -267,11 +284,12 @@ function floorLabel(floor: Floor) {
           <h4>{{ inventory.scope_label }}</h4>
           <p class="muted-text">{{ inventory.status === 'completed' ? `完成于 ${dateLabel(inventory.completed_at)}` : `进度已保存 · 更新于 ${dateLabel(inventory.updated_at)}` }}</p>
         </div>
-        <a class="btn btn-primary" :href="roomInventoryApi.exportUrl(inventory.id)" :download="`空间盘点差异-${inventory.id}.csv`" data-testid="export-room-inventory">导出差异 CSV</a>
+        <a class="btn btn-primary" :href="roomInventoryApi.exportUrl(inventory.id)" :download="`房间盘点-${inventory.id}.csv`" data-testid="export-room-inventory">导出盘点 CSV</a>
       </div>
 
       <div class="inventory-counts" aria-label="盘点统计">
-        <div><strong>{{ inventory.counts.pending }}</strong><span>未盘</span></div>
+        <div class="inventory-count-unverified"><strong>{{ inventory.counts.expected - inventory.counts.pending }}</strong><span>已完成登记</span></div>
+        <div class="inventory-count-unverified"><strong>{{ inventory.counts.pending }}</strong><span>未核实</span></div>
         <div><strong>{{ inventory.counts.found }}</strong><span>已找到</span></div>
         <div><strong>{{ inventory.counts.not_found }}</strong><span>未找到</span></div>
         <div><strong>{{ inventory.counts.location_mismatch }}</strong><span>位置不符</span></div>
@@ -292,7 +310,7 @@ function floorLabel(floor: Floor) {
               <div><strong>{{ entry.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }}<template v-if="entry.asset.serial_number"> · 序列号 {{ entry.asset.serial_number }}</template></span></div>
               <span class="inventory-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             </div>
-            <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry.expected_room_id) }}</p>
+            <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry) }}</p>
             <div class="inventory-entry-actions" role="group" :aria-label="`记录资产 ${entry.asset_id} 状态`">
               <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'found' }" type="button" :aria-pressed="draftFor(entry).status === 'found'" :data-testid="`mark-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'found', observed_room_id: null }">已找到</button>
               <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'not_found' }" type="button" :aria-pressed="draftFor(entry).status === 'not_found'" :data-testid="`mark-not-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'not_found', observed_room_id: null }">未找到</button>
@@ -312,24 +330,38 @@ function floorLabel(floor: Floor) {
           </article>
         </div>
         <div class="inventory-complete-bar">
-          <p v-if="inventory.counts.pending" class="muted-text">还有 {{ inventory.counts.pending }} 项未盘，请保存每项结果后再完成。</p>
+          <p v-if="inventory.counts.pending" class="muted-text">还有 {{ inventory.counts.pending }} 项未核实；可以继续盘点，也可以先结束并稍后查看清单。</p>
           <button class="btn btn-primary" type="button" data-testid="complete-room-inventory" :disabled="!canComplete || loading" @click="completeInventory">完成盘点</button>
         </div>
       </template>
 
       <template v-else>
-        <div class="inventory-summary-heading"><h5>盘点差异</h5><p class="muted-text">差异只记录在本次盘点中，不会自动修改资产归属。可导出 CSV 留档。</p></div>
+        <div v-if="inventory.counts.pending" class="inventory-unverified" data-testid="completed-inventory-unverified">
+          <div class="inventory-summary-heading"><h5>尚未核实的设备（{{ inventory.counts.pending }}）</h5><p class="muted-text">这些设备尚未登记现场结果；盘点记录保留为未核实，可导出完整清单继续核查。</p></div>
+          <p v-if="!unverifiedEntries.length" class="empty-tip">没有符合当前搜索条件的未核实设备。</p>
+          <div v-else class="inventory-entry-list">
+            <article v-for="entry in unverifiedEntries" :key="entry.id" class="inventory-entry" :data-testid="`unverified-entry-${entry.asset_id}`">
+              <div class="inventory-entry-title">
+                <div><strong>{{ entry.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }}<template v-if="entry.asset.serial_number"> · 序列号 {{ entry.asset.serial_number }}</template></span></div>
+                <span class="inventory-status status-pending">未核实</span>
+              </div>
+              <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry) }}</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="inventory-summary-heading"><h5>盘点结果</h5><p class="muted-text">盘点结果不会自动修改资产位置。可筛选和搜索全部状态，并导出完整 CSV 留档。</p></div>
         <p v-if="!discrepancies.length" class="empty-tip">本次盘点没有发现差异。</p>
         <div v-else class="inventory-discrepancies">
           <article v-for="entry in discrepancies" :key="entry.id" class="inventory-discrepancy" :data-testid="`inventory-discrepancy-${entry.asset_id}`">
             <span class="inventory-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
-            <div><strong>{{ entry.asset.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }} · 账面位置：{{ entry.asset.assigned_room_code || expectedRoomLabel(entry.expected_room_id) }}</span><p v-if="entry.status === 'location_mismatch' && entry.observed_room_id" class="inventory-observation-text">实物位置：{{ expectedRoomLabel(entry.observed_room_id) }}</p><p v-if="entry.observation" class="inventory-observation-text">{{ entry.observation }}</p></div>
+            <div><strong>{{ entry.asset.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }} · 账面位置：{{ expectedRoomLabel(entry) }}</span><p v-if="entry.status === 'location_mismatch' && entry.observed_room_id" class="inventory-observation-text">实物位置：{{ roomLabel(entry.observed_room_id) }}</p><p v-if="entry.observation" class="inventory-observation-text">{{ entry.observation }}</p></div>
             <a :href="roomInventoryApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">查看资产详情</a>
           </article>
         </div>
         <div class="inventory-summary-totals"><strong>{{ inventory.counts.not_found }} 项未找到</strong><strong>{{ inventory.counts.location_mismatch }} 项位置不符</strong><span>{{ inventory.counts.found }} 项已找到</span></div>
 
-        <div class="inventory-summary-heading inventory-all-entries-heading"><h5>全部盘点明细</h5><p class="muted-text">可用上方状态筛选和搜索查看每一项资产的记录。</p></div>
+        <div class="inventory-summary-heading inventory-all-entries-heading"><h5>全部盘点明细</h5><p class="muted-text">上方筛选和搜索适用于全部状态。</p></div>
         <p v-if="!visibleEntries.length" class="empty-tip">没有符合条件的资产。</p>
         <div v-else class="inventory-entry-list" data-testid="completed-inventory-entries">
           <article v-for="entry in visibleEntries" :key="entry.id" class="inventory-entry" :data-testid="`inventory-entry-${entry.asset_id}`">
@@ -337,8 +369,8 @@ function floorLabel(floor: Floor) {
               <div><strong>{{ entry.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }}<template v-if="entry.asset.serial_number"> · 序列号 {{ entry.asset.serial_number }}</template></span></div>
               <span class="inventory-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             </div>
-            <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry.expected_room_id) }}</p>
-            <p v-if="entry.status === 'location_mismatch' && entry.observed_room_id" class="inventory-observation-text">实物位置：{{ expectedRoomLabel(entry.observed_room_id) }}</p>
+            <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry) }}</p>
+            <p v-if="entry.status === 'location_mismatch' && entry.observed_room_id" class="inventory-observation-text">实物位置：{{ roomLabel(entry.observed_room_id) }}</p>
             <p v-if="entry.observation" class="inventory-observation-text">{{ entry.observation }}</p>
             <div class="inventory-entry-footer"><a :href="roomInventoryApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">查看资产详情</a></div>
           </article>
@@ -379,6 +411,7 @@ function floorLabel(floor: Floor) {
 .inventory-entry-title > div { display: grid; gap: 4px; }
 .inventory-status { flex: 0 0 auto; padding: 3px 9px; border-radius: 999px; color: #475569; background: #e2e8f0; font-size: 11px; font-weight: 700; }
 .status-found { color: #166534; background: #dcfce7; }
+.status-pending { color: #854d0e; background: #fef3c7; }
 .status-not_found { color: #991b1b; background: #fee2e2; }
 .status-location_mismatch { color: #92400e; background: #fef3c7; }
 .inventory-expected-location { margin: 7px 0 0; color: #475569; font-size: 12px; }
@@ -398,10 +431,15 @@ function floorLabel(floor: Floor) {
 .inventory-discrepancy > div { display: grid; gap: 4px; }
 .inventory-observation-text { margin: 1px 0 0; color: #475569; font-size: 13px; }
 .inventory-summary-totals { display: flex; gap: 18px; margin-top: 14px; color: #475569; font-size: 13px; }
+.inventory-count-unverified { border-color: #fcd34d !important; background: #fffbeb !important; }
+.inventory-unverified { margin: 0 0 18px; padding: 14px; border: 1px solid #fcd34d; border-radius: 10px; background: #fffbeb; }
+.inventory-unverified .inventory-summary-heading { margin-bottom: 10px; }
+.inventory-entry-actions { flex-wrap: wrap; }
 @media (max-width: 720px) {
   .inventory-scope-controls, .inventory-heading, .inventory-list-item { align-items: stretch; flex-direction: column; }
   .inventory-scope-controls .btn, .inventory-heading > .btn, .inventory-list-item .btn { width: 100%; min-height: 42px; }
   .inventory-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .inventory-entry-actions > button { flex: 1 1 30%; min-height: 42px; }
   .inventory-list-controls { align-items: stretch; flex-direction: column; }
   .inventory-search { max-width: none; }
   .inventory-discrepancy { grid-template-columns: 1fr; }

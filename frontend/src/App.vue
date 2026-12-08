@@ -616,7 +616,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
       <button type="button" class="tab-btn" data-testid="maintenance-orders-tab" :class="{ active: activeTab === 'maintenance' }" @click="activeTab = 'maintenance'">设备报修与维修记录</button>
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
-      <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="activeTab = 'room-inventory'">空间资产盘点</button>
+      <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="activeTab = 'room-inventory'">房间盘点</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">楼层资产定位</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>

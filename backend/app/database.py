@@ -223,6 +223,8 @@ CREATE TABLE IF NOT EXISTS room_inventory_entries (
     inventory_id INTEGER NOT NULL REFERENCES room_inventories(id) ON DELETE CASCADE,
     asset_id TEXT NOT NULL,
     expected_room_id INTEGER,
+    expected_room_code_snapshot TEXT NOT NULL DEFAULT '',
+    expected_room_name_snapshot TEXT NOT NULL DEFAULT '',
     asset_name TEXT NOT NULL,
     asset_type TEXT NOT NULL,
     serial_number TEXT NOT NULL DEFAULT '',
@@ -292,6 +294,30 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    inventory_entry_columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(room_inventory_entries)")
+    }
+    if "expected_room_code_snapshot" not in inventory_entry_columns:
+        conn.execute(
+            "ALTER TABLE room_inventory_entries ADD COLUMN expected_room_code_snapshot TEXT NOT NULL DEFAULT ''"
+        )
+    if "expected_room_name_snapshot" not in inventory_entry_columns:
+        conn.execute(
+            "ALTER TABLE room_inventory_entries ADD COLUMN expected_room_name_snapshot TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute(
+        """
+        UPDATE room_inventory_entries
+        SET expected_room_code_snapshot = COALESCE(
+                (SELECT room_code FROM rooms WHERE id = expected_room_id), ''
+            ),
+            expected_room_name_snapshot = COALESCE(
+                (SELECT room_name FROM rooms WHERE id = expected_room_id), ''
+            )
+        WHERE expected_room_code_snapshot = '' OR expected_room_name_snapshot = ''
+        """
+    )
     loan_columns = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(equipment_loans)")

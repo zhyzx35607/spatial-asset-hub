@@ -246,10 +246,26 @@ def ensure_sample_dxf_files(sample_dir: Path) -> dict[str, str]:
 def _seed_room_assets(conn: sqlite3.Connection) -> None:
     rooms = {
         str(row["room_code"]): int(row["id"])
-        for row in conn.execute("SELECT id, room_code FROM rooms WHERE room_code IN ('A105', 'A102')")
+        for row in conn.execute("SELECT id, room_code FROM rooms WHERE room_code IN ('A105', 'A102', 'STK-101')")
     }
     if not {"A105", "A102"}.issubset(rooms):
         return
+    if "STK-101" not in rooms:
+        a105_floor_id = conn.execute(
+            "SELECT floor_id FROM rooms WHERE id = ?", (rooms["A105"],)
+        ).fetchone()["floor_id"]
+        cursor = conn.execute(
+            """
+            INSERT INTO rooms (
+                floor_id, room_code, room_name, room_type, layer_name,
+                gross_area_sqm, usable_area_sqm, ownership_type, certificate_no,
+                status, workstation_capacity
+            ) VALUES (?, 'STK-101', '房间盘点演示间', 'office', 'STOCKTAKE_SAMPLE',
+                      36, 32, 'self_owned', 'SAMPLE-STK-101', 'vacant', 5)
+            """,
+            (a105_floor_id,),
+        )
+        rooms["STK-101"] = int(cursor.lastrowid)
     conn.executemany(
         """
         INSERT OR IGNORE INTO room_assets (asset_id, name, asset_type, serial_number, assigned_room_id)
@@ -259,6 +275,11 @@ def _seed_room_assets(conn: sqlite3.Connection) -> None:
             ("EQ-A105-001", "Edge AI Workstation", "Workstation", "NEB-EQ-2501", rooms["A105"]),
             ("EQ-A105-002", "Thermal Inspection Camera", "Thermal camera", "NEB-EQ-2502", rooms["A105"]),
             ("EQ-A102-001", "Portable Calibration Tablet", "Tablet", "NEB-EQ-2417", rooms["A102"]),
+            ("EQ-STK-101-001", "研发工作站", "工作站", "STK-SN-001", rooms["STK-101"]),
+            ("EQ-STK-101-002", "热成像巡检仪", "热成像仪", "STK-SN-002", rooms["STK-101"]),
+            ("EQ-STK-101-003", "便携校准平板", "平板电脑", "STK-SN-003", rooms["STK-101"]),
+            ("EQ-STK-101-004", "网络分析仪", "网络仪器", "STK-SN-004", rooms["STK-101"]),
+            ("EQ-STK-101-005", "移动投影设备", "投影仪", "STK-SN-005", rooms["STK-101"]),
         ],
     )
 
