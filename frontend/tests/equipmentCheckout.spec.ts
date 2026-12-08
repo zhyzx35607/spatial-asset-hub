@@ -8,22 +8,24 @@ vi.mock('../src/services/api', () => ({
   spatialApi: {
     getEquipmentCheckoutAssets: vi.fn(),
     getEquipmentCheckoutAsset: vi.fn(),
+    getEquipmentCheckoutLoans: vi.fn(),
     checkoutEquipmentAsset: vi.fn(),
     equipmentCurrentLoansCsvUrl: () => '/api/equipment-checkout/loans.csv',
+    equipmentLoansCsvUrl: () => '/api/equipment-checkout/loans.csv',
     equipmentAssetDetailUrl: (assetId: string) => `/assets/${assetId}`,
     equipmentCheckoutReceiptUrl: (loanId: number) => `/api/equipment-checkout/loans/${loanId}/receipt.html`,
   },
 }))
 
-it('shows a conflicting borrower and links the asset record and current loan from search', async () => {
+it('显示并发借出时的当前借用人及资产和借用记录链接', async () => {
   const asset: EquipmentCheckoutAsset = {
     asset_id: 'EQ-A105-002',
-    name: 'Calibration kit',
-    asset_type: 'Measuring equipment',
+    name: '热成像相机',
+    asset_type: '测量设备',
     serial_number: 'SN-42',
     assigned_room_id: 5,
     assigned_room_code: 'A105',
-    assigned_room_name: 'Workshop',
+    assigned_room_name: '维修间',
     availability: 'available',
     due_status: null,
     current_holder: null,
@@ -33,23 +35,32 @@ it('shows a conflicting borrower and links the asset record and current loan fro
   const currentLoan: EquipmentCheckoutLoan = {
     id: 482,
     asset_id: asset.asset_id,
-    borrower: 'Morgan Lee',
+    borrower: '王明',
     due_date: '2099-12-31',
     handoff_note: '',
     checked_out_at: '2026-12-04T10:00:00Z',
     returned_at: null,
     return_note: null,
+    handled_by: '李经办',
   }
-  const conflict = Object.assign(new Error('Equipment is already checked out.'), {
+  const checkedOutAsset: EquipmentCheckoutAsset = {
+    ...asset,
+    availability: 'checked_out',
+    current_holder: currentLoan.borrower,
+    checkout_due_date: currentLoan.due_date,
+    current_loan_id: currentLoan.id,
+  }
+  const conflict = Object.assign(new Error('设备已借出。'), {
     status: 409,
     detail: { current_loan: currentLoan },
   })
-  vi.mocked(spatialApi.getEquipmentCheckoutAssets).mockResolvedValue([asset])
-  vi.mocked(spatialApi.getEquipmentCheckoutAsset).mockResolvedValue({
-    asset,
-    current_loan: null,
-    history: [],
-  })
+  vi.mocked(spatialApi.getEquipmentCheckoutAssets)
+    .mockResolvedValueOnce([asset])
+    .mockResolvedValue([checkedOutAsset])
+  vi.mocked(spatialApi.getEquipmentCheckoutLoans).mockResolvedValue([])
+  vi.mocked(spatialApi.getEquipmentCheckoutAsset)
+    .mockResolvedValueOnce({ asset, current_loan: null, history: [] })
+    .mockResolvedValue({ asset, current_loan: currentLoan, history: [currentLoan] })
   vi.mocked(spatialApi.checkoutEquipmentAsset).mockRejectedValue(conflict)
 
   const wrapper = mount(CheckoutCenter, {
@@ -58,19 +69,21 @@ it('shows a conflicting borrower and links the asset record and current loan fro
   await flushPromises()
   await wrapper.get('.checkout-row-actions .btn-primary').trigger('click')
   await flushPromises()
-  await wrapper.get('input[autocomplete="name"]').setValue('Taylor Staff')
+  await wrapper.get('input[autocomplete="name"]').setValue('张借用人')
+  await wrapper.get('.checkout-form label:nth-child(2) input').setValue('李经办')
   await wrapper.get('.checkout-form').trigger('submit')
   await flushPromises()
 
-  expect(wrapper.get('[role="alert"]').text()).toContain('checked out in another session')
+  expect(wrapper.get('[role="alert"]').text()).toContain('该设备已被借出，请先归还当前借用。')
   expect(wrapper.get('.checkout-asset-link').attributes('href')).toBe('/assets/EQ-A105-002')
-  expect(wrapper.get('.checkout-status').text()).toBe('Checked out')
-  expect(wrapper.text()).toContain('Morgan Lee')
+  expect(wrapper.get('.checkout-status').text()).toBe('借出中')
+  expect(wrapper.text()).toContain('王明')
   expect(wrapper.get('.checkout-current-loan a').attributes('href'))
     .toBe('/api/equipment-checkout/loans/482/receipt.html')
 
-  await wrapper.get('[aria-label="Search equipment"]').setValue('Morgan Lee')
-  expect(wrapper.findAll('.checkout-asset-link')).toHaveLength(1)
-  expect(wrapper.text()).toContain('Morgan Lee')
+  await wrapper.get('[aria-label="搜索设备"]').setValue('王明')
+  expect(wrapper.findAll('.checkout-table tbody > tr:not(.checkout-detail-row) .checkout-asset-link'))
+    .toHaveLength(1)
+  expect(wrapper.text()).toContain('王明')
   wrapper.unmount()
 })

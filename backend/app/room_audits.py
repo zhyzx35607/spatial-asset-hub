@@ -226,6 +226,35 @@ def register_room_audit_routes(app, get_db) -> None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         asset = _asset_dict(row)
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
+        loan_columns = {
+            str(column["name"])
+            for column in conn.execute("PRAGMA table_info(equipment_loans)").fetchall()
+        }
+        handled_by_column = "handled_by" if "handled_by" in loan_columns else "''"
+        return_handled_by_column = (
+            "return_handled_by" if "return_handled_by" in loan_columns else "''"
+        )
+        loan_history = conn.execute(
+            f"""
+            SELECT id, borrower, {handled_by_column} AS handled_by,
+                   checked_out_at, due_date, handoff_note, returned_at,
+                   return_note, {return_handled_by_column} AS return_handled_by
+            FROM equipment_loans
+            WHERE asset_id = ?
+            ORDER BY id DESC
+            LIMIT 20
+            """,
+            (asset_id,),
+        ).fetchall()
+        current_loan = next(
+            (
+                loan
+                for loan in loan_history
+                if loan["returned_at"] is None
+                and int(loan["id"]) == asset["current_loan_id"]
+            ),
+            None,
+        )
         location = " · ".join(filter(None, (asset["assigned_room_code"], asset["assigned_room_name"])))
         values["location"] = html.escape(location or "未分配")
         print_label_url = html.escape(f"/?{urlencode({'print_asset': asset['asset_id']})}", quote=True)
@@ -238,12 +267,42 @@ def register_room_audit_routes(app, get_db) -> None:
                 values["availability"] = "借出中"
             values["checkout"] = (
                 f"<dt>当前借用人</dt><dd>{values['current_holder']}</dd>"
+                f"<dt>借出经办人</dt><dd>{html.escape(str(current_loan['handled_by'] or '—')) if current_loan else '—'}</dd>"
                 f"<dt>应归还日期</dt><dd>{values['checkout_due_date']}</dd>"
+                f"<dt>借出备注</dt><dd>{html.escape(str(current_loan['handoff_note'] or '—')) if current_loan else '—'}</dd>"
                 f"<dt>借用记录</dt><dd><a href=\"/api/equipment-checkout/loans/{values['current_loan_id']}/receipt.html\">查看借用记录</a></dd>"
             )
         else:
             values["availability"] = "可借用"
             values["checkout"] = ""
+        if loan_history:
+            history_records = []
+            for loan in loan_history:
+                returned_at = loan["returned_at"]
+                history_records.append(
+                    f"""<article class="loan-record">
+<h3>{'当前借用' if returned_at is None else '借用记录'}</h3>
+<dl class="loan-details">
+<dt>借用人</dt><dd>{html.escape(str(loan['borrower'] or '—'))}</dd>
+<dt>借出经办人</dt><dd>{html.escape(str(loan['handled_by'] or '—'))}</dd>
+<dt>借出时间</dt><dd>{html.escape(str(loan['checked_out_at'] or '—'))}</dd>
+<dt>预计归还日</dt><dd>{html.escape(str(loan['due_date'] or '—'))}</dd>
+<dt>实际归还时间</dt><dd>{html.escape(str(returned_at or '未归还'))}</dd>
+<dt>归还经办人</dt><dd>{html.escape(str(loan['return_handled_by'] or '—'))}</dd>
+<dt>借出备注</dt><dd>{html.escape(str(loan['handoff_note'] or '—'))}</dd>
+<dt>归还备注</dt><dd>{html.escape(str(loan['return_note'] or '—'))}</dd>
+</dl></article>"""
+                )
+            loan_history_html = (
+                '<section class="loan-history"><h2>借还记录</h2>'
+                + "".join(history_records)
+                + "</section>"
+            )
+        else:
+            loan_history_html = (
+                '<section class="loan-history"><h2>借还记录</h2>'
+                '<p>暂无借还记录。</p></section>'
+            )
         room_options = conn.execute(
             "SELECT id, room_code, room_name FROM rooms ORDER BY room_code"
         ).fetchall()
@@ -317,6 +376,11 @@ button {{ color: white; border-color: #1d4ed8; background: #1d4ed8; cursor: poin
 button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .inventory {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .inventory h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.loan-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.loan-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.loan-record {{ padding: 14px 0; border-top: 1px solid #e2e8f0; }}
+.loan-record h3 {{ margin: 0; font-size: 1rem; }}
+.loan-details {{ margin: 12px 0 0; grid-template-columns: 8rem 1fr; gap: 8px 12px; }}
 .actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
 #inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
 .print-label {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
@@ -330,6 +394,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
+{loan_history_html}
 {inventory_action}
 </main></body></html>"""
         return HTMLResponse(page)

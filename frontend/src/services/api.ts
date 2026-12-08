@@ -14,6 +14,8 @@ import type {
   EquipmentCheckoutAsset,
   EquipmentCheckoutDetail,
   EquipmentCheckoutLoan,
+  EquipmentCheckoutLoanFilters,
+  EquipmentCheckoutLoanRow,
   Floor,
   FloorplanPin,
   FloorplanRecord,
@@ -25,6 +27,16 @@ import type {
 } from '../types/spatial'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
+
+function equipmentLoanQuery(filters: EquipmentCheckoutLoanFilters = {}): string {
+  const params = new URLSearchParams()
+  const borrower = filters.borrower?.trim()
+  if (borrower) params.set('borrower', borrower)
+  if (filters.due_from) params.set('due_from', filters.due_from)
+  if (filters.due_to) params.set('due_to', filters.due_to)
+  if (filters.status) params.set('status', filters.status)
+  return params.toString()
+}
 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`${API_BASE}${path}`, init)
@@ -115,22 +127,30 @@ export const spatialApi = {
     requestJson<EquipmentCheckoutDetail>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}`),
   checkoutEquipmentAsset: (
     assetId: string,
-    payload: { borrower: string; due_date: string; handoff_note: string },
+    payload: { borrower: string; handled_by: string; due_date: string; handoff_note: string },
   ) =>
     requestJson<EquipmentCheckoutLoan>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}/checkout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  returnEquipmentCheckout: (loanId: number, return_note: string) =>
+  returnEquipmentCheckout: (loanId: number, payload: { handled_by: string; return_note: string }) =>
     requestJson<EquipmentCheckoutLoan>(`/api/equipment-checkout/loans/${loanId}/return`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ return_note }),
+      body: JSON.stringify(payload),
     }),
+  getEquipmentCheckoutLoans: (filters: EquipmentCheckoutLoanFilters = {}) => {
+    const query = equipmentLoanQuery(filters)
+    return requestJson<EquipmentCheckoutLoanRow[]>(`/api/equipment-checkout/loans${query ? `?${query}` : ''}`)
+  },
   equipmentCheckoutReceiptUrl: (loanId: number) =>
     `${API_BASE}/api/equipment-checkout/loans/${loanId}/receipt.html`,
   equipmentCurrentLoansCsvUrl: () => `${API_BASE}/api/equipment-checkout/loans.csv`,
+  equipmentLoansCsvUrl: (filters: EquipmentCheckoutLoanFilters = {}) => {
+    const query = equipmentLoanQuery(filters)
+    return `${API_BASE}/api/equipment-checkout/loans.csv${query ? `?${query}` : ''}`
+  },
   equipmentAssetDetailUrl: (assetId: string) => `${API_BASE}/assets/${encodeURIComponent(assetId)}`,
   previewAssetLabels: (payload: AssetLabelRequest) =>
     requestJson<AssetLabelPreview>('/api/asset-labels/preview', {

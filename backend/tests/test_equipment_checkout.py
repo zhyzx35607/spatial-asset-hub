@@ -12,6 +12,7 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
             "borrower": "Morgan Lee",
             "due_date": due_date,
             "handoff_note": "Camera body and spare battery",
+            "handled_by": "Jordan Kim",
         },
     )
     assert checked_out.status_code == 201
@@ -35,6 +36,7 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert detail_response["asset"]["current_holder"] == "Morgan Lee"
     assert detail_response["asset"]["due_status"] == "overdue"
     assert detail_response["current_loan"]["id"] == loan["id"]
+    assert detail_response["current_loan"]["handled_by"] == "Jordan Kim"
     assert (
         detail_response["history"][0]["handoff_note"] == "Camera body and spare battery"
     )
@@ -44,6 +46,9 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     asset_page = client.get(f"/assets/{asset_id}").text
     assert "Morgan Lee" in asset_page
     assert "逾期" in asset_page
+    assert due_date in asset_page
+    assert "Jordan Kim" in asset_page
+    assert "Camera body and spare battery" in asset_page
     assert f"/api/equipment-checkout/loans/{loan['id']}/receipt.html" in asset_page
     overdue = client.get("/api/equipment-checkout/assets?availability=overdue").json()
     assert [asset["asset_id"] for asset in overdue] == [asset_id]
@@ -52,7 +57,7 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
 
     returned = client.post(
         f"/api/equipment-checkout/loans/{loan['id']}/return",
-        json={"return_note": "Battery and case returned"},
+        json={"return_note": "Battery and case returned", "handled_by": "Taylor Wu"},
     )
     assert returned.status_code == 200
     assert returned.json()["returned_at"]
@@ -60,6 +65,73 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert after_return["current_loan"] is None
     assert after_return["asset"]["availability"] == "available"
     assert after_return["history"][0]["return_note"] == "Battery and case returned"
+    assert after_return["history"][0]["return_handled_by"] == "Taylor Wu"
+    returned_asset_page = client.get(f"/assets/{asset_id}").text
+    assert "可借用" in returned_asset_page
+    assert "当前借用人" not in returned_asset_page
+    assert "借还记录" in returned_asset_page
+    assert "Morgan Lee" in returned_asset_page
+    assert "Jordan Kim" in returned_asset_page
+    assert "Taylor Wu" in returned_asset_page
+    assert "Battery and case returned" in returned_asset_page
+    assert "Camera body and spare battery" in returned_asset_page
+    assert loan["checked_out_at"] in returned_asset_page
+    assert returned.json()["returned_at"] in returned_asset_page
+
+
+def test_equipment_loan_list_filters_and_filtered_csv(client):
+    today = datetime.now(UTC).date()
+    overdue_date = today - timedelta(days=1)
+    upcoming_date = today + timedelta(days=2)
+    overdue = client.post(
+        "/api/equipment-checkout/assets/EQ-A105-001/checkout",
+        json={
+            "borrower": "林梅",
+            "due_date": overdue_date.isoformat(),
+            "handoff_note": "Tripod, case",
+            "handled_by": "陈管理员",
+        },
+    )
+    upcoming = client.post(
+        "/api/equipment-checkout/assets/EQ-A102-001/checkout",
+        json={"borrower": "林梅（团队）", "due_date": upcoming_date.isoformat()},
+    )
+    assert overdue.status_code == 201
+    assert upcoming.status_code == 201
+
+    filtered = client.get(
+        "/api/equipment-checkout/loans",
+        params={
+            "borrower": "林梅",
+            "due_from": overdue_date.isoformat(),
+            "due_to": overdue_date.isoformat(),
+            "status": "overdue",
+        },
+    )
+    assert filtered.status_code == 200
+    assert [loan["id"] for loan in filtered.json()] == [overdue.json()["id"]]
+    assert filtered.json()[0]["handled_by"] == "陈管理员"
+
+    csv_response = client.get(
+        "/api/equipment-checkout/loans.csv",
+        params={"borrower": "林梅", "status": "overdue"},
+    )
+    assert csv_response.status_code == 200
+    assert "handled_by" in csv_response.text.splitlines()[0]
+    assert "林梅" in csv_response.text
+    assert "Tripod, case" in csv_response.text
+    assert "林梅（团队）" not in csv_response.text
+
+    returned = client.post(
+        f"/api/equipment-checkout/loans/{overdue.json()['id']}/return",
+        json={"handled_by": "王管理员"},
+    )
+    assert returned.status_code == 200
+    assert returned.json()["return_handled_by"] == "王管理员"
+    returned_rows = client.get(
+        "/api/equipment-checkout/loans", params={"status": "returned"}
+    ).json()
+    assert [loan["id"] for loan in returned_rows] == [overdue.json()["id"]]
 
 
 def test_equipment_checkout_rejects_invalid_due_date(client):

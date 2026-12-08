@@ -160,10 +160,12 @@ CREATE TABLE IF NOT EXISTS equipment_loans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     borrower TEXT NOT NULL,
+    handled_by TEXT NOT NULL DEFAULT '',
     checked_out_at TEXT NOT NULL,
     due_date TEXT NOT NULL,
     handoff_note TEXT NOT NULL DEFAULT '',
     returned_at TEXT,
+    return_handled_by TEXT NOT NULL DEFAULT '',
     return_note TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_one_active_per_asset
@@ -249,6 +251,18 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    loan_columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(equipment_loans)")
+    }
+    if "handled_by" not in loan_columns:
+        conn.execute(
+            "ALTER TABLE equipment_loans ADD COLUMN handled_by TEXT NOT NULL DEFAULT ''"
+        )
+    if "return_handled_by" not in loan_columns:
+        conn.execute(
+            "ALTER TABLE equipment_loans ADD COLUMN return_handled_by TEXT NOT NULL DEFAULT ''"
+        )
     pin_columns = {
         str(row["name"]): str(row["type"]).upper()
         for row in conn.execute("PRAGMA table_info(floorplan_pins)")

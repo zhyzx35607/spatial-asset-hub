@@ -6,6 +6,9 @@ import type {
   EquipmentCheckoutAsset,
   EquipmentCheckoutDetail,
   EquipmentCheckoutLoan,
+  EquipmentCheckoutLoanFilters,
+  EquipmentCheckoutLoanRow,
+  EquipmentLoanStatus,
   Room,
 } from '../types/spatial'
 import type { CatalogAsset } from '../types/roomAudit'
@@ -25,7 +28,7 @@ const emit = defineEmits<{
 
 type CatalogFilter = CheckoutAvailability | 'all'
 
-const filters: Array<{ value: CatalogFilter; label: string }> = [
+const catalogFilters: Array<{ value: CatalogFilter; label: string }> = [
   { value: 'all', label: '全部设备' },
   { value: 'available', label: '可借用' },
   { value: 'checked_out', label: '借出中' },
@@ -33,45 +36,79 @@ const filters: Array<{ value: CatalogFilter; label: string }> = [
   { value: 'upcoming', label: '即将到期' },
 ]
 
-const filter = ref<CatalogFilter>('all')
+const loanStatuses: Array<{ value: EquipmentLoanStatus; label: string }> = [
+  { value: 'checked_out', label: '全部在借' },
+  { value: 'upcoming', label: '即将到期' },
+  { value: 'overdue', label: '已逾期' },
+  { value: 'returned', label: '已归还' },
+  { value: 'all', label: '全部记录' },
+]
+
+const catalogFilter = ref<CatalogFilter>('all')
 const roomFilterId = ref<number | null>(null)
-const search = ref('')
+const assetSearch = ref('')
+const borrowerFilter = ref('')
+const dueFrom = ref('')
+const dueTo = ref('')
+const loanStatus = ref<EquipmentLoanStatus>('checked_out')
 const assets = ref<EquipmentCheckoutAsset[]>([])
 const selectedAssetId = ref<string | null>(null)
-const labelSelection = ref<Record<string, EquipmentCheckoutAsset>>({})
+const selectedAssetIds = ref<string[]>([])
 const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
-const loading = ref(false)
+const loans = ref<EquipmentCheckoutLoanRow[]>([])
+const assetsLoading = ref(false)
+const loansLoading = ref(false)
 const detailLoading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const borrower = ref('')
+const handledBy = ref('')
 const dueDate = ref(defaultDueDate())
 const handoffNote = ref('')
+const returnHandledBy = ref('')
 const returnNote = ref('')
 
 const roomOptions = computed(() => props.rooms)
 const visibleAssets = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase()
-  return catalogRows.value.filter((asset) => {
-    if (roomFilterId.value !== null && asset.id !== roomFilterId.value) return false
+  const query = assetSearch.value.trim().toLocaleLowerCase()
+  return assets.value.filter((asset) => {
+    if (catalogFilter.value !== 'all' && assetAvailability(asset) !== catalogFilter.value) return false
+    if (roomFilterId.value !== null && asset.assigned_room_id !== roomFilterId.value) return false
     if (!query) return true
-    return [asset.room_code, asset.room_name, asset.current_holder ?? '']
+    return [asset.asset_id, asset.name, asset.asset_type, asset.serial_number ?? '', asset.assigned_room_code ?? '', asset.assigned_room_name ?? '', asset.current_holder ?? '']
       .some((value) => value.toLocaleLowerCase().includes(query))
   })
 })
 const allVisibleSelected = computed(() =>
-  visibleAssets.value.length > 0 && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.id)),
+  visibleAssets.value.length > 0 && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.asset_id)),
 )
 
-const selectedLabelCount = computed(() => Object.keys(labelSelection.value).length)
+const selectedLabelAssets = computed(() => assets.value.filter((asset) => selectedAssetIds.value.includes(asset.asset_id)))
+const loanFilters = computed<EquipmentCheckoutLoanFilters>(() => ({
+  borrower: borrowerFilter.value.trim() || undefined,
+  due_from: dueFrom.value || undefined,
+  due_to: dueTo.value || undefined,
+  status: loanStatus.value,
+}))
+const csvUrl = computed(() => spatialApi.equipmentLoansCsvUrl(loanFilters.value))
+const selectedAsset = computed(() => selectedDetail.value?.asset ?? null)
+const dateRangeValid = computed(() => !dueFrom.value || !dueTo.value || dueFrom.value <= dueTo.value)
 
-watch(() => [props.live, filter.value] as const, () => void loadAssets(), { immediate: true })
+watch(() => [props.live, catalogFilter.value] as const, () => void loadAssets(), { immediate: true })
+watch(() => [props.live, borrowerFilter.value, dueFrom.value, dueTo.value, loanStatus.value] as const, () => void loadLoans(), { immediate: true })
 watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
   if (live && assetId) {
-    search.value = assetId
+    assetSearch.value = assetId
     void openAsset(assetId)
   }
 }, { immediate: true })
+
+watch(() => props.live, (live) => {
+  if (!live) {
+    assets.value = []
+    loans.value = []
+  }
+})
 
 function defaultDueDate(): string {
   const date = new Date()
@@ -90,18 +127,36 @@ function localDateString(date: Date): string {
 }
 
 async function loadAssets() {
-  error.value = ''
   if (!props.live) {
     assets.value = []
     return
   }
-  loading.value = true
+  assetsLoading.value = true
   try {
-    assets.value = await spatialApi.getEquipmentCheckoutAssets(filter.value)
+    assets.value = await spatialApi.getEquipmentCheckoutAssets('all')
   } catch (err) {
-    error.value = (err as Error).message || '设备列表加载失败。'
+    error.value = `设备列表加载失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
-    loading.value = false
+    assetsLoading.value = false
+  }
+}
+
+async function loadLoans() {
+  if (!props.live) {
+    loans.value = []
+    return
+  }
+  if (!dateRangeValid.value) {
+    loans.value = []
+    return
+  }
+  loansLoading.value = true
+  try {
+    loans.value = await spatialApi.getEquipmentCheckoutLoans(loanFilters.value)
+  } catch (err) {
+    error.value = `借用清单加载失败：${(err as Error).message || '请稍后重试。'}`
+  } finally {
+    loansLoading.value = false
   }
 }
 
@@ -110,14 +165,16 @@ async function openAsset(assetId: string) {
   selectedDetail.value = null
   error.value = ''
   borrower.value = ''
+  handledBy.value = ''
   dueDate.value = defaultDueDate()
   handoffNote.value = ''
+  returnHandledBy.value = ''
   returnNote.value = ''
   detailLoading.value = true
   try {
     selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
   } catch (err) {
-    error.value = (err as Error).message || 'Could not load equipment history.'
+    error.value = `设备详情加载失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
     detailLoading.value = false
   }
@@ -132,24 +189,125 @@ function availabilityLabel(asset: { availability: CheckoutAvailability }): strin
   }
 }
 
+function assetAvailability(asset: EquipmentCheckoutAsset): CheckoutAvailability {
+  if (asset.availability === 'checked_out' && asset.due_status) return asset.due_status
+  return asset.availability
+}
+
+function loanStatusLabel(status: EquipmentCheckoutLoanRow['status']): string {
+  switch (status) {
+    case 'returned': return '已归还'
+    case 'overdue': return '已逾期'
+    case 'upcoming': return '即将到期'
+    default: return '借出中'
+  }
+}
+
 function dateLabel(value: string | null | undefined): string {
   return value ? value.slice(0, 10) : '—'
 }
 
-function selectRoom(asset: EquipmentCheckoutAsset) {
-  const room = props.rooms.find((item) => item.id === asset.assigned_room_id)
-  if (room) emit('select-room', room)
+function dateTimeLabel(value: string | null | undefined): string {
+  if (!value) return '—'
+  const timestamp = new Date(value)
+  return Number.isNaN(timestamp.getTime())
+    ? value.replace('T', ' ')
+    : timestamp.toLocaleString('zh-CN', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
 }
 
-function locateRoom(asset: EquipmentCheckoutAsset) {
-  if (asset.assigned_room_id !== null) emit('locate-asset', asset.assigned_room_id)
+function toCatalogAsset(asset: EquipmentCheckoutAsset): CatalogAsset {
+  return {
+    asset_id: asset.asset_id,
+    name: asset.name,
+    asset_type: asset.asset_type,
+    serial_number: asset.serial_number,
+    assigned_room_id: asset.assigned_room_id,
+    assigned_room_code: asset.assigned_room_code,
+    assigned_room_name: asset.assigned_room_name,
+    availability: asset.availability,
+    current_holder: asset.current_holder,
+    checkout_due_date: asset.checkout_due_date,
+    due_status: asset.due_status,
+    current_loan_id: asset.current_loan_id,
+  }
+}
+
+function selectAsset(asset: EquipmentCheckoutAsset) {
+  void openAsset(asset.asset_id)
+}
+
+function toggleSelectedAsset(assetId: string) {
+  selectedAssetIds.value = selectedAssetIds.value.includes(assetId)
+    ? selectedAssetIds.value.filter((id) => id !== assetId)
+    : [...selectedAssetIds.value, assetId]
 }
 
 function toggleVisibleAssets() {
-  const visibleIds = visibleAssets.value.map((asset) => asset.id)
+  const visibleIds = visibleAssets.value.map((asset) => asset.asset_id)
   selectedAssetIds.value = allVisibleSelected.value
     ? selectedAssetIds.value.filter((id) => !visibleIds.includes(id))
     : [...new Set([...selectedAssetIds.value, ...visibleIds])]
+}
+
+async function submitCheckout() {
+  if (!selectedAsset.value || !borrower.value.trim() || !handledBy.value.trim()) return
+  error.value = ''
+  saving.value = true
+  try {
+    await spatialApi.checkoutEquipmentAsset(selectedAsset.value.asset_id, {
+      borrower: borrower.value.trim(),
+      handled_by: handledBy.value.trim(),
+      due_date: dueDate.value,
+      handoff_note: handoffNote.value.trim(),
+    })
+    borrower.value = ''
+    handledBy.value = ''
+    handoffNote.value = ''
+    await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
+  } catch (err) {
+    const checkoutError = err as Error & { status?: number }
+    const message = checkoutError.status === 409
+      ? '该设备已被借出，请先归还当前借用。'
+      : `登记借出失败：${checkoutError.message || '请稍后重试。'}`
+    if (checkoutError.status === 409) {
+      const assetId = selectedAsset.value.asset_id
+      await Promise.all([openAsset(assetId), loadAssets(), loadLoans()])
+    }
+    error.value = message
+  } finally {
+    saving.value = false
+  }
+}
+
+async function submitReturn(loan: EquipmentCheckoutLoan) {
+  if (!selectedAsset.value || !returnHandledBy.value.trim()) return
+  error.value = ''
+  saving.value = true
+  try {
+    await spatialApi.returnEquipmentCheckout(loan.id, {
+      handled_by: returnHandledBy.value.trim(),
+      return_note: returnNote.value.trim(),
+    })
+    returnHandledBy.value = ''
+    returnNote.value = ''
+    await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
+  } catch (err) {
+    error.value = `登记归还失败：${(err as Error).message || '请稍后重试。'}`
+  } finally {
+    saving.value = false
+  }
+}
+
+async function refreshDashboard() {
+  error.value = ''
+  await Promise.all([loadAssets(), loadLoans()])
+  if (selectedAssetId.value) await openAsset(selectedAssetId.value)
 }
 </script>
 
@@ -157,25 +315,82 @@ function toggleVisibleAssets() {
   <section class="panel checkout-center">
     <div class="section-header">
       <div>
-        <h3>资产借还与标签</h3>
-        <p class="muted-text">按房间筛选并勾选设备，可一次生成多张二维码标签；也可查看借还状态。</p>
+        <h3>资产借还看板</h3>
+        <p class="muted-text">查看在借、到期和逾期设备，也可登记借出、办理归还和打印资产二维码标签。</p>
       </div>
-      <a v-if="live" class="btn btn-outline" :href="spatialApi.currentLoansCsvUrl()">导出当前借用 CSV</a>
+      <div class="checkout-header-actions">
+        <a v-if="live && dateRangeValid" class="btn btn-outline" :href="csvUrl">导出筛选清单</a>
+        <button v-else-if="live" class="btn btn-outline" type="button" disabled>导出筛选清单</button>
+        <button v-if="live" class="btn btn-outline" type="button" :disabled="assetsLoading || loansLoading" @click="refreshDashboard">刷新清单</button>
+      </div>
     </div>
 
-    <div class="filter-bar checkout-filter-bar">
-      <div class="checkout-filters" role="group" aria-label="按借用状态筛选设备">
+    <h4 class="checkout-subheading">借用清单</h4>
+    <div class="checkout-loan-filters">
+      <label>
+        <span>借用人</span>
+        <input v-model="borrowerFilter" class="input-text" type="search" aria-label="按借用人筛选" placeholder="输入借用人姓名">
+      </label>
+      <label>
+        <span>到期日从</span>
+        <input v-model="dueFrom" class="input-text" type="date" aria-label="到期日开始">
+      </label>
+      <label>
+        <span>到期日到</span>
+        <input v-model="dueTo" class="input-text" type="date" aria-label="到期日结束">
+      </label>
+      <label>
+        <span>状态</span>
+        <select v-model="loanStatus" class="input-text" aria-label="按状态筛选借用记录">
+          <option v-for="option in loanStatuses" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+      </label>
+    </div>
+    <p v-if="!dateRangeValid" class="checkout-error" role="alert">到期日开始日期不能晚于结束日期。</p>
+    <p v-if="!live" class="checkout-offline">演示模式下借用清单为只读；连接实时后台后可登记借还并导出。</p>
+    <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
+    <div v-if="loansLoading" class="empty-tip">正在加载借用清单…</div>
+    <div v-else-if="!loans.length" class="empty-tip">没有符合筛选条件的借用记录。</div>
+    <div v-else class="table-wrap">
+      <table class="data-table checkout-table">
+        <thead>
+          <tr><th>设备</th><th>借用人</th><th>经办人</th><th>借出时间</th><th>预计归还日</th><th>状态</th><th></th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="loan in loans" :key="loan.id">
+            <td>
+              <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(loan.asset_id)">{{ loan.name }}</a>
+              <div class="muted-text">{{ loan.asset_id }}<span v-if="loan.assigned_room_code"> · {{ loan.assigned_room_code }}</span></div>
+            </td>
+            <td>{{ loan.borrower }}</td>
+            <td>{{ loan.handled_by || '—' }}</td>
+            <td>{{ dateTimeLabel(loan.checked_out_at) }}</td>
+            <td>{{ dateLabel(loan.due_date) }}</td>
+            <td>
+              <span class="checkout-status" :class="`is-${loan.status}`">{{ loanStatusLabel(loan.status) }}</span>
+              <span v-if="loan.status === 'overdue'" class="muted-text">逾期 {{ loan.overdue_days }} 天</span>
+            </td>
+            <td><button class="btn btn-outline btn-xs" type="button" @click="openAsset(loan.asset_id)">查看借还</button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="checkout-assets-heading">
+      <div>
+        <h4 class="checkout-subheading">设备登记与二维码标签</h4>
+        <p class="muted-text">已借出设备会显示当前借用信息。办理归还后才能登记下一次借用。</p>
+      </div>
+      <div class="checkout-filters" role="group" aria-label="按设备借用状态筛选">
         <button
-          v-for="option in filters"
+          v-for="option in catalogFilters"
           :key="option.value"
           type="button"
           class="btn btn-outline"
-          :class="{ active: filter === option.value }"
-          :aria-pressed="filter === option.value"
-          @click="filter = option.value"
+          :class="{ active: catalogFilter === option.value }"
+          :aria-pressed="catalogFilter === option.value"
+          @click="catalogFilter = option.value"
         >{{ option.label }}</button>
-      </div>
-      <div class="checkout-catalog-filters">
         <label class="checkout-room-filter">
           <span>房间</span>
           <select v-model="roomFilterId" class="input-text" aria-label="按房间筛选">
@@ -183,7 +398,7 @@ function toggleVisibleAssets() {
             <option v-for="room in roomOptions" :key="room.id" :value="room.id">{{ room.room_code }} · {{ room.room_name }}</option>
           </select>
         </label>
-        <input v-model="search" class="input-text checkout-search" type="search" aria-label="搜索设备" placeholder="搜索名称、编号或借用人">
+        <input v-model="assetSearch" class="input-text checkout-search" type="search" aria-label="搜索设备" placeholder="搜索设备名称、编号或借用人">
       </div>
     </div>
 
@@ -191,12 +406,10 @@ function toggleVisibleAssets() {
       <span>已勾选 {{ selectedAssetIds.length }} 台</span>
       <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="toggleVisibleAssets">{{ allVisibleSelected ? '取消当前结果' : '全选当前结果' }}</button>
       <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedAssetIds.length" @click="selectedAssetIds = []">清空勾选</button>
-      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', [...selectedAssetIds])">打印所选标签</button>
+      <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', selectedLabelAssets.map(toCatalogAsset))">打印所选标签</button>
     </div>
 
-    <p v-if="!live" class="checkout-offline">演示设备仅供查看；连接实时后台后可使用借还记录和标签打印。</p>
-    <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
-    <div v-if="loading" class="empty-tip">正在加载设备…</div>
+    <div v-if="assetsLoading" class="empty-tip">正在加载设备…</div>
     <div v-else-if="!visibleAssets.length" class="empty-tip">没有符合筛选条件的设备。</div>
     <div v-else class="table-wrap">
       <table class="data-table checkout-table">
@@ -211,29 +424,84 @@ function toggleVisibleAssets() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="asset in visibleAssets" :key="asset.id" :class="{ 'checkout-selected': selectedRoomId === asset.id }">
+          <template v-for="asset in visibleAssets" :key="asset.asset_id">
+          <tr :class="{ 'checkout-selected': selectedAssetId === asset.asset_id }">
             <td>
               <input
                 type="checkbox"
-                :checked="selectedAssetIds.includes(asset.id)"
-                :aria-label="`勾选 ${asset.room_code} 打印标签`"
-                @change="toggleSelectedAsset(asset.id)"
+                :checked="selectedAssetIds.includes(asset.asset_id)"
+                :aria-label="`勾选 ${asset.asset_id} 打印标签`"
+                @change="toggleSelectedAsset(asset.asset_id)"
               >
             </td>
             <td>
-              <strong>{{ asset.room_code }} · {{ asset.room_name }}</strong>
-              <div class="muted-text">资产编号 {{ asset.room_code }} · ID {{ asset.id }}</div>
+              <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)">{{ asset.name }}</a>
+              <div class="muted-text">{{ asset.asset_id }} · {{ asset.asset_type }}<span v-if="asset.assigned_room_code"> · {{ asset.assigned_room_code }}</span></div>
             </td>
-            <td><span class="checkout-status" :class="`is-${asset.availability ?? 'available'}`">{{ availabilityLabel(asset) }}</span></td>
+            <td><span class="checkout-status" :class="`is-${assetAvailability(asset)}`">{{ availabilityLabel({ availability: assetAvailability(asset) }) }}</span></td>
             <td>{{ asset.current_holder || '—' }}</td>
             <td>{{ dateLabel(asset.checkout_due_date) }}</td>
             <td>
               <div class="checkout-row-actions">
-                <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">查看详情</button>
-                <button class="btn btn-outline btn-xs" type="button" :disabled="!live" @click="emit('locate-asset', asset.id)">定位房间</button>
+                <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">登记借还</button>
+                <button class="btn btn-outline btn-xs" type="button" :disabled="!live || asset.assigned_room_id === null" @click="emit('locate-asset', asset.assigned_room_id!)">定位房间</button>
               </div>
             </td>
           </tr>
+          <tr v-if="selectedAssetId === asset.asset_id" class="checkout-detail-row">
+            <td colspan="6">
+              <div class="equipment-detail">
+                <div class="equipment-detail-heading">
+                  <div>
+                    <h4>{{ selectedAsset?.name || asset.name }} 借还记录</h4>
+                    <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)">打开资产二维码页面</a>
+                  </div>
+                  <button class="btn btn-outline btn-xs" type="button" @click="selectedAssetId = null; selectedDetail = null">关闭</button>
+                </div>
+                <div v-if="detailLoading" class="empty-tip">正在加载借还记录…</div>
+                <template v-else-if="selectedDetail">
+                  <div v-if="selectedDetail.current_loan" class="checkout-current-loan">
+                    <strong>当前借用：{{ selectedDetail.current_loan.borrower }}</strong>
+                    <span>经办人：{{ selectedDetail.current_loan.handled_by || '—' }}</span>
+                    <span>借出时间：{{ dateTimeLabel(selectedDetail.current_loan.checked_out_at) }}</span>
+                    <span>预计归还：{{ dateLabel(selectedDetail.current_loan.due_date) }}</span>
+                    <span v-if="selectedDetail.current_loan.handoff_note">备注：{{ selectedDetail.current_loan.handoff_note }}</span>
+                    <a :href="spatialApi.equipmentCheckoutReceiptUrl(selectedDetail.current_loan.id)">查看借用凭据</a>
+                  </div>
+                  <p v-else class="muted-text">当前没有未归还借用记录。</p>
+
+                  <form v-if="live && !selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitCheckout">
+                    <label>借用人<input v-model="borrower" class="input-text" autocomplete="name" required maxlength="120"></label>
+                    <label>借出经办人<input v-model="handledBy" class="input-text" required maxlength="120"></label>
+                    <label>预计归还日<input v-model="dueDate" class="input-text" type="date" :min="todayDate()" required></label>
+                    <label class="checkout-full-width">借出备注<textarea v-model="handoffNote" class="input-text" rows="2" maxlength="1000"></textarea></label>
+                    <button class="btn btn-primary" type="submit" :disabled="saving || !borrower.trim() || !handledBy.trim()">登记借出</button>
+                  </form>
+
+                  <form v-if="live && selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitReturn(selectedDetail.current_loan)">
+                    <label>归还经办人<input v-model="returnHandledBy" class="input-text" required maxlength="120"></label>
+                    <label class="checkout-full-width">归还备注<textarea v-model="returnNote" class="input-text" rows="2" maxlength="1000"></textarea></label>
+                    <button class="btn btn-primary" type="submit" :disabled="saving || !returnHandledBy.trim()">登记归还</button>
+                  </form>
+
+                  <div v-if="selectedDetail.history.length" class="checkout-history">
+                    <h5>历史借用记录</h5>
+                    <ul class="checkout-history-list">
+                      <li v-for="loan in selectedDetail.history" :key="loan.id">
+                        <div class="checkout-history-top"><strong>{{ loan.borrower }}</strong><span>{{ loan.returned_at ? '已归还' : '借出中' }}</span></div>
+                        <div>借出：{{ dateTimeLabel(loan.checked_out_at) }} · 经办人：{{ loan.handled_by || '—' }}</div>
+                        <div>预计归还：{{ dateLabel(loan.due_date) }}<span v-if="loan.returned_at"> · 实际归还：{{ dateTimeLabel(loan.returned_at) }}</span></div>
+                        <div v-if="loan.handoff_note">借出备注：{{ loan.handoff_note }}</div>
+                        <div v-if="loan.return_note">归还备注：{{ loan.return_note }}</div>
+                        <div v-if="loan.return_handled_by">归还经办人：{{ loan.return_handled_by }}</div>
+                      </li>
+                    </ul>
+                  </div>
+                </template>
+              </div>
+            </td>
+          </tr>
+          </template>
         </tbody>
       </table>
     </div>
@@ -241,9 +509,48 @@ function toggleVisibleAssets() {
 </template>
 
 <style scoped>
-.checkout-filter-bar {
-  justify-content: space-between;
+.checkout-header-actions {
+  display: flex;
   align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.checkout-loan-filters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.checkout-loan-filters label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.checkout-loan-filters .input-text {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.checkout-subheading {
+  margin: 18px 0 10px;
+}
+
+.checkout-assets-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.checkout-assets-heading .checkout-subheading {
+  margin-top: 0;
 }
 
 .checkout-filters {
@@ -457,8 +764,13 @@ function toggleVisibleAssets() {
 }
 
 @media (max-width: 780px) {
-  .checkout-filter-bar {
-    display: grid;
+  .checkout-header-actions,
+  .checkout-assets-heading {
+    align-items: stretch;
+  }
+
+  .checkout-loan-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .checkout-search {
@@ -486,6 +798,12 @@ function toggleVisibleAssets() {
 
   .equipment-detail {
     padding: 14px 10px;
+  }
+}
+
+@media (max-width: 480px) {
+  .checkout-loan-filters {
+    grid-template-columns: 1fr;
   }
 }
 </style>

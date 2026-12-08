@@ -1,4 +1,4 @@
-"""Checkout endpoints for catalogued equipment."""
+"""已登记设备的借用与归还接口。"""
 
 from __future__ import annotations
 
@@ -18,11 +18,13 @@ UPCOMING_DAYS = 7
 
 class CheckoutRequest(BaseModel):
     borrower: str = Field(min_length=1, max_length=120, pattern=r".*\S.*")
+    handled_by: str = Field(default="", max_length=120)
     due_date: date
     handoff_note: str = Field(default="", max_length=1000)
 
 
 class ReturnRequest(BaseModel):
+    handled_by: str = Field(default="", max_length=120)
     return_note: str = Field(default="", max_length=1000)
 
 
@@ -38,11 +40,88 @@ def _loan_dict(row: sqlite3.Row) -> dict:
     return dict(row)
 
 
+def _loan_status(loan: dict, today: date) -> str:
+    if loan["returned_at"] is not None:
+        return "returned"
+    due_day = date.fromisoformat(str(loan["due_date"]))
+    if due_day < today:
+        return "overdue"
+    if due_day <= today + timedelta(days=UPCOMING_DAYS):
+        return "upcoming"
+    return "checked_out"
+
+
+def _filtered_loan_rows(
+    conn: sqlite3.Connection,
+    borrower: str,
+    due_from: date | None,
+    due_to: date | None,
+    status: str,
+) -> list[sqlite3.Row]:
+    conditions: list[str] = []
+    params: list[str] = []
+    today = _today()
+    if status == "checked_out":
+        conditions.append("l.returned_at IS NULL")
+    elif status == "upcoming":
+        conditions.extend(
+            ("l.returned_at IS NULL", "l.due_date BETWEEN ? AND ?")
+        )
+        params.extend(
+            (
+                today.isoformat(),
+                (today + timedelta(days=UPCOMING_DAYS)).isoformat(),
+            )
+        )
+    elif status == "overdue":
+        conditions.extend(("l.returned_at IS NULL", "l.due_date < ?"))
+        params.append(today.isoformat())
+    elif status == "returned":
+        conditions.append("l.returned_at IS NOT NULL")
+    if due_from is not None:
+        conditions.append("l.due_date >= ?")
+        params.append(due_from.isoformat())
+    if due_to is not None:
+        conditions.append("l.due_date <= ?")
+        params.append(due_to.isoformat())
+    if borrower.strip():
+        conditions.append("lower(l.borrower) LIKE ? ESCAPE '\\'")
+        escaped = borrower.strip().casefold().replace("\\", "\\\\")
+        escaped = escaped.replace("%", "\\%").replace("_", "\\_")
+        params.append(f"%{escaped}%")
+
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    return conn.execute(
+        f"""SELECT l.*, a.name, a.asset_type, a.serial_number,
+                      a.assigned_room_id, r.room_code AS assigned_room_code,
+                      r.room_name AS assigned_room_name
+               FROM equipment_loans l
+               JOIN room_assets a ON a.asset_id = l.asset_id
+               LEFT JOIN rooms r ON r.id = a.assigned_room_id
+               {where}
+               ORDER BY l.due_date, a.asset_id, l.id DESC""",
+        params,
+    ).fetchall()
+
+
+def _loan_list_item(row: sqlite3.Row, today: date) -> dict:
+    item = _loan_dict(row)
+    item["loan_id"] = item["id"]
+    item["status"] = _loan_status(item, today)
+    item["overdue_days"] = (
+        max(0, (today - date.fromisoformat(str(item["due_date"]))).days)
+        if item["returned_at"] is None
+        else 0
+    )
+    return item
+
+
 def _asset_select() -> str:
     return """
         SELECT a.asset_id, a.name, a.asset_type, a.serial_number, a.assigned_room_id,
                r.room_code AS assigned_room_code, r.room_name AS assigned_room_name,
                l.id AS current_loan_id, l.borrower AS current_holder,
+               l.handled_by AS current_handler,
                l.due_date AS checkout_due_date
         FROM room_assets a
         LEFT JOIN rooms r ON r.id = a.assigned_room_id
@@ -74,6 +153,7 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         if row["current_loan_id"] is not None
         else "available",
         "current_holder": row["current_holder"],
+        "current_handler": row["current_handler"],
         "checkout_due_date": due_date,
         "due_status": due_status,
         "current_loan_id": row["current_loan_id"],
@@ -94,7 +174,7 @@ def _conflict(conn: sqlite3.Connection, asset_id: str) -> HTTPException:
     return HTTPException(
         status_code=409,
         detail={
-            "message": "This equipment is already checked out.",
+            "message": "该设备尚未归还，请先完成归还登记。",
             "current_loan": current_loan,
             "receipt_url": receipt_url,
         },
@@ -102,7 +182,7 @@ def _conflict(conn: sqlite3.Connection, asset_id: str) -> HTTPException:
 
 
 def register_equipment_checkout_routes(app, get_db) -> None:
-    @app.get("/api/equipment-checkout/assets", tags=["Equipment checkout"])
+    @app.get("/api/equipment-checkout/assets", tags=["设备借用"])
     def list_assets(
         availability: Literal[
             "all", "available", "checked_out", "overdue", "upcoming"
@@ -140,13 +220,13 @@ def register_equipment_checkout_routes(app, get_db) -> None:
             ]
         return assets
 
-    @app.get("/api/equipment-checkout/assets/{asset_id}", tags=["Equipment checkout"])
+    @app.get("/api/equipment-checkout/assets/{asset_id}", tags=["设备借用"])
     def get_asset(asset_id: str, conn=Depends(get_db)) -> dict:
         row = conn.execute(
             _asset_select() + " WHERE a.asset_id = ?", (asset_id,)
         ).fetchone()
         if row is None:
-            raise HTTPException(404, f"Equipment {asset_id} not found.")
+            raise HTTPException(404, f"未找到设备 {asset_id}。")
         history = conn.execute(
             "SELECT * FROM equipment_loans WHERE asset_id = ? ORDER BY id DESC",
             (asset_id,),
@@ -163,7 +243,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
 
     @app.post(
         "/api/equipment-checkout/assets/{asset_id}/checkout",
-        tags=["Equipment checkout"],
+        tags=["设备借用"],
         status_code=201,
     )
     def checkout_asset(
@@ -173,7 +253,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
         if not conn.execute(
             "SELECT 1 FROM room_assets WHERE asset_id = ?", (asset_id,)
         ).fetchone():
-            raise HTTPException(404, f"Equipment {asset_id} not found.")
+            raise HTTPException(404, f"未找到设备 {asset_id}。")
         if conn.execute(
             "SELECT 1 FROM equipment_loans WHERE asset_id = ? AND returned_at IS NULL",
             (asset_id,),
@@ -182,11 +262,12 @@ def register_equipment_checkout_routes(app, get_db) -> None:
         try:
             cursor = conn.execute(
                 """INSERT INTO equipment_loans
-                   (asset_id, borrower, checked_out_at, due_date, handoff_note)
-                   VALUES (?, ?, ?, ?, ?)""",
+                   (asset_id, borrower, handled_by, checked_out_at, due_date, handoff_note)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
                 (
                     asset_id,
                     request.borrower.strip(),
+                    request.handled_by.strip(),
                     _now().isoformat(),
                     request.due_date.isoformat(),
                     request.handoff_note,
@@ -201,7 +282,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
         )
 
     @app.post(
-        "/api/equipment-checkout/loans/{loan_id}/return", tags=["Equipment checkout"]
+        "/api/equipment-checkout/loans/{loan_id}/return", tags=["设备借用"]
     )
     def return_asset(
         loan_id: int, request: ReturnRequest, conn=Depends(get_db)
@@ -211,12 +292,19 @@ def register_equipment_checkout_routes(app, get_db) -> None:
             "SELECT * FROM equipment_loans WHERE id = ?", (loan_id,)
         ).fetchone()
         if loan is None:
-            raise HTTPException(404, f"Loan {loan_id} not found.")
+            raise HTTPException(404, f"未找到借用记录 {loan_id}。")
         if loan["returned_at"] is not None:
-            raise HTTPException(409, "This loan has already been returned.")
+            raise HTTPException(409, "该设备已登记归还。")
         conn.execute(
-            "UPDATE equipment_loans SET returned_at = ?, return_note = ? WHERE id = ?",
-            (_now().isoformat(), request.return_note, loan_id),
+            """UPDATE equipment_loans
+               SET returned_at = ?, return_note = ?, return_handled_by = ?
+               WHERE id = ?""",
+            (
+                _now().isoformat(),
+                request.return_note,
+                request.handled_by.strip(),
+                loan_id,
+            ),
         )
         return _loan_dict(
             conn.execute(
@@ -224,7 +312,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
             ).fetchone()
         )
 
-    @app.get("/api/equipment-checkout/due", tags=["Equipment checkout"])
+    @app.get("/api/equipment-checkout/due", tags=["设备借用"])
     def due_assets(
         view: Literal["overdue", "upcoming"] = "upcoming",
         conn=Depends(get_db),
@@ -264,16 +352,41 @@ def register_equipment_checkout_routes(app, get_db) -> None:
             result.append(item)
         return result
 
-    @app.get("/api/equipment-checkout/loans.csv", tags=["Equipment checkout"])
-    def export_current_loans(conn=Depends(get_db)) -> Response:
-        rows = conn.execute(
-            """SELECT l.id, l.asset_id, a.name, a.asset_type, a.serial_number,
-                      a.assigned_room_id, r.room_code AS assigned_room_code, l.borrower,
-                      l.checked_out_at, l.due_date, l.handoff_note
-               FROM equipment_loans l JOIN room_assets a ON a.asset_id = l.asset_id
-               LEFT JOIN rooms r ON r.id = a.assigned_room_id
-               WHERE l.returned_at IS NULL ORDER BY l.due_date, a.asset_id"""
-        ).fetchall()
+    @app.get("/api/equipment-checkout/loans", tags=["设备借用"])
+    def list_loans(
+        borrower: str = "",
+        due_from: date | None = None,
+        due_to: date | None = None,
+        status: Literal[
+            "all", "checked_out", "upcoming", "overdue", "returned"
+        ] = "checked_out",
+        conn=Depends(get_db),
+    ) -> list[dict]:
+        if due_from is not None and due_to is not None and due_from > due_to:
+            raise HTTPException(422, "起始到期日不能晚于结束到期日。")
+        today = _today()
+        return [
+            _loan_list_item(row, today)
+            for row in _filtered_loan_rows(conn, borrower, due_from, due_to, status)
+        ]
+
+    @app.get("/api/equipment-checkout/loans.csv", tags=["设备借用"])
+    def export_current_loans(
+        borrower: str = "",
+        due_from: date | None = None,
+        due_to: date | None = None,
+        status: Literal[
+            "all", "checked_out", "upcoming", "overdue", "returned"
+        ] = "checked_out",
+        conn=Depends(get_db),
+    ) -> Response:
+        if due_from is not None and due_to is not None and due_from > due_to:
+            raise HTTPException(422, "起始到期日不能晚于结束到期日。")
+        today = _today()
+        rows = [
+            _loan_list_item(row, today)
+            for row in _filtered_loan_rows(conn, borrower, due_from, due_to, status)
+        ]
         output = io.StringIO(newline="")
         writer = csv.writer(output)
         writer.writerow(
@@ -286,12 +399,37 @@ def register_equipment_checkout_routes(app, get_db) -> None:
                 "assigned_room_id",
                 "assigned_room_code",
                 "borrower",
+                "handled_by",
                 "checked_out_at",
                 "due_date",
                 "handoff_note",
+                "returned_at",
+                "return_handled_by",
+                "return_note",
+                "status",
             )
         )
-        writer.writerows(tuple(row) for row in rows)
+        writer.writerows(
+            (
+                row["id"],
+                row["asset_id"],
+                row["name"],
+                row["asset_type"],
+                row["serial_number"],
+                row["assigned_room_id"],
+                row["assigned_room_code"],
+                row["borrower"],
+                row["handled_by"],
+                row["checked_out_at"],
+                row["due_date"],
+                row["handoff_note"],
+                row["returned_at"],
+                row["return_handled_by"],
+                row["return_note"],
+                row["status"],
+            )
+            for row in rows
+        )
         return Response(
             output.getvalue(),
             media_type="text/csv; charset=utf-8",
@@ -302,7 +440,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
 
     @app.get(
         "/api/equipment-checkout/loans/{loan_id}/receipt.html",
-        tags=["Equipment checkout"],
+        tags=["设备借用"],
     )
     def checkout_receipt(loan_id: int, conn=Depends(get_db)) -> HTMLResponse:
         row = conn.execute(
@@ -312,11 +450,11 @@ def register_equipment_checkout_routes(app, get_db) -> None:
             (loan_id,),
         ).fetchone()
         if row is None:
-            raise HTTPException(404, f"Loan {loan_id} not found.")
+            raise HTTPException(404, f"未找到借用记录 {loan_id}。")
         values = {key: html.escape(str(row[key] or "")) for key in row.keys()}
         page = f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Equipment handoff receipt · {values["asset_id"]}</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>设备借出登记 · {values["asset_id"]}</title>
 <style>
 body {{ font: 16px/1.5 system-ui, sans-serif; color: #172033; margin: 2rem auto; max-width: 700px; padding: 0 1rem; }}
 h1 {{ font-size: 1.5rem; }} dl {{ display: grid; grid-template-columns: 10rem 1fr; gap: .7rem; }}
@@ -324,15 +462,17 @@ dt {{ color: #526079; }} dd {{ margin: 0; white-space: pre-wrap; }}
 button {{ margin-top: 1.5rem; padding: .6rem 1rem; }}
 @media print {{ button {{ display: none; }} body {{ margin: 0; }} }}
 </style></head><body>
-<h1>Equipment handoff receipt</h1>
-<dl><dt>Asset ID</dt><dd>{values["asset_id"]}</dd>
-<dt>Equipment</dt><dd>{values["name"]} · {values["asset_type"]}</dd>
-<dt>Borrower</dt><dd>{values["borrower"]}</dd>
-<dt>Checked out</dt><dd>{values["checked_out_at"]}</dd>
-<dt>Due back</dt><dd>{values["due_date"]}</dd>
-<dt>Handoff note</dt><dd>{values["handoff_note"]}</dd>
-<dt>Returned</dt><dd>{values["returned_at"] or "Not yet returned"}</dd>
-<dt>Return note</dt><dd>{values["return_note"]}</dd></dl>
-<button type="button" onclick="window.print()">Print receipt</button>
+<h1>设备借还记录</h1>
+<dl><dt>资产编号</dt><dd>{values["asset_id"]}</dd>
+<dt>设备名称</dt><dd>{values["name"]} · {values["asset_type"]}</dd>
+<dt>借用人</dt><dd>{values["borrower"]}</dd>
+<dt>借出经办人</dt><dd>{values["handled_by"]}</dd>
+<dt>借出时间</dt><dd>{values["checked_out_at"]}</dd>
+<dt>预计归还日</dt><dd>{values["due_date"]}</dd>
+<dt>借出备注</dt><dd>{values["handoff_note"]}</dd>
+<dt>归还时间</dt><dd>{values["returned_at"] or "尚未归还"}</dd>
+<dt>归还经办人</dt><dd>{values["return_handled_by"]}</dd>
+<dt>归还备注</dt><dd>{values["return_note"]}</dd></dl>
+<button type="button" onclick="window.print()">打印记录</button>
 </body></html>"""
         return HTMLResponse(page)
