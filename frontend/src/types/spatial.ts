@@ -37,6 +37,10 @@ export interface AssetLabelRequest {
   layout: AssetLabelLayout
   paper_size: AssetLabelPaper
   start_position: number
+  label_width_mm: number
+  label_height_mm: number
+  show_name: boolean
+  show_code: boolean
 }
 
 export interface AssetLabelRecord {

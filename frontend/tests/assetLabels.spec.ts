@@ -51,8 +51,13 @@ describe('asset label printer', () => {
       asset_ids: assets.map((asset) => asset.id),
       layout: 'sheet',
       paper_size: 'a4',
+      label_width_mm: 63.5,
+      label_height_mm: 29.7,
+      show_name: true,
+      show_code: true,
     }))
     expect(wrapper.findAll('.label-preview-item:not(.empty)')).toHaveLength(3)
+    expect(wrapper.get('[data-testid="print-asset-labels"]').text()).toContain('浏览器打印')
     wrapper.unmount()
   })
 })

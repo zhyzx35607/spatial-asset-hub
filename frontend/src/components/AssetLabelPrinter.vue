@@ -9,6 +9,10 @@ const emit = defineEmits<{ (event: 'close'): void }>()
 const layout = ref<'small' | 'sheet'>('sheet')
 const paperSize = ref<'a4' | 'letter'>('a4')
 const startPosition = ref(1)
+const labelWidthMm = ref(63.5)
+const labelHeightMm = ref(29.7)
+const showName = ref(true)
+const showCode = ref(true)
 const baseUrl = ref(defaultBaseUrl())
 const preview = ref<AssetLabelPreview | null>(null)
 const previewError = ref('')
@@ -25,6 +29,10 @@ const requestPayload = computed<AssetLabelRequest>(() => ({
   layout: layout.value,
   paper_size: paperSize.value,
   start_position: startPosition.value,
+  label_width_mm: labelWidthMm.value,
+  label_height_mm: labelHeightMm.value,
+  show_name: showName.value,
+  show_code: showCode.value,
 }))
 
 const pageCount = computed(() => {
@@ -36,35 +44,82 @@ const pageCount = computed(() => {
 })
 
 const visibleSlots = computed<Array<AssetLabelRecord | null>>(() => {
+  return slotsForPage(currentPage.value)
+})
+
+const printPages = computed(() =>
+  Array.from({ length: pageCount.value }, (_item, index) => slotsForPage(index)),
+)
+
+const pageStyle = computed(() => {
+  const page = preview.value
+  if (!page) return {}
+  return {
+    aspectRatio: `${page.page_width_mm} / ${page.page_height_mm}`,
+    width: `min(100%, 700px, calc(65vh * ${page.page_width_mm / page.page_height_mm}))`,
+  }
+})
+
+const gridStyle = computed(() => ({
+  gridTemplateColumns: `repeat(${preview.value?.columns ?? 1}, minmax(0, 1fr))`,
+  gridTemplateRows: `repeat(${preview.value?.rows ?? 1}, minmax(0, 1fr))`,
+  columnGap: `${preview.value ? preview.value.column_gap_mm / preview.value.page_width_mm * 100 : 0}%`,
+  rowGap: `${preview.value ? preview.value.row_gap_mm / preview.value.page_height_mm * 100 : 0}%`,
+  left: `${preview.value ? preview.value.margin_left_mm / preview.value.page_width_mm * 100 : 0}%`,
+  right: `${preview.value ? preview.value.margin_left_mm / preview.value.page_width_mm * 100 : 0}%`,
+  top: `${preview.value ? preview.value.margin_top_mm / preview.value.page_height_mm * 100 : 0}%`,
+  bottom: `${preview.value ? preview.value.margin_top_mm / preview.value.page_height_mm * 100 : 0}%`,
+}))
+
+function slotsForPage(pageIndex: number): Array<AssetLabelRecord | null> {
   const page = preview.value
   if (!page) return []
   const capacity = page.labels_per_page || page.columns * page.rows
-  if (page.layout === 'small') return [page.labels[currentPage.value] ?? null]
+  if (page.layout === 'small') return [page.labels[pageIndex] ?? null]
 
   const firstPageOffset = page.start_position - 1
-  const firstLabelIndex = currentPage.value === 0
+  const firstLabelIndex = pageIndex === 0
     ? 0
-    : capacity - firstPageOffset + (currentPage.value - 1) * capacity
+    : capacity - firstPageOffset + (pageIndex - 1) * capacity
   const cells: Array<AssetLabelRecord | null> = Array.from({ length: capacity }, () => null)
-  const firstCell = currentPage.value === 0 ? firstPageOffset : 0
+  const firstCell = pageIndex === 0 ? firstPageOffset : 0
   for (let cellIndex = firstCell; cellIndex < capacity; cellIndex += 1) {
     const label = page.labels[firstLabelIndex + cellIndex - firstCell]
     if (!label) break
     cells[cellIndex] = label
   }
   return cells
-})
+}
 
-const pageStyle = computed(() => {
+function printPageStyle() {
   const page = preview.value
   if (!page) return {}
-  return { aspectRatio: `${page.page_width_mm} / ${page.page_height_mm}` }
-})
+  return {
+    width: `${page.page_width_mm}mm`,
+    height: `${page.page_height_mm}mm`,
+    '--label-width': `${page.label_width_mm}mm`,
+    '--label-height': `${page.label_height_mm}mm`,
+    '--column-gap': `${page.column_gap_mm}mm`,
+    '--row-gap': `${page.row_gap_mm}mm`,
+    '--margin-left': `${page.margin_left_mm}mm`,
+    '--margin-top': `${page.margin_top_mm}mm`,
+    '--columns': page.columns,
+    '--rows': page.rows,
+  }
+}
 
-const gridStyle = computed(() => ({
-  gridTemplateColumns: `repeat(${preview.value?.columns ?? 1}, minmax(0, 1fr))`,
-  gridTemplateRows: `repeat(${preview.value?.rows ?? 1}, minmax(0, 1fr))`,
-}))
+function resetDimensions() {
+  if (layout.value === 'small') {
+    labelWidthMm.value = 50
+    labelHeightMm.value = 30
+  } else if (paperSize.value === 'a4') {
+    labelWidthMm.value = 63.5
+    labelHeightMm.value = 29.7
+  } else {
+    labelWidthMm.value = 66.675
+    labelHeightMm.value = 25.4
+  }
+}
 
 watch(requestPayload, () => {
   preview.value = null
@@ -77,6 +132,11 @@ watch(requestPayload, () => {
 watch([layout, paperSize], () => {
   const positionLimit = paperSize.value === 'a4' ? 27 : 30
   if (layout.value === 'sheet' && startPosition.value > positionLimit) startPosition.value = 1
+  resetDimensions()
+})
+
+watch([labelWidthMm, labelHeightMm], () => {
+  if (layout.value === 'sheet') startPosition.value = 1
 })
 
 onBeforeUnmount(() => {
@@ -127,6 +187,19 @@ async function downloadPdf() {
     downloadLoading.value = false
   }
 }
+
+function printLabels() {
+  const page = preview.value
+  if (!page) return
+  const printStyle = document.createElement('style')
+  printStyle.dataset.assetLabelPrint = 'true'
+  printStyle.textContent = `@page { size: ${page.page_width_mm}mm ${page.page_height_mm}mm; margin: 0; }`
+  document.head.append(printStyle)
+  const cleanup = () => printStyle.remove()
+  window.addEventListener('afterprint', cleanup, { once: true })
+  window.print()
+  window.setTimeout(cleanup, 60000)
+}
 </script>
 
 <template>
@@ -134,28 +207,28 @@ async function downloadPdf() {
     <section class="label-modal" role="dialog" aria-modal="true" aria-labelledby="asset-label-title">
       <header class="label-modal-header">
         <div>
-          <h2 id="asset-label-title">Print asset labels</h2>
-          <p>{{ assets.length }} asset{{ assets.length === 1 ? '' : 's' }} · IDs and QR links use the selected record order.</p>
+          <h2 id="asset-label-title">批量打印资产二维码标签</h2>
+          <p>共 {{ assets.length }} 台设备 · 二维码打开现有资产详情，标签内容按所选顺序排列。</p>
         </div>
-        <button class="btn-icon" type="button" aria-label="Close label printer" @click="emit('close')">✕</button>
+        <button class="btn-icon" type="button" aria-label="关闭标签打印" @click="emit('close')">✕</button>
       </header>
 
       <div class="label-modal-content">
-        <section class="label-options" aria-label="Label options">
+        <section class="label-options" aria-label="标签设置">
           <label class="label-field label-field-wide">
-            <span>Application base URL</span>
+            <span>应用访问地址</span>
             <input v-model="baseUrl" class="input-text" type="url" autocomplete="url" spellcheck="false">
-            <small>Scanned codes open the existing asset record in this app.</small>
+            <small>二维码只包含资产详情链接；扫码后仍按应用现有登录和权限规则访问。</small>
           </label>
 
           <fieldset class="label-layout-options">
-            <legend>Label layout</legend>
-            <label><input v-model="layout" type="radio" value="small"> Small 50 × 30 mm</label>
-            <label><input v-model="layout" type="radio" value="sheet"> Label sheet</label>
+            <legend>打印版式</legend>
+            <label><input v-model="layout" type="radio" value="sheet"> A4/Letter 网格</label>
+            <label><input v-model="layout" type="radio" value="small"> 单张标签</label>
           </fieldset>
 
           <label v-if="layout === 'sheet'" class="label-field">
-            <span>Paper</span>
+            <span>纸张</span>
             <select v-model="paperSize" class="input-select">
               <option value="a4">A4</option>
               <option value="letter">Letter</option>
@@ -163,14 +236,30 @@ async function downloadPdf() {
           </label>
 
           <label v-if="layout === 'sheet'" class="label-field">
-            <span>First label position</span>
+            <span>首张标签位置</span>
             <select v-model.number="startPosition" class="input-select">
               <option v-for="position in (preview?.labels_per_page || (paperSize === 'a4' ? 27 : 30))" :key="position" :value="position">{{ position }}</option>
             </select>
           </label>
 
+          <div class="label-size-fields" aria-label="标签尺寸，单位毫米">
+            <label class="label-field">
+              <span>宽度（毫米）</span>
+              <input v-model.number="labelWidthMm" class="input-text" type="number" min="30" max="210" step="0.5">
+            </label>
+            <label class="label-field">
+              <span>高度（毫米）</span>
+              <input v-model.number="labelHeightMm" class="input-text" type="number" min="20" max="297" step="0.5">
+            </label>
+          </div>
+          <fieldset class="label-content-options">
+            <legend>标签文字</legend>
+            <label><input v-model="showName" type="checkbox"> 显示资产名称</label>
+            <label><input v-model="showCode" type="checkbox"> 显示资产编号</label>
+          </fieldset>
+
           <div class="label-asset-list">
-            <strong>Selected assets</strong>
+            <strong>已选设备</strong>
             <ol>
               <li v-for="asset in assets" :key="asset.id">
                 <span>{{ asset.room_name }}</span>
@@ -181,11 +270,11 @@ async function downloadPdf() {
           <p v-if="previewError" class="label-error" role="alert">{{ previewError }}</p>
         </section>
 
-        <section class="label-preview-panel" aria-label="Print preview">
+        <section class="label-preview-panel" aria-label="打印预览">
           <div class="label-preview-heading">
-            <strong>Print preview</strong>
-            <span v-if="preview">Page {{ currentPage + 1 }} of {{ pageCount }}</span>
-            <span v-else-if="previewLoading">Preparing…</span>
+            <strong>打印预览</strong>
+            <span v-if="preview">第 {{ currentPage + 1 }} / {{ pageCount }} 页 · {{ preview.page_width_mm }} × {{ preview.page_height_mm }} 毫米</span>
+            <span v-else-if="previewLoading">正在生成预览…</span>
           </div>
           <div v-if="preview" class="label-page-wrap">
             <div class="label-preview-page" :style="pageStyle">
@@ -194,9 +283,8 @@ async function downloadPdf() {
                   <template v-if="label">
                     <div class="label-preview-qr" v-html="label.qr_svg" />
                     <div class="label-preview-copy">
-                      <strong>{{ label.room_name }}</strong>
-                      <span>{{ label.room_code }}</span>
-                      <code>ID {{ label.id }}</code>
+                      <strong v-if="showName">{{ label.room_name }}</strong>
+                      <span v-if="showCode">资产编号 {{ label.room_code }}</span>
                     </div>
                   </template>
                 </article>
@@ -204,20 +292,39 @@ async function downloadPdf() {
             </div>
           </div>
           <div v-else class="label-preview-empty">
-            <span v-if="previewLoading">Generating QR labels…</span>
-            <span v-else>Enter an application URL to preview the labels.</span>
+            <span v-if="previewLoading">正在生成二维码标签…</span>
+            <span v-else>请输入可访问的应用地址以生成预览。</span>
           </div>
           <nav v-if="pageCount > 1" class="label-preview-pages" aria-label="Preview pages">
-            <button class="btn btn-outline btn-xs" type="button" :disabled="currentPage === 0" @click="currentPage -= 1">Previous</button>
-            <button class="btn btn-outline btn-xs" type="button" :disabled="currentPage + 1 >= pageCount" @click="currentPage += 1">Next</button>
+            <button class="btn btn-outline btn-xs" type="button" :disabled="currentPage === 0" @click="currentPage -= 1">上一页</button>
+            <button class="btn btn-outline btn-xs" type="button" :disabled="currentPage + 1 >= pageCount" @click="currentPage += 1">下一页</button>
           </nav>
         </section>
       </div>
 
+      <Teleport to="body">
+        <div class="label-print-document" aria-hidden="true">
+          <div v-for="(slots, pageIndex) in printPages" :key="pageIndex" class="label-print-page" :style="printPageStyle()">
+            <div class="label-print-grid" :class="{ single: layout === 'small' }">
+              <article v-for="(label, index) in slots" :key="label?.id ?? `print-empty-${pageIndex}-${index}`" class="label-print-item" :class="{ empty: !label }">
+                <template v-if="label">
+                  <div class="label-print-qr" v-html="label.qr_svg" />
+                  <div class="label-print-copy">
+                    <strong v-if="showName">{{ label.room_name }}</strong>
+                    <span v-if="showCode">资产编号 {{ label.room_code }}</span>
+                  </div>
+                </template>
+              </article>
+            </div>
+          </div>
+        </div>
+      </Teleport>
+
       <footer class="label-modal-footer">
-        <button class="btn btn-outline" type="button" @click="emit('close')">Close</button>
+        <button class="btn btn-outline" type="button" @click="emit('close')">关闭</button>
+        <button class="btn btn-outline" data-testid="print-asset-labels" type="button" :disabled="!preview" @click="printLabels">浏览器打印 / 另存为 PDF</button>
         <button class="btn btn-primary" data-testid="download-asset-label-pdf" type="button" :disabled="!preview || downloadLoading" @click="downloadPdf">
-          {{ downloadLoading ? 'Creating PDF…' : 'Download PDF' }}
+          {{ downloadLoading ? '正在生成 PDF…' : '下载 PDF' }}
         </button>
       </footer>
     </section>
@@ -314,6 +421,37 @@ async function downloadPdf() {
   font-size: 12px;
 }
 
+.label-size-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.label-content-options {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #334155;
+  font-size: 12px;
+}
+
+.label-content-options legend {
+  margin-bottom: 7px;
+  font-weight: 700;
+}
+
+.label-content-options label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.label-content-options input {
+  accent-color: var(--primary);
+}
+
 .label-layout-options legend {
   margin-bottom: 7px;
   font-weight: 700;
@@ -389,19 +527,17 @@ async function downloadPdf() {
 }
 
 .label-preview-page {
-  display: flex;
-  width: min(100%, 700px);
-  max-height: 65vh;
-  padding: 6.5%;
+  position: relative;
+  flex: 0 0 auto;
   background: #fff;
   box-shadow: 0 3px 14px rgb(15 23 42 / 15%);
 }
 
 .label-preview-grid {
+  position: absolute;
+  inset: 0;
   display: grid;
-  width: 100%;
-  height: 100%;
-  gap: 5px 6px;
+  box-sizing: border-box;
 }
 
 .label-preview-item {
@@ -409,10 +545,11 @@ async function downloadPdf() {
   min-width: 0;
   min-height: 0;
   align-items: center;
-  gap: 6px;
+  gap: 4%;
   overflow: hidden;
   border: 1px dashed #bac4ce;
-  padding: 4px;
+  padding: 2.5%;
+  box-sizing: border-box;
   background: #fff;
 }
 
@@ -423,8 +560,9 @@ async function downloadPdf() {
 
 .label-preview-qr {
   display: grid;
-  flex: 0 0 42%;
-  max-width: 72px;
+  flex: 0 1 40%;
+  max-width: 40%;
+  max-height: 80%;
   aspect-ratio: 1;
   place-items: center;
 }
@@ -444,18 +582,16 @@ async function downloadPdf() {
   color: #1e293b;
   font-size: 9px;
   line-height: 1.2;
+  overflow-wrap: anywhere;
 }
 
 .label-preview-copy strong,
 .label-preview-copy span {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.label-preview-copy code {
-  color: #475569;
-  font-size: 8px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .label-preview-empty {
@@ -504,6 +640,134 @@ async function downloadPdf() {
 
   .label-preview-panel {
     min-height: 330px;
+  }
+}
+</style>
+
+<style>
+.label-print-document {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  html,
+  body {
+    width: auto !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+  }
+
+  body > *:not(.label-print-document) {
+    display: none !important;
+  }
+
+  body > .label-print-document,
+  body > .label-print-document * {
+    visibility: visible !important;
+  }
+
+  body > .label-print-document {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  .label-print-page {
+    position: relative !important;
+    display: block !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+    break-after: page !important;
+    page-break-after: always !important;
+    background: #fff !important;
+  }
+
+  .label-print-page:last-child {
+    break-after: auto !important;
+    page-break-after: auto !important;
+  }
+
+  .label-print-grid {
+    display: grid !important;
+    box-sizing: border-box !important;
+    width: 100% !important;
+    height: 100% !important;
+    grid-template-columns: repeat(var(--columns), var(--label-width)) !important;
+    grid-template-rows: repeat(var(--rows), var(--label-height)) !important;
+    column-gap: var(--column-gap) !important;
+    row-gap: var(--row-gap) !important;
+    padding-top: var(--margin-top) !important;
+    padding-left: var(--margin-left) !important;
+    align-content: start !important;
+  }
+
+  .label-print-grid.single {
+    grid-template-columns: var(--label-width) !important;
+    grid-template-rows: var(--label-height) !important;
+    padding: 0 !important;
+  }
+
+  .label-print-item {
+    display: flex !important;
+    box-sizing: border-box !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    align-items: center !important;
+    gap: 2mm !important;
+    overflow: hidden !important;
+    border: 0.2mm solid #cbd5e1 !important;
+    padding: 1.5mm !important;
+    background: #fff !important;
+    color: #111827 !important;
+    font-family: Arial, sans-serif !important;
+  }
+
+  .label-print-item.empty {
+    visibility: hidden !important;
+    border: 0 !important;
+  }
+
+  .label-print-qr {
+    display: block !important;
+    flex: 0 1 40% !important;
+    max-width: 40% !important;
+    max-height: 80% !important;
+    aspect-ratio: 1 !important;
+  }
+
+  .label-print-qr svg {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+  }
+
+  .label-print-copy {
+    display: flex !important;
+    min-width: 0 !important;
+    flex-direction: column !important;
+    gap: 1mm !important;
+    overflow: hidden !important;
+    font-size: 2.5mm !important;
+    line-height: 1.15 !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  .label-print-copy strong,
+  .label-print-copy span {
+    display: -webkit-box !important;
+    overflow: hidden !important;
+    -webkit-box-orient: vertical !important;
+    -webkit-line-clamp: 2 !important;
+    line-clamp: 2 !important;
   }
 }
 </style>

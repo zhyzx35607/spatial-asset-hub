@@ -175,10 +175,10 @@ function dateLabel(value: string | null | undefined): string {
 
         <div class="drawer-section asset-label-action">
           <div>
-            <strong>QR asset label</strong>
-            <span>Print a label that opens this asset record.</span>
+            <strong>资产二维码标签</strong>
+            <span>打印标签后，可扫码打开此资产详情。</span>
           </div>
-          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">Print label</button>
+          <button class="btn btn-outline" type="button" :disabled="!live" @click="emit('print-label', room)">打印标签</button>
         </div>
 
         <div class="drawer-section floorplan-location-link">

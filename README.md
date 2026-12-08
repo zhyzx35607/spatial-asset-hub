@@ -1,131 +1,84 @@
-# SpatialAssetHub v2.0
+# SpatialAssetHub 空间资产管理平台
 
-A campus spatial digital-twin sandbox for CAD-derived room ledgers, deterministic quota planning, asset depreciation and approval workflows. The sample campus is fictional.
+SpatialAssetHub 是面向园区与办公空间的资产管理示例应用，提供 CAD 楼层空间台账、资产定位、借还、盘点、审批和可打印的二维码标签。仓库中的园区与设备均为虚构演示数据，可在本地运行，不需要真实资产资料。
 
-## Run locally
+## 功能亮点
 
-- Backend: `cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
-- Frontend: `cd frontend && npm ci && npm run dev`
-- Single-container deployment: `docker compose up --build`
+- 从 ASCII DXF 图纸识别房间，查看楼栋、楼层、房间和设备信息，并比较图纸版本。
+- 按空间与属性筛选资产，查看楼层平面图；离线资产地图示例支持导入 GeoJSON、筛选和导出清单。
+- 管理资产借还、到期状态、房间盘点、空间审批、定额规划、折旧和维修 SLA。
+- 在资产列表按房间筛选并勾选多项资产，生成 A4 网格页或单张标签。预览会按所选顺序显示资产名称、编号和二维码；扫码打开应用现有资产详情链接。
+- 标签内容不包含序列号、借用人等私人字段。二维码只保存应用地址和资产记录 ID；打开链接时沿用目标应用正常的登录与访问控制。
 
-FastAPI serves the built frontend and API on port 8000. SQLite data persists in the Compose volume. OpenAPI examples are available at `/docs`.
+## 安装与运行
 
-## Architecture
-
-```mermaid
-flowchart LR
-  CAD[ASCII DXF revisions] --> Parser[Pure Python geometry parser]
-  Parser --> Ledger[SQLite spatial ledger]
-  Ledger --> Quota[Quota analysis]
-  Quota --> Optimizer[Deterministic MILP allocation]
-  Optimizer --> Drafts[Version-checked draft approvals]
-  Ledger --> Assets[Depreciation and SLA analytics]
-  Browser[Vue offline or live workspace] <--> API[FastAPI]
-  API --> Ledger
-```
-
-## Planning model
-
-For department `d`, the hard quota is `q_d = headcount_d × rate_d + allowance_d`. Allocation variables `x(r,d)` are binary, each movable room is assigned once, and each department's assigned area must not exceed `q_d`. The MILP uses lexicographic weights to minimize moved rooms before floor fragmentation. Public meeting spaces and protected room IDs remain fixed. The offline browser solver uses deterministic depth-first branch-and-bound for reproducible small-demo scenarios.
-
-## CAD and lifecycle
-
-The ASCII DXF parser expands closed polylines, sampled circles/arcs and block inserts, honors hidden and ignored layers, reads drawing units and returns door/window/egress features. Diff reports compare polygon overlap and label identity, including multi-room merges and splits. CAD measurements use the supplied scale to meter, independent of the reported source unit.
-
-Depreciation supports straight-line, double-declining balance and sum-of-years-digits schedules in annual and monthly periods. Export JSON, CSV, or a printable HTML report from `/api/reports/depreciation.{format}`. Utilization snapshots are recorded on service startup and room ledger changes. Maintenance SLA reporting uses the configured request window.
-
-## Benchmark evidence
-
-Run `cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark.json` to generate 30 deterministic concave, L/U corridor, nested-noise, rotated-room and multi-layer fixtures. The checked-in run records 210 matched labels, a maximum error below 0.0001 m², and meter unit detection. The CI workflow reruns the generator. See [per-fixture results](docs/dxf-benchmark.md).
-
-## Static demo
-
-Before the first deployment, a repository administrator must set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. After saving, rerun CI on `main` from the Actions tab. The GitHub Actions workflow publishes the frontend-only sandbox to GitHub Pages at `https://zhyzx35607.github.io/spatial-asset-hub/`. It supports browser DXF parsing, multi-revision diff, room allocation planning and demo workflow transitions without a running API. The LLM adapter remains optional and is enabled only with runtime configuration.
-
-## Asset map shortlist
-
-Open **空间资产地图与清单** in the app and load the included `frontend/src/data/demo-assets.geojson` sample, or import a GeoJSON FeatureCollection of point and polygon assets. Search a property, draw a rectangle on the offline map, and add matching records to the shortlist. Each result opens its imported properties, while the shortlist exports selected records as GeoJSON and a compact CSV index. No map tile service is required.
-
-## Asset checkout
-
-The **资产借还与到期** view uses the room ledger IDs as asset IDs. It shows availability, current holders, overdue and upcoming returns, and exports current loans as CSV. Open a room from the list or floorplan to check it out, record a return, review its history, or print a handoff receipt.
-
-For an end-to-end restart check, run the API against an isolated development database and use the two smoke phases below. Restart the API with the same database between the phases.
+需要 Python 3.12、Node.js 22 和 npm。使用 Docker Compose 可一次启动前后端：
 
 ```bash
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
+docker compose up --build
 ```
 
-Running the smoke command without `--phase` checks out development assets, verifies the due views and exports, then records a return in one pass.
+浏览器访问 <http://localhost:8000>。SQLite 数据保存在 Compose 数据卷中。停止服务使用 `docker compose down`。
 
-## Room asset audits
-
-Open **Room audit** to start or resume a checklist for a room. The audit snapshots the room’s assigned equipment, lets staff search the catalog or enter an exact asset ID, and saves Found, Not found, Unexpected, and brief observation records without changing catalog assignments. A completed audit links to catalog records and exports a discrepancy CSV. The seeded example uses A105 and includes the focused API and 390 × 844 browser smoke in [`examples/room_audit/README.md`](examples/room_audit/README.md).
-
-## Asset QR labels
-
-Select real room assets in **Asset checkout** or open an asset detail drawer to print a label. Choose a 50 × 30 mm label or an A4/Letter sheet, configure the application base URL, preview the sheet, and select its first label position. The QR opens the existing asset detail drawer, and each label also prints its readable asset ID. The ordered A105, A102, A201 example and PDF/QR decoder smoke are in [`examples/asset_labels/README.md`](examples/asset_labels/README.md).
-
-## 本地运行与部署
-
-- 后端：`cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
-- 前端：`cd frontend && npm ci && npm run dev`
-- 单容器部署：`docker compose up --build`
-
-FastAPI 在 8000 端口同时提供 API 与构建后的前端静态资源。SQLite 数据保存在 Compose 数据卷中。OpenAPI 示例位于 `/docs`。
-
-## 系统架构
-
-```mermaid
-flowchart LR
-  CAD[ASCII DXF revisions] --> Parser[Pure Python geometry parser]
-  Parser --> Ledger[SQLite spatial ledger]
-  Ledger --> Quota[Quota analysis]
-  Quota --> Optimizer[Deterministic MILP allocation]
-  Optimizer --> Drafts[Version-checked draft approvals]
-  Ledger --> Assets[Depreciation and SLA analytics]
-  Browser[Vue offline or live workspace] <--> API[FastAPI]
-  API --> Ledger
-```
-
-## 规划模型
-
-部门定额为 `q_d = 编制人数_d × 人均标准_d + 公共辅房补贴_d`。二元分配变量 `x(r,d)` 保证每个可调配房间至多分配一次，且部门空间面积不超过定额。MILP 通过词典序权重先减少搬迁房间数，再减少楼层分散程度。公共会议空间和受保护房间保持不变。离线浏览器规划器使用确定性分支定界求解演示规模问题。
-
-## CAD 与资产生命周期
-
-ASCII DXF 解析器展开闭合多段线、圆/圆弧离散采样和块插入，支持隐藏/忽略图层、图纸单位识别，并提取门窗/消防通道元数据。差异报告基于多边形 IoU 识别面积、标签变化和合并/拆分关系。CAD 坐标按提供的米制比例换算，报告源图单位。
-
-折旧提供直线法、双倍余额递减法和年数总和法，支持年度/月度台账。通过 `/api/reports/depreciation.{format}` 导出 JSON、CSV 或可打印 HTML。利用率快照在服务启动和房间台账变更后记录，维修 SLA 基于工单提交时间计算。
-
-## DXF 压测结果
-
-运行 `cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark.json` 生成 30 套确定性凹形、L/U 型走廊、内嵌噪声、旋转房间、多图层 DXF 夹具。当前结果为 210 个标签全部匹配，面积误差低于 `1e-4 ㎡`，并正确检测米制单位。CI 会重新运行基准生成器。
-
-## 静态离线沙盒
-
-首次部署前，仓库管理员须将 **Settings → Pages → Build and deployment → Source** 设置为 **GitHub Actions**，然后在 Actions 页重新运行 `main` 的 CI。GitHub Actions 将纯前端沙盒发布至 GitHub Pages，地址为 `https://zhyzx35607.github.io/spatial-asset-hub/`。无后端时可在浏览器解析 DXF、对比图纸版本、规划房间分配并演示审批状态流转。LLM 适配器为可选功能，仅在运行环境配置后启用。
-
-## 空间资产地图清单
-
-在应用中打开“空间资产地图与清单”，加载 `frontend/src/data/demo-assets.geojson` 示例，或导入点和面资产的 GeoJSON FeatureCollection。可按属性搜索、在离线地图上拖动绘制矩形并将匹配记录加入清单。结果卡片展示导入记录的属性，清单可导出所选记录的 GeoJSON 和精简 CSV 索引，无需在线地图瓦片服务。
-
-## 资产借还
-
-“资产借还与到期”使用空间台账中的房间 ID 作为资产 ID，展示可用状态、当前借用人、逾期和即将到期记录，并支持导出当前借用 CSV。从清单或楼层平面图打开房间后，可办理借出和归还、查看历史记录并打印交接凭证。
-
-端到端重启检查需将 API 指向独立开发数据库，并分两阶段运行以下命令。两阶段之间使用同一数据库重启 API。
+也可以分别启动后端和前端进行开发：
 
 ```bash
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase checkout --state-file .tmp/checkout-smoke-state.json
-python -m spatial_asset_hub.checkout.smoke --base-url http://localhost:8000 --phase return --state-file .tmp/checkout-smoke-state.json
+# 终端一：后端 API
+cd backend
+dev_venv="${TMPDIR:-/tmp}/venv/spatial-asset-hub"
+python3 -m venv "$dev_venv"
+source "$dev_venv/bin/activate"
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+
+# 终端二：前端开发服务器
+cd frontend
+npm ci
+npm run dev
 ```
 
-## 房间资产盘点
+前端开发服务器默认使用本地 API 配置。若前后端不在同一主机，可通过 `VITE_API_BASE_URL` 配置 API 地址；标签二维码默认使用当前应用地址，也可在打印预览中调整基础地址。API 文档位于 <http://localhost:8000/docs>。
 
-打开 **Room audit**，即可为房间创建或续做盘点清单。清单读取该房间已分配的设备，支持目录搜索或精确资产编号查询，并保存 Found、Not found、Unexpected 结果和简短观察记录，不会改动资产目录分配。完成后可打开资产目录详情并导出差异 CSV。示例使用 A105 房间，并在 [`examples/room_audit/README.md`](examples/room_audit/README.md) 提供 API 检查与 390 × 844 浏览器烟测步骤。
+## 打印资产二维码标签
 
-## 资产二维码标签
+在“资产借还与到期”资产清单中选择房间并勾选设备，然后打开批量标签预览；也可以从资产详情打开单张标签。选择 A4 标签网格或单张标签版式，在预览中检查分页和内容，再通过浏览器打印对话框保存为 PDF 或发送到打印机。标签尺寸和名称、编号显示方式可在预览设置中调整。A4 标签纸打印前请按纸张模板核对网格尺寸、页边距和缩放比例。
 
-在 **资产借还与到期** 中选择真实空间资产，或打开资产详情抽屉，即可打印标签。可选择 50 × 30 毫米小标签或 A4/Letter 标签纸，配置应用基础 URL、预览版式并设置起始标签位置。二维码会打开该资产现有详情抽屉，标签上也会打印可读资产编号。A105、A102、A201 的有序示例和 PDF/二维码解码烟测位于 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。
+演示数据使用 A105、A102、A201 等虚构房间，不会创建盘点记录、借还记录或修改资产目录。扫描链接仅带有资产记录 ID，不会把借用人、序列号等私人资料编码到二维码中。二维码目标是所配置的应用地址；手机必须能够访问该地址，正常登录和访问权限仍由应用处理。
+
+开发者可按 [`examples/asset_labels/README.md`](examples/asset_labels/README.md) 启动隔离的演示实例，并使用真实二维码解码工具检查生成的 PDF。
+
+## 主要模块
+
+### 空间与图纸
+
+纯 Python ASCII DXF 解析器支持闭合多段线、圆弧采样、块插入、绘图单位识别，以及门窗和消防通道元数据提取。图纸差异分析空间重叠、标签变更、房间拆分和合并。CAD 坐标按提供的比例换算为米。
+
+### 资产与流程
+
+空间台账支持批量导入导出、资产定位、借还和到期视图。房间盘点会保存清单快照和差异，不改动资产目录分配。审批流程支持草稿、权限校验和版本冲突检查。折旧报表支持直线法、双倍余额递减法和年数总和法，可按年或月导出 JSON、CSV 与可打印报表。
+
+### 规划与演示
+
+定额规划按部门人数、标准和公共辅房补贴计算空间额度，优化时优先减少搬迁，再减少楼层分散。静态离线沙盒可在没有 API 时演示图纸解析、房间分配和审批状态变化；LLM 适配器为可选配置。
+
+## 检查与测试
+
+运行与 GitHub Actions 一致的前后端检查：
+
+```bash
+(cd backend && pytest -v && ruff check --select E9,F63,F7,F82 app tests benchmarks)
+(cd frontend && npm ci && npm run test && npm run build)
+```
+
+DXF 基准套件可独立运行：
+
+```bash
+cd backend
+python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark.json
+```
+
+基准输入由仓库提供的合成图纸构成，不含真实场地资料。资产标签 PDF 的端到端演示与二维码解码步骤见 [`examples/asset_labels/README.md`](examples/asset_labels/README.md)。
+
+## 静态演示部署
+
+CI 可将纯前端离线沙盒发布到 GitHub Pages。首次部署时，仓库管理员需要在 **Settings → Pages → Build and deployment → Source** 选择 **GitHub Actions**，再重新运行 `main` 分支工作流。公开演示地址为 <https://zhyzx35607.github.io/spatial-asset-hub/>；该静态版本不连接私有后端。
