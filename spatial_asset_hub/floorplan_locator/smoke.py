@@ -9,9 +9,9 @@ import sys
 import zlib
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 import httpx
-
 
 PIN_POSITIONS = ((0.25, 0.28), (0.5, 0.72), (0.76, 0.3))
 
@@ -99,18 +99,25 @@ def save_state(state_path: Path, state: dict[str, object]) -> None:
 
 def choose_floor_and_assets(client: httpx.Client) -> tuple[dict, list[dict]]:
     floors = api_request(client, "GET", "/api/floors").json()
+    rooms = {
+        int(room["id"]): room
+        for room in api_request(client, "GET", "/api/rooms").json()
+    }
+    assets_by_floor: dict[int, list[dict]] = {}
+    for asset in api_request(client, "GET", "/api/assets").json():
+        room = rooms.get(asset["assigned_room_id"])
+        if room is not None:
+            assets_by_floor.setdefault(int(room["floor_id"]), []).append(asset)
     for floor in floors:
-        rooms = api_request(
-            client, "GET", f"/api/rooms?floor_id={int(floor['id'])}"
-        ).json()
-        if len(rooms) >= len(PIN_POSITIONS):
+        assets = assets_by_floor.get(int(floor["id"]), [])
+        if len(assets) >= len(PIN_POSITIONS):
             existing = api_request(
                 client, "GET", f"/api/floors/{int(floor['id'])}/floorplan"
             ).json()
             if existing is None:
-                return floor, rooms[: len(PIN_POSITIONS)]
+                return floor, assets[: len(PIN_POSITIONS)]
     raise RuntimeError(
-        "No floor without a floor plan has at least three existing assets. "
+        "No floor without a floor plan has at least three assigned catalog assets. "
         "Use a fresh seeded database or reuse a state file created by this smoke."
     )
 
@@ -122,8 +129,8 @@ def prepare_phase(client: httpx.Client, state_path: Path) -> dict[str, object]:
     if state_path.exists():
         state = load_state(state_path)
         floor_id = int(state["floor_id"])
-        room_records = state["assets"]
-        if not isinstance(room_records, list) or len(room_records) != len(PIN_POSITIONS):
+        asset_records = state["assets"]
+        if not isinstance(asset_records, list) or len(asset_records) != len(PIN_POSITIONS):
             raise RuntimeError("Smoke state needs exactly three existing asset records.")
         floorplan = api_request(
             client, "GET", f"/api/floors/{floor_id}/floorplan"
@@ -147,18 +154,19 @@ def prepare_phase(client: httpx.Client, state_path: Path) -> dict[str, object]:
         if floor is None:
             raise RuntimeError(f"Floor {floor_id} no longer exists.")
     else:
-        floor, room_records = choose_floor_and_assets(client)
+        floor, asset_records = choose_floor_and_assets(client)
         floor_id = int(floor["id"])
         state = {
             "floor_id": floor_id,
             "floor_label": floor["floor_label"],
             "assets": [
                 {
-                    "id": int(room["id"]),
-                    "room_code": str(room["room_code"]),
-                    "room_name": str(room["room_name"]),
+                    "asset_id": str(asset["asset_id"]),
+                    "name": str(asset["name"]),
+                    "asset_type": str(asset["asset_type"]),
+                    "assigned_room_code": str(asset["assigned_room_code"] or ""),
                 }
-                for room in room_records
+                for asset in asset_records
             ],
             "pins": [],
             "image_sha256": image_hash,
@@ -179,10 +187,10 @@ def prepare_phase(client: httpx.Client, state_path: Path) -> dict[str, object]:
     if int(floorplan["id"]) != int(state["floorplan_id"]):
         raise RuntimeError("The floor-plan record changed since this smoke state was created.")
 
-    current_pins = {int(pin["asset_id"]): pin for pin in floorplan["pins"]}
+    current_pins = {str(pin["asset_id"]): pin for pin in floorplan["pins"]}
     stored_pins: list[dict[str, object]] = []
-    for room, (x, y) in zip(state["assets"], PIN_POSITIONS, strict=True):
-        asset_id = int(room["id"])
+    for asset, (x, y) in zip(state["assets"], PIN_POSITIONS, strict=True):
+        asset_id = str(asset["asset_id"])
         prior = current_pins.get(asset_id)
         if prior is None:
             pin = api_request(
@@ -199,14 +207,12 @@ def prepare_phase(client: httpx.Client, state_path: Path) -> dict[str, object]:
                 f"/api/floorplan-pins/{int(prior['id'])}",
                 payload={"x": x, "y": y},
             ).json()
-        stored_pins.append(
-            {"id": int(pin["id"]), "asset_id": asset_id, "x": x, "y": y}
-        )
+        stored_pins.append({"id": int(pin["id"]), "asset_id": asset_id, "x": x, "y": y})
         state["pins"] = stored_pins.copy()
         save_state(state_path, state)
 
     state["pins"] = stored_pins
-    state["selected_asset_id"] = int(state["assets"][0]["id"])
+    state["selected_asset_id"] = str(state["assets"][0]["asset_id"])
     state["image_sha256"] = image_hash
     save_state(state_path, state)
     return state
@@ -233,43 +239,38 @@ def verify_phase(client: httpx.Client, state_path: Path) -> None:
         pin = stored_pins.get(pin_id)
         if pin is None:
             raise RuntimeError(f"Pin {pin_id} did not persist after restart.")
-        if int(pin["asset_id"]) != int(expected["asset_id"]):
+        if str(pin["asset_id"]) != str(expected["asset_id"]):
             raise RuntimeError(f"Pin {pin_id} is no longer associated with its existing asset.")
         if abs(float(pin["x"]) - float(expected["x"])) > 1e-9 or abs(
             float(pin["y"]) - float(expected["y"])
         ) > 1e-9:
             raise RuntimeError(f"Pin {pin_id} coordinates changed across the restart.")
 
-    selected_id = int(state["selected_asset_id"])
-    selected = next(asset for asset in state["assets"] if int(asset["id"]) == selected_id)
-    catalog = api_request(
-        client, "GET", "/api/checkout/assets?availability=all"
+    selected_id = str(state["selected_asset_id"])
+    selected = next(asset for asset in state["assets"] if str(asset["asset_id"]) == selected_id)
+    search_results = api_request(
+        client, "GET", f"/api/assets?{urlencode({'q': selected_id})}"
     ).json()
-    query = str(selected["room_code"]).casefold()
-    search_results = [
-        asset
-        for asset in catalog
-        if query in str(asset.get("room_code", "")).casefold()
-        or query in str(asset.get("room_name", "")).casefold()
-    ]
-    found = next((asset for asset in search_results if int(asset["id"]) == selected_id), None)
+    found = next((asset for asset in search_results if str(asset["asset_id"]) == selected_id), None)
     if found is None:
-        raise RuntimeError(f"The existing asset catalog search did not find {selected['room_code']}.")
+        raise RuntimeError(
+            f"The existing asset catalog search did not find {selected['name']} ({selected_id})."
+        )
 
-    detail = api_request(client, "GET", f"/api/checkout/assets/{selected_id}").json()
-    if int(detail["asset"]["id"]) != selected_id or int(detail["asset"]["floor_id"]) != floor_id:
-        raise RuntimeError("The existing asset detail does not match the pinned floor.")
+    detail = api_request(client, "GET", f"/api/assets/{quote(selected_id, safe='')}").json()
+    if str(detail["asset_id"]) != selected_id:
+        raise RuntimeError("The existing asset detail does not match the pinned asset.")
     location = next(
-        (pin for pin in floorplan["pins"] if int(pin["asset_id"]) == selected_id),
+        (pin for pin in floorplan["pins"] if str(pin["asset_id"]) == selected_id),
         None,
     )
     if location is None or int(location["id"]) != next(
-        int(pin["id"]) for pin in state["pins"] if int(pin["asset_id"]) == selected_id
+        int(pin["id"]) for pin in state["pins"] if str(pin["asset_id"]) == selected_id
     ):
         raise RuntimeError("The searched asset does not navigate to its persisted floor-plan pin.")
 
     print(
-        f"Floor-plan smoke passed after restart: found {selected['room_code']} in the asset catalog, "
+        f"Floor-plan smoke passed after restart: found {selected_id} in the asset catalog, "
         f"opened its detail, and confirmed pin ({location['x']:.2f}, {location['y']:.2f}) "
         f"on floor {floor_id}; {len(state['pins'])} pins and the image persisted."
     )
@@ -303,7 +304,7 @@ def main() -> int:
                 state = prepare_phase(client, args.state_file)
                 print(
                     f"Prepared synthetic floor plan on floor {state['floor_id']} with assets "
-                    f"{[asset['room_code'] for asset in state['assets']]}. Restart the API, "
+                    f"{[asset['asset_id'] for asset in state['assets']]}. Restart the API, "
                     "then run --phase verify with the same state file."
                 )
             else:

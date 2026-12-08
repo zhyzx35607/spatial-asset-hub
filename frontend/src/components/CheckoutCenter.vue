@@ -1,29 +1,29 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
-import type { CheckoutAsset, CheckoutAvailability, CheckoutDueItem, Room } from '../types/spatial'
+import type {
+  CheckoutAvailability,
+  EquipmentCheckoutAsset,
+  EquipmentCheckoutDetail,
+  EquipmentCheckoutLoan,
+  Room,
+} from '../types/spatial'
+import type { CatalogAsset } from '../types/roomAudit'
 
 const props = defineProps<{
   live: boolean
   rooms: Room[]
   selectedRoomId: number | null
+  initialAssetId?: string | null
 }>()
 
 const emit = defineEmits<{
   (event: 'select-room', room: Room): void
   (event: 'locate-asset', assetId: number): void
-  (event: 'print-labels', assetIds: number[]): void
+  (event: 'print-labels', assets: CatalogAsset[]): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
-type CheckoutCatalogRow = {
-  id: number
-  room_code: string
-  room_name: string
-  availability: CheckoutAvailability
-  current_holder: string | null
-  checkout_due_date: string | null
-}
 
 const filters: Array<{ value: CatalogFilter; label: string }> = [
   { value: 'all', label: '全部设备' },
@@ -36,32 +36,18 @@ const filters: Array<{ value: CatalogFilter; label: string }> = [
 const filter = ref<CatalogFilter>('all')
 const roomFilterId = ref<number | null>(null)
 const search = ref('')
-const assets = ref<CheckoutAsset[]>([])
-const dueItems = ref<CheckoutDueItem[]>([])
+const assets = ref<EquipmentCheckoutAsset[]>([])
+const selectedAssetId = ref<string | null>(null)
+const labelSelection = ref<Record<string, EquipmentCheckoutAsset>>({})
+const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
 const loading = ref(false)
+const detailLoading = ref(false)
+const saving = ref(false)
 const error = ref('')
-const selectedAssetIds = ref<number[]>([])
-
-const catalogRows = computed<CheckoutCatalogRow[]>(() => {
-  if (filter.value === 'overdue' || filter.value === 'upcoming') {
-    return dueItems.value.map((item) => ({
-      id: item.room_id,
-      room_code: item.room_code,
-      room_name: item.room_name,
-      availability: item.status,
-      current_holder: item.borrower,
-      checkout_due_date: item.due_date,
-    }))
-  }
-  return assets.value.map((asset) => ({
-    id: asset.id,
-    room_code: asset.room_code,
-    room_name: asset.room_name,
-    availability: asset.due_status ?? asset.availability ?? 'available',
-    current_holder: asset.current_holder ?? null,
-    checkout_due_date: asset.checkout_due_date ?? null,
-  }))
-})
+const borrower = ref('')
+const dueDate = ref(defaultDueDate())
+const handoffNote = ref('')
+const returnNote = ref('')
 
 const roomOptions = computed(() => props.rooms)
 const visibleAssets = computed(() => {
@@ -77,22 +63,41 @@ const allVisibleSelected = computed(() =>
   visibleAssets.value.length > 0 && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.id)),
 )
 
+const selectedLabelCount = computed(() => Object.keys(labelSelection.value).length)
+
+watch(() => [props.live, filter.value] as const, () => void loadAssets(), { immediate: true })
+watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
+  if (live && assetId) {
+    search.value = assetId
+    void openAsset(assetId)
+  }
+}, { immediate: true })
+
+function defaultDueDate(): string {
+  const date = new Date()
+  date.setDate(date.getDate() + 7)
+  return localDateString(date)
+}
+
+function todayDate(): string {
+  return localDateString(new Date())
+}
+
+function localDateString(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
 async function loadAssets() {
   error.value = ''
   if (!props.live) {
-    assets.value = props.rooms.map((room) => ({ ...room, availability: room.availability ?? 'available' }))
-    dueItems.value = []
+    assets.value = []
     return
   }
   loading.value = true
   try {
-    if (filter.value === 'overdue' || filter.value === 'upcoming') {
-      dueItems.value = await spatialApi.getDueCheckoutAssets(filter.value)
-      assets.value = []
-    } else {
-      assets.value = await spatialApi.getCheckoutAssets(filter.value)
-      dueItems.value = []
-    }
+    assets.value = await spatialApi.getEquipmentCheckoutAssets(filter.value)
   } catch (err) {
     error.value = (err as Error).message || '设备列表加载失败。'
   } finally {
@@ -100,7 +105,23 @@ async function loadAssets() {
   }
 }
 
-watch(() => [props.live, props.rooms, filter.value] as const, () => void loadAssets(), { immediate: true })
+async function openAsset(assetId: string) {
+  selectedAssetId.value = assetId
+  selectedDetail.value = null
+  error.value = ''
+  borrower.value = ''
+  dueDate.value = defaultDueDate()
+  handoffNote.value = ''
+  returnNote.value = ''
+  detailLoading.value = true
+  try {
+    selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
+  } catch (err) {
+    error.value = (err as Error).message || 'Could not load equipment history.'
+  } finally {
+    detailLoading.value = false
+  }
+}
 
 function availabilityLabel(asset: { availability: CheckoutAvailability }): string {
   switch (asset.availability) {
@@ -115,15 +136,13 @@ function dateLabel(value: string | null | undefined): string {
   return value ? value.slice(0, 10) : '—'
 }
 
-function selectAsset(asset: { id: number }) {
-  const room = props.rooms.find((item) => item.id === asset.id)
+function selectRoom(asset: EquipmentCheckoutAsset) {
+  const room = props.rooms.find((item) => item.id === asset.assigned_room_id)
   if (room) emit('select-room', room)
 }
 
-function toggleSelectedAsset(assetId: number) {
-  selectedAssetIds.value = selectedAssetIds.value.includes(assetId)
-    ? selectedAssetIds.value.filter((id) => id !== assetId)
-    : [...selectedAssetIds.value, assetId]
+function locateRoom(asset: EquipmentCheckoutAsset) {
+  if (asset.assigned_room_id !== null) emit('locate-asset', asset.assigned_room_id)
 }
 
 function toggleVisibleAssets() {
@@ -259,7 +278,7 @@ function toggleVisibleAssets() {
 }
 
 .checkout-search {
-  min-width: min(280px, 100%);
+  min-width: min(300px, 100%);
 }
 
 .checkout-label-actions {
@@ -299,55 +318,147 @@ function toggleVisibleAssets() {
 }
 
 .checkout-offline {
-  background: #f8fafc;
-  color: #475569;
+  color: #815b14;
+  background: #fff8e6;
 }
 
 .checkout-error {
-  background: #fef2f2;
-  color: #b91c1c;
+  color: #a12d35;
+  background: #fff0f0;
 }
 
 .checkout-table tbody tr {
-  cursor: pointer;
+  cursor: default;
 }
 
-.checkout-table tbody tr:hover,
-.checkout-table tbody tr.checkout-selected {
-  background: #eff6ff;
+.checkout-table tbody tr.checkout-selected td {
+  background: #f2f7fd;
+}
+
+.checkout-asset-link,
+.equipment-detail-heading a,
+.checkout-current-loan a,
+.checkout-history-top a {
+  color: var(--primary);
+  font-weight: 650;
+}
+
+.checkout-detail-row td {
+  padding: 0;
+  background: #f8fafc;
+}
+
+.equipment-detail {
+  padding: 18px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.equipment-detail-heading,
+.checkout-history-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.equipment-detail-heading h4,
+.checkout-history h5 {
+  margin: 0;
+}
+
+.checkout-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.checkout-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.checkout-form .input-text {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.checkout-full-width {
+  grid-column: 1 / -1;
+}
+
+.checkout-current-loan {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.checkout-history {
+  margin-top: 18px;
+}
+
+.checkout-history-list {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkout-history-list li {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12px;
+}
+
+.checkout-history-top {
+  font-size: 13px;
 }
 
 .checkout-row-actions {
   display: flex;
-  gap: 6px;
-  white-space: nowrap;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .checkout-status {
-  display: inline-block;
-  padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
   border-radius: 999px;
-  background: #dcfce7;
-  color: #166534;
-  font-size: 11.5px;
+  color: #1d6b4f;
+  background: #e7f6ef;
+  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
 }
 
 .checkout-status.is-checked_out,
 .checkout-status.is-upcoming {
-  background: #fef3c7;
-  color: #92400e;
+  color: #8a5b0a;
+  background: #fff4d9;
 }
 
 .checkout-status.is-overdue {
-  background: #fee2e2;
-  color: #991b1b;
+  color: #a12d35;
+  background: #ffe8e8;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 780px) {
   .checkout-filter-bar {
-    align-items: stretch;
+    display: grid;
   }
 
   .checkout-search {
@@ -364,8 +475,17 @@ function toggleVisibleAssets() {
   .checkout-label-actions {
     flex-wrap: wrap;
   }
-  .checkout-row-actions {
-    flex-wrap: wrap;
+
+  .checkout-form {
+    grid-template-columns: 1fr;
+  }
+
+  .checkout-full-width {
+    grid-column: auto;
+  }
+
+  .equipment-detail {
+    padding: 14px 10px;
   }
 }
 </style>

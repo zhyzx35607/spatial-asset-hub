@@ -42,4 +42,14 @@ export interface CatalogAsset {
   assigned_room_id: number | null
   assigned_room_code: string | null
   assigned_room_name: string | null
+  availability?: 'available' | 'checked_out' | 'overdue' | 'upcoming'
+  current_holder?: string | null
+  checkout_due_date?: string | null
+  due_status?: 'overdue' | 'upcoming' | null
+  current_loan_id?: number | null
+  floor_id?: number | null
+  floor_label?: string | null
+  building_id?: number | null
+  building_code?: string | null
+  building_name?: string | null
 }

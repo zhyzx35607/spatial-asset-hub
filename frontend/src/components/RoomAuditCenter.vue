@@ -5,6 +5,10 @@ import type { CatalogAsset, RoomAudit, RoomAuditEntry, RoomAuditOutcome, RoomAud
 import type { Room } from '../types/spatial'
 
 const props = defineProps<{ live: boolean; rooms: Room[] }>()
+const emit = defineEmits<{
+  (event: 'locate-asset', assetId: string): void
+  (event: 'print-labels', assets: CatalogAsset[]): void
+}>()
 
 const selectedRoomId = ref<number | null>(null)
 const assignedAssets = ref<CatalogAsset[]>([])
@@ -50,6 +54,10 @@ async function loadRoomAssignments(roomId: number | null) {
 
 watch(() => [props.live, listStatus.value] as const, () => void loadList(), { immediate: true })
 watch(selectedRoomId, (roomId) => void loadRoomAssignments(roomId))
+
+function printCatalogAsset(asset: CatalogAsset) {
+  emit('print-labels', [asset])
+}
 
 function clearSearch() {
   searchText.value = ''
@@ -297,6 +305,7 @@ function goBack() {
             <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="audit-observation" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="Brief note, condition, or where it was found"></textarea>
             <div class="audit-entry-footer">
               <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">View catalog asset</a>
+              <button class="btn btn-outline" type="button" @click="printCatalogAsset(entry.asset)">Print label</button>
               <button class="btn btn-primary" type="button" :disabled="savingEntryId === entry.id || !draftFor(entry).status" :data-testid="`save-entry-${entry.asset_id}`" @click="saveEntry(entry)">{{ savingEntryId === entry.id ? 'Saving…' : 'Save item' }}</button>
             </div>
           </article>
@@ -320,8 +329,16 @@ function goBack() {
                 <strong>{{ asset.asset_id }} · {{ asset.name }}</strong>
                 <span>{{ asset.asset_type }}<template v-if="asset.serial_number"> · SN {{ asset.serial_number }}</template></span>
                 <span>{{ asset.assigned_room_code ? `Assigned to ${asset.assigned_room_code} · ${asset.assigned_room_name}` : 'Unassigned' }}</span>
+                <span class="asset-loan-status" :class="`loan-${asset.due_status || asset.availability || 'available'}`">
+                  {{ asset.due_status === 'overdue' ? 'Overdue' : asset.availability === 'checked_out' ? 'Checked out' : 'Available' }}
+                  <template v-if="asset.current_holder"> · {{ asset.current_holder }} · due {{ asset.checkout_due_date }}</template>
+                </span>
               </button>
-              <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
+              <div class="asset-result-actions">
+                <button class="btn btn-outline" type="button" :data-testid="`print-label-${asset.asset_id}`" @click="printCatalogAsset(asset)">Print label</button>
+                <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
+                <button class="btn btn-outline" type="button" :data-testid="`locate-asset-${asset.asset_id}`" @click="emit('locate-asset', asset.asset_id)">Find on floor plan</button>
+              </div>
             </article>
           </div>
           <p v-if="selectedAsset && assetAlreadyRecorded(selectedAsset.asset_id)" class="muted-text">{{ selectedAsset.asset_id }} is already on this checklist.</p>
@@ -341,6 +358,7 @@ function goBack() {
             <span class="audit-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             <div><strong>{{ entry.asset.name }}</strong><span class="audit-id">{{ entry.asset_id }} · {{ entry.asset.asset_type }}</span><p v-if="entry.observation" class="audit-observation-text">{{ entry.observation }}</p></div>
             <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer" :data-testid="`asset-details-${entry.asset_id}`">Asset details</a>
+            <button class="btn btn-outline btn-xs" type="button" @click="printCatalogAsset(entry.asset)">Print label</button>
           </article>
         </div>
         <div class="audit-summary-totals"><strong>{{ audit.counts.not_found }} missing</strong><strong>{{ audit.counts.unexpected }} unexpected</strong><span>{{ audit.counts.found }} found</span></div>
@@ -392,9 +410,13 @@ function goBack() {
 .audit-search-row input { min-width: 0; flex: 1; }
 .asset-search-results { display: grid; gap: 7px; margin-top: 10px; }
 .asset-search-result { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: white; }
-.asset-result-select { display: grid; gap: 3px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.asset-result-select { display: grid; flex: 1; min-width: 0; gap: 3px; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
 .asset-result-select span { color: var(--muted); font-size: 12px; }
+.asset-result-actions { display: flex; flex: 0 0 auto; gap: 6px; }
 .asset-search-result.selected { border-color: var(--primary); }
+.asset-loan-status { font-weight: 700; color: #166534; }
+.asset-loan-status.loan-checked_out, .asset-loan-status.loan-upcoming { color: #92400e; }
+.asset-loan-status.loan-overdue { color: #b91c1c; }
 .audit-complete-bar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
 .audit-complete-bar p { margin-right: auto; }
 .audit-discrepancies { display: grid; gap: 8px; }
@@ -404,7 +426,8 @@ function goBack() {
 
 @media (max-width: 640px) {
   .audit-start-controls, .audit-heading, .audit-list-item, .asset-search-result { align-items: stretch; flex-direction: column; }
-  .audit-start-controls .btn, .audit-heading > .btn, .audit-list-item .btn, .asset-search-result > .btn { width: 100%; min-height: 42px; }
+  .audit-start-controls .btn, .audit-heading > .btn, .audit-list-item .btn, .asset-result-actions .btn { width: 100%; min-height: 42px; }
+  .asset-result-actions { width: 100%; }
   .audit-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .audit-discrepancy { grid-template-columns: 1fr; }
   .audit-discrepancy a { min-height: 38px; display: inline-flex; align-items: center; }
