@@ -57,7 +57,11 @@ async function loadRequests() {
       note: request.handler_note,
     }]))
   } catch (cause) {
-    if (version === loadVersion) error.value = (cause as Error).message || '报修列表加载失败。'
+    if (version === loadVersion) {
+      requests.value = []
+      drafts.value = {}
+      error.value = (cause as Error).message || '报修列表加载失败。'
+    }
   } finally {
     if (version === loadVersion) loading.value = false
   }
@@ -147,7 +151,7 @@ function dateLabel(value: string | null | undefined): string {
         </label>
       </div>
 
-      <p v-if="!loading && requests.length === 0" class="empty-tip repair-request-empty">
+      <p v-if="!loading && !error && requests.length === 0" class="empty-tip repair-request-empty">
         当前筛选条件下没有报修记录。
       </p>
 
