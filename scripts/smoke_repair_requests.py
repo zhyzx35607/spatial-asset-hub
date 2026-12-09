@@ -106,10 +106,8 @@ def run(output_dir: Path) -> None:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
     base_url = f"http://127.0.0.1:{port}"
-    # Keep SQLite writes on the local temporary filesystem. The workspace can
-    # live on a slower mounted volume, which makes app startup and WAL commits
-    # exceed the health-check deadline during this smoke test.
-    with tempfile.TemporaryDirectory(prefix="smoke-repairs-") as temp_dir:
+    # 演示数据库与日志随本次验证清理，全部保留在工作区内。
+    with tempfile.TemporaryDirectory(prefix=".smoke-repairs-", dir=ROOT) as temp_dir:
         work_dir = Path(temp_dir)
         env = {
             **os.environ,
@@ -227,7 +225,7 @@ def run(output_dir: Path) -> None:
 def main() -> int:
     parser = ChineseArgumentParser(description=__doc__, add_help=False)
     parser.add_argument("-h", "--help", action="help", help="显示帮助并退出")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "artifacts/repair-requests", help="浏览器截图与验证结果目录")
+    parser.add_argument("--output-dir", type=Path, metavar="目录", default=ROOT / "artifacts/repair-requests", help="浏览器截图与验证结果目录")
     args = parser.parse_args()
     try:
         run(args.output_dir.resolve())
