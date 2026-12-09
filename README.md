@@ -26,7 +26,9 @@ docker compose up --build
 ```bash
 # 终端一：后端 API
 cd backend
-dev_venv="${TMPDIR:-/tmp}/venv/spatial-asset-hub"
+export TMPDIR="$PWD/../.tmp"
+mkdir -p "$TMPDIR"
+dev_venv="$TMPDIR/venv/spatial-asset-hub"
 python3 -m venv "$dev_venv"
 source "$dev_venv/bin/activate"
 pip install -r requirements.txt
@@ -109,11 +111,23 @@ python -m pytest -q tests/test_maintenance_orders.py
 
 ## 检查与测试
 
-运行与 GitHub Actions 一致的前后端检查：
+按 GitHub Actions 工作流运行完整检查（需要 Python 3.12、Node.js 22）：
 
 ```bash
-(cd backend && pytest -v && ruff check --select E9,F63,F7,F82 app tests benchmarks)
+export TMPDIR="$PWD/.tmp"
+mkdir -p "$TMPDIR"
+check_venv="$TMPDIR/venv/spatial-asset-hub-checks"
+python3 -m venv "$check_venv"
+source "$check_venv/bin/activate"
+pip install -r backend/requirements.txt
+(cd backend && pytest -v)
+python -m pytest tests/test_asset_labels.py -q
+pip install -r examples/asset_labels/requirements-smoke.txt
+python scripts/smoke-asset-labels.py
+(cd backend && ruff check --select E9,F63,F7,F82 app tests benchmarks)
+(cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json)
 (cd frontend && npm ci && npm run test && npm run build)
+(cd spatial_backend/triangle_bvh && python -m compileall -q bvh_core && python -m unittest discover -s tests -v && python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000)
 ```
 
 DXF 基准套件可独立运行：

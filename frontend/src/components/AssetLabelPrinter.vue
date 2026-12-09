@@ -147,10 +147,9 @@ onBeforeUnmount(() => {
 function defaultBaseUrl(): string {
   const configured = import.meta.env.VITE_APP_BASE_URL?.trim()
   if (configured) return configured
-  const url = new URL(window.location.href)
-  url.search = ''
-  url.hash = ''
-  return url.toString()
+  // The current page may be an /assets/{id} deep link. QR targets need the
+  // application root so the API can append the stable /assets/{id} route.
+  return new URL(import.meta.env.BASE_URL || '/', `${window.location.origin}/`).toString()
 }
 
 async function loadPreview(requestNumber: number) {
@@ -165,7 +164,7 @@ async function loadPreview(requestNumber: number) {
   } catch (error) {
     if (requestNumber !== previewRequest) return
     preview.value = null
-    previewError.value = (error as Error).message || 'Could not prepare the label preview.'
+    previewError.value = (error as Error).message || '无法生成标签预览，请检查应用访问地址后重试。'
   } finally {
     if (requestNumber === previewRequest) previewLoading.value = false
   }
@@ -183,7 +182,7 @@ async function downloadPdf() {
     link.click()
     URL.revokeObjectURL(objectUrl)
   } catch (error) {
-    previewError.value = (error as Error).message || 'Could not download the label PDF.'
+    previewError.value = (error as Error).message || '无法下载标签 PDF，请稍后重试。'
   } finally {
     downloadLoading.value = false
   }

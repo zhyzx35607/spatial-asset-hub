@@ -7,7 +7,9 @@
 在仓库根目录打开两个终端。先在第一个终端创建放在临时目录中的 Python 环境并安装依赖，然后使用独立 SQLite 文件启动 API：
 
 ```bash
-label_venv="${TMPDIR:-/tmp}/venv/spatial-asset-labels"
+export TMPDIR="$PWD/.tmp"
+mkdir -p "$TMPDIR"
+label_venv="$TMPDIR/venv/spatial-asset-labels"
 python3 -m venv "$label_venv"
 source "$label_venv/bin/activate"
 python -m pip install -r backend/requirements.txt -r examples/asset_labels/requirements-smoke.txt
