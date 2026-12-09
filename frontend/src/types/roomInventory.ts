@@ -6,6 +6,7 @@ export interface RoomInventoryCounts {
   found: number
   not_found: number
   pending: number
+  unverified: number
   location_mismatch: number
 }
 
@@ -13,8 +14,14 @@ export interface RoomInventoryEntry {
   id: number
   asset_id: string
   expected_room_id: number | null
+  current_assigned_room_id: number | null
+  current_assigned_room_code: string | null
+  current_assigned_room_name: string | null
+  is_expected: boolean
   status: RoomInventoryOutcome
   observed_room_id: number | null
+  observed_room_code: string | null
+  observed_room_name: string | null
   observation: string
   asset: {
     asset_id: string
@@ -30,6 +37,7 @@ export interface RoomInventoryEntry {
 
 export interface RoomInventorySummary {
   id: number
+  scope_type: 'room' | 'floor'
   room_id: number | null
   floor_id: number | null
   scope_label: string

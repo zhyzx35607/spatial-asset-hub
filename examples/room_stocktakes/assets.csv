@@ -1,0 +1,6 @@
+asset_id,name,asset_type,serial_number,assigned_room_code
+EQ-STK-101-001,研发工作站,工作站,STK-SN-001,STK-101
+EQ-STK-101-002,热成像巡检仪,热成像仪,STK-SN-002,STK-101
+EQ-STK-101-003,便携校准平板,平板电脑,STK-SN-003,STK-101
+EQ-STK-101-004,网络分析仪,网络仪器,STK-SN-004,STK-101
+EQ-STK-101-005,移动投影设备,投影仪,STK-SN-005,STK-101

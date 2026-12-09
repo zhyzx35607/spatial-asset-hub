@@ -336,6 +336,7 @@ def register_room_stocktake_routes(app, get_db) -> None:
         request: UpdateEntryRequest,
         conn=Depends(get_db),
     ) -> dict:
+        conn.execute("BEGIN IMMEDIATE")
         inventory = _inventory_row(conn, inventory_id)
         if inventory["status"] != "in_progress":
             raise HTTPException(409, "已完成的盘点不能修改。")
@@ -370,6 +371,7 @@ def register_room_stocktake_routes(app, get_db) -> None:
         request: AddAssetRequest,
         conn=Depends(get_db),
     ) -> dict:
+        conn.execute("BEGIN IMMEDIATE")
         inventory = _inventory_row(conn, inventory_id)
         if inventory["status"] != "in_progress":
             raise HTTPException(409, "已完成的盘点不能修改。")
@@ -454,6 +456,7 @@ def register_room_stocktake_routes(app, get_db) -> None:
     @app.post("/api/room-stocktakes/{inventory_id}/complete", tags=["房间盘点"])
     @app.post("/api/room-inventories/{inventory_id}/complete", tags=["房间盘点"])
     def complete_inventory(inventory_id: int, conn=Depends(get_db)) -> dict:
+        conn.execute("BEGIN IMMEDIATE")
         inventory = _inventory_row(conn, inventory_id)
         if inventory["status"] == "completed":
             return _detail(conn, inventory_id)

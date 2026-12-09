@@ -150,7 +150,7 @@ function draftFor(entry: RoomInventoryEntry) {
 }
 
 async function saveEntry(entry: RoomInventoryEntry) {
-  if (!inventory.value) return
+  if (!inventory.value || savingEntryId.value !== null) return
   const draft = draftFor(entry)
   if (!draft.status || (draft.status === 'location_mismatch' && !draft.observed_room_id)) return
   savingEntryId.value = entry.id
@@ -160,7 +160,7 @@ async function saveEntry(entry: RoomInventoryEntry) {
     const updated = await roomInventoryApi.updateEntry(inventory.value.id, entry.id, {
       status: draft.status,
       observation: draft.observation.trim(),
-      observed_room_id: draft.status === 'location_mismatch' ? draft.observed_room_id : null,
+      observed_room_id: draft.status === 'not_found' ? null : draft.observed_room_id,
     })
     applyUpdatedInventory(updated, entry.id)
     message.value = `已保存资产 ${entry.asset_id} 的盘点结果。`
@@ -173,7 +173,7 @@ async function saveEntry(entry: RoomInventoryEntry) {
 }
 
 async function completeInventory() {
-  if (!inventory.value || !canComplete.value) return
+  if (!inventory.value || !canComplete.value || savingEntryId.value !== null) return
   loading.value = true
   error.value = ''
   try {
@@ -209,6 +209,13 @@ function roomLabel(roomId: number | null) {
   if (roomId === null) return '未分配'
   const room = props.rooms.find((item) => item.id === roomId)
   return room ? `${room.room_code} · ${room.room_name}` : '空间信息不可用'
+}
+
+function observedRoomLabel(entry: RoomInventoryEntry) {
+  if (entry.observed_room_code || entry.observed_room_name) {
+    return [entry.observed_room_code, entry.observed_room_name].filter(Boolean).join(' · ')
+  }
+  return roomLabel(entry.observed_room_id)
 }
 
 function expectedRoomLabel(entry: RoomInventoryEntry) {
@@ -312,26 +319,26 @@ function floorLabel(floor: Floor) {
             </div>
             <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry) }}</p>
             <div class="inventory-entry-actions" role="group" :aria-label="`记录资产 ${entry.asset_id} 状态`">
-              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'found' }" type="button" :aria-pressed="draftFor(entry).status === 'found'" :data-testid="`mark-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'found', observed_room_id: null }">已找到</button>
-              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'not_found' }" type="button" :aria-pressed="draftFor(entry).status === 'not_found'" :data-testid="`mark-not-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'not_found', observed_room_id: null }">未找到</button>
-              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'location_mismatch' }" type="button" :aria-pressed="draftFor(entry).status === 'location_mismatch'" :data-testid="`mark-location-mismatch-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'location_mismatch' }">位置不符</button>
+              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'found' }" type="button" :disabled="savingEntryId !== null" :aria-pressed="draftFor(entry).status === 'found'" :data-testid="`mark-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'found', observed_room_id: draftFor(entry).observed_room_id ?? entry.expected_room_id }">已找到</button>
+              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'not_found' }" type="button" :disabled="savingEntryId !== null" :aria-pressed="draftFor(entry).status === 'not_found'" :data-testid="`mark-not-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'not_found', observed_room_id: null }">未找到</button>
+              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'location_mismatch' }" type="button" :disabled="savingEntryId !== null" :aria-pressed="draftFor(entry).status === 'location_mismatch'" :data-testid="`mark-location-mismatch-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'location_mismatch', observed_room_id: draftFor(entry).status === 'location_mismatch' ? draftFor(entry).observed_room_id : null }">位置不符</button>
             </div>
-            <label v-if="draftFor(entry).status === 'location_mismatch'" class="inventory-observation-label" :for="`observed-room-${entry.id}`">实物所在房间</label>
-            <select v-if="draftFor(entry).status === 'location_mismatch'" :id="`observed-room-${entry.id}`" v-model.number="drafts[entry.id].observed_room_id" class="input-select observed-room-select" :data-testid="`observed-room-${entry.asset_id}`">
-              <option :value="null">选择实际所在房间</option>
+            <label v-if="draftFor(entry).status === 'found' || draftFor(entry).status === 'location_mismatch'" class="inventory-observation-label" :for="`observed-room-${entry.id}`">发现位置</label>
+            <select v-if="draftFor(entry).status === 'found' || draftFor(entry).status === 'location_mismatch'" :id="`observed-room-${entry.id}`" v-model.number="drafts[entry.id].observed_room_id" class="input-select observed-room-select" :disabled="savingEntryId !== null" :data-testid="`observed-room-${entry.asset_id}`">
+              <option :value="null">选择实物所在房间</option>
               <option v-for="room in rooms" :key="room.id" :value="room.id">{{ room.room_code }} · {{ room.room_name }}</option>
             </select>
             <label class="inventory-observation-label" :for="`observation-${entry.id}`">备注（选填）</label>
-            <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="inventory-observation" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="可记录现场情况或盘点说明"></textarea>
+            <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="inventory-observation" :disabled="savingEntryId !== null" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="可记录现场情况或盘点说明"></textarea>
             <div class="inventory-entry-footer">
               <a :href="roomInventoryApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">查看资产详情</a>
-              <button class="btn btn-primary" type="button" :disabled="savingEntryId === entry.id || !draftFor(entry).status || (draftFor(entry).status === 'location_mismatch' && !draftFor(entry).observed_room_id)" :data-testid="`save-inventory-entry-${entry.asset_id}`" @click="saveEntry(entry)">{{ savingEntryId === entry.id ? '保存中…' : '保存结果' }}</button>
+              <button class="btn btn-primary" type="button" :disabled="savingEntryId !== null || !draftFor(entry).status || (draftFor(entry).status === 'location_mismatch' && !draftFor(entry).observed_room_id)" :data-testid="`save-inventory-entry-${entry.asset_id}`" @click="saveEntry(entry)">{{ savingEntryId === entry.id ? '保存中…' : '保存结果' }}</button>
             </div>
           </article>
         </div>
         <div class="inventory-complete-bar">
           <p v-if="inventory.counts.pending" class="muted-text">还有 {{ inventory.counts.pending }} 项未核实；可以继续盘点，也可以先结束并稍后查看清单。</p>
-          <button class="btn btn-primary" type="button" data-testid="complete-room-inventory" :disabled="!canComplete || loading" @click="completeInventory">完成盘点</button>
+          <button class="btn btn-primary" type="button" data-testid="complete-room-inventory" :disabled="!canComplete || loading || savingEntryId !== null" @click="completeInventory">完成盘点</button>
         </div>
       </template>
 
@@ -355,7 +362,7 @@ function floorLabel(floor: Floor) {
         <div v-else class="inventory-discrepancies">
           <article v-for="entry in discrepancies" :key="entry.id" class="inventory-discrepancy" :data-testid="`inventory-discrepancy-${entry.asset_id}`">
             <span class="inventory-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
-            <div><strong>{{ entry.asset.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }} · 账面位置：{{ expectedRoomLabel(entry) }}</span><p v-if="entry.status === 'location_mismatch' && entry.observed_room_id" class="inventory-observation-text">实物位置：{{ roomLabel(entry.observed_room_id) }}</p><p v-if="entry.observation" class="inventory-observation-text">{{ entry.observation }}</p></div>
+            <div><strong>{{ entry.asset.asset_id }} · {{ entry.asset.name }}</strong><span class="inventory-asset-meta">{{ entry.asset.asset_type }} · 账面位置：{{ expectedRoomLabel(entry) }}</span><p v-if="entry.observed_room_id" class="inventory-observation-text">发现位置：{{ observedRoomLabel(entry) }}</p><p v-if="entry.observation" class="inventory-observation-text">{{ entry.observation }}</p></div>
             <a :href="roomInventoryApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">查看资产详情</a>
           </article>
         </div>
@@ -370,7 +377,7 @@ function floorLabel(floor: Floor) {
               <span class="inventory-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             </div>
             <p class="inventory-expected-location">应在：{{ expectedRoomLabel(entry) }}</p>
-            <p v-if="entry.status === 'location_mismatch' && entry.observed_room_id" class="inventory-observation-text">实物位置：{{ roomLabel(entry.observed_room_id) }}</p>
+            <p v-if="entry.observed_room_id" class="inventory-observation-text">发现位置：{{ observedRoomLabel(entry) }}</p>
             <p v-if="entry.observation" class="inventory-observation-text">{{ entry.observation }}</p>
             <div class="inventory-entry-footer"><a :href="roomInventoryApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">查看资产详情</a></div>
           </article>
