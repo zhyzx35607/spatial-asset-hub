@@ -14,6 +14,7 @@ import FloorplanLocator from './components/FloorplanLocator.vue'
 import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
 import MaintenanceOrderCenter from './components/MaintenanceOrderCenter.vue'
+import EquipmentReservations from './components/EquipmentReservations.vue'
 import { roomAuditApi } from './services/roomAuditApi'
 import { validateOfflineTransition } from './utils/offlinePlanning'
 import { compareDrawings } from './utils/dxfDiff'
@@ -35,6 +36,7 @@ import type {
   DashboardOverview,
   Department,
   DxfParseResult,
+  EquipmentCheckoutAsset,
   Floor,
   QuotaSummary,
   Role,
@@ -45,14 +47,18 @@ import type {
 import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'maintenance' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
+const deepLinkReservationAssetId = pageQuery.get('reservation_asset_id')?.trim() || null
 const deepLinkPrintAssetId = pageQuery.get('print_asset')?.trim() || null
 const deepLinkMaintenanceAssetId = pageQuery.get('maintenance_asset_id')?.trim() || null
-const activeTab = ref<TabKey>(deepLinkMaintenanceAssetId ? 'maintenance' : deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
+const activeTab = ref<TabKey>(deepLinkReservationAssetId ? 'reservations' : deepLinkMaintenanceAssetId ? 'maintenance' : deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
 const isLiveBackend = ref(false)
+const reservationUser = ref<{ username: string; role: string } | null>(null)
+const reservationAssets = ref<EquipmentCheckoutAsset[]>([])
+const reservationAssetId = ref<string | null>(deepLinkReservationAssetId)
 const toastMessage = ref<string | null>(null)
 const toastTone = ref<'info' | 'error'>('info')
 
@@ -132,6 +138,13 @@ async function syncFromBackend() {
     workflows.value = wfList
     isLiveBackend.value = true
 
+    const [userResult, assetResult] = await Promise.allSettled([
+      requestJson<{ username: string; role: string }>('/auth/me'),
+      spatialApi.getEquipmentCheckoutAssets('all'),
+    ])
+    reservationUser.value = userResult.status === 'fulfilled' ? userResult.value : null
+    reservationAssets.value = assetResult.status === 'fulfilled' ? assetResult.value : []
+
     if (wfList.length > 0) {
       activeAudits.value = await spatialApi.getWorkflowAudits(wfList[0].id)
       selectedAuditOrderNo.value = wfList[0].workflow_no
@@ -140,6 +153,8 @@ async function syncFromBackend() {
     await openDeepLinkedAssetLabel()
   } catch {
     isLiveBackend.value = false
+    reservationUser.value = null
+    reservationAssets.value = []
     refreshOfflineDerived()
     await openDeepLinkedAsset()
     await openDeepLinkedAssetLabel()
@@ -235,6 +250,11 @@ function handleOpenRoomMaintenance(roomId: number) {
   maintenanceRoomId.value = roomId
   selectedRoom.value = null
   activeTab.value = 'maintenance'
+}
+
+function handleOpenReservation(assetId?: string | null) {
+  if (assetId) reservationAssetId.value = assetId
+  activeTab.value = 'reservations'
 }
 
 function handleLocateOnFloorplan(assetId: number) {
@@ -613,6 +633,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       </button>
       <button type="button" class="tab-btn" data-testid="map-shortlist-tab" :class="{ active: activeTab === 'assets' }" @click="activeTab = 'assets'">空间资产地图与清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
+      <button type="button" class="tab-btn" data-testid="equipment-reservations-tab" :class="{ active: activeTab === 'reservations' }" @click="activeTab = 'reservations'">设备预约</button>
       <button type="button" class="tab-btn" data-testid="maintenance-orders-tab" :class="{ active: activeTab === 'maintenance' }" @click="activeTab = 'maintenance'">设备报修与维修记录</button>
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
       <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="selectedRoom = null; activeTab = 'room-inventory'">房间盘点</button>
@@ -674,6 +695,17 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @select-room="(room) => (selectedRoom = room)"
         @locate-asset="handleLocateOnFloorplan"
         @print-labels="handlePrintSelectedLabels"
+        @reserve-asset="handleOpenReservation"
+      />
+
+      <EquipmentReservations
+        v-else-if="activeTab === 'reservations'"
+        :live="isLiveBackend"
+        :assets="reservationAssets"
+        :session-user="reservationUser?.username ?? null"
+        :session-role="reservationUser?.role ?? null"
+        :initial-asset-id="reservationAssetId"
+        @notify="(message, error) => notify(message, error ? 'error' : 'info')"
       />
 
       <MaintenanceOrderCenter

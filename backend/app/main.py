@@ -68,6 +68,7 @@ from .workflows import (
     transition_workflow_order,
 )
 from spatial_asset_hub.equipment_checkout.api import register_equipment_checkout_routes
+from spatial_asset_hub.equipment_reservations.api import register_equipment_reservation_routes
 from spatial_asset_hub.maintenance_orders.api import register_maintenance_order_routes
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
@@ -740,6 +741,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_v2_routes(app, get_db, get_actor_context)
     register_checkout_routes(app, get_db)
     register_equipment_checkout_routes(app, get_db)
+    register_equipment_reservation_routes(app, get_db, app.state.qr_auth)
     register_maintenance_order_routes(app, get_db)
     register_asset_label_routes(app, get_db, app.state.qr_auth)
     register_floorplan_routes(app, get_db)

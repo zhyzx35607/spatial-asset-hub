@@ -24,6 +24,7 @@ const emit = defineEmits<{
   (event: 'select-room', room: Room): void
   (event: 'locate-asset', assetId: number): void
   (event: 'print-labels', assets: CatalogAsset[]): void
+  (event: 'reserve-asset', assetId: string): void
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
@@ -447,6 +448,7 @@ async function refreshDashboard() {
             <td>
               <div class="checkout-row-actions">
                 <button class="btn btn-primary btn-xs" type="button" @click="selectAsset(asset)">登记借还</button>
+                <button class="btn btn-outline btn-xs" type="button" @click="emit('reserve-asset', asset.asset_id)">预约设备</button>
                 <button class="btn btn-outline btn-xs" type="button" :disabled="!live || asset.assigned_room_id === null" @click="emit('locate-asset', asset.assigned_room_id!)">定位房间</button>
               </div>
             </td>

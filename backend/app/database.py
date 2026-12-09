@@ -174,6 +174,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_one_active_per_asset
 CREATE INDEX IF NOT EXISTS idx_equipment_due_date
     ON equipment_loans(due_date) WHERE returned_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS equipment_reservation_settings (
+    asset_id TEXT PRIMARY KEY REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS equipment_reservations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    cancelled_at TEXT,
+    cancelled_by TEXT,
+    CHECK (starts_at < ends_at)
+);
+CREATE INDEX IF NOT EXISTS idx_equipment_reservations_asset_time
+    ON equipment_reservations(asset_id, starts_at, ends_at)
+    WHERE cancelled_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_equipment_reservations_user_start
+    ON equipment_reservations(username, starts_at)
+    WHERE cancelled_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS room_audits (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,

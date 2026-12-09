@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 SESSION_COOKIE = "spatial_hub_session"
@@ -145,6 +145,12 @@ class QrSessionAuth:
         return require_access
 
     def register_routes(self, app: FastAPI) -> None:
+        @app.get("/auth/me", include_in_schema=False)
+        def current_user(
+            principal: Principal = Depends(self.require_roles(*ALLOWED_ROLES)),
+        ) -> dict[str, str]:
+            return {"username": principal.username, "role": principal.role}
+
         @app.get("/auth/login", response_class=HTMLResponse, include_in_schema=False)
         def login_page(next: str = "/") -> HTMLResponse:
             target = html.escape(self._local_target(next), quote=True)

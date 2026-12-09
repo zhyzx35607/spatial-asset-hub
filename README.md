@@ -1,12 +1,13 @@
 # SpatialAssetHub 空间资产管理平台
 
-SpatialAssetHub 是面向园区与办公空间的资产管理示例应用，提供 CAD 楼层空间台账、资产定位、借还、盘点、审批和可打印的二维码标签。仓库中的园区与设备均为虚构演示数据，可在本地运行，不需要真实资产资料。
+SpatialAssetHub 是面向园区与办公空间的资产管理示例应用，提供 CAD 楼层空间台账、资产定位、借还、设备预约、盘点、审批和可打印的二维码标签。仓库中的园区与设备均为虚构演示数据，可在本地运行，不需要真实资产资料。
 
 ## 功能亮点
 
 - 从 ASCII DXF 图纸识别房间，查看楼栋、楼层、房间和设备信息，并比较图纸版本。
 - 按空间与属性筛选资产，查看楼层平面图；离线资产地图示例支持导入 GeoJSON、筛选和导出清单。
 - 管理资产借还、到期状态、房间盘点、空间审批、定额规划、折旧和维修 SLA。
+- 管理员可开放单件设备预约；使用者查看日程、提交和取消预约，设备管理员可查看预约列表。提交时会报告重叠记录，预约状态与实物借出状态分别展示。
 - 在资产详情登记借用人、经办人、预计归还日期和备注，归还时完成登记；资产借用看板可按借用人、到期日和状态查找记录，并导出 CSV。
 - 在资产列表按房间筛选并勾选多项资产，生成 A4 网格页或单张标签。预览会按所选顺序显示资产名称、编号和二维码；扫码打开应用现有资产详情链接。
 - 标签内容不包含序列号、借用人等私人字段。二维码只保存应用地址和资产记录 ID，并沿用稳定资产详情路径。扫码访问资产详情仍需登录，成功后会回到对应设备页面；打印标签接口要求管理员或主管角色。
@@ -33,7 +34,7 @@ python3 -m venv "$dev_venv"
 source "$dev_venv/bin/activate"
 pip install -r requirements.txt
 export SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-pass-local-only","role":"admin"}}'
+export SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-admin-pass-local-only","role":"admin"},"demo-user1":{"password":"demo-user1-pass-local-only","role":"requester"},"demo-user2":{"password":"demo-user2-pass-local-only","role":"requester"}}'
 export SPATIAL_HUB_COOKIE_SECURE=false
 uvicorn app.main:app --reload
 
@@ -43,7 +44,7 @@ npm ci
 npm run dev
 ```
 
-本地演示账号为 `demo-admin` / `demo-pass-local-only`。后端会话密钥至少需要 32 字节；上述命令每次启动时生成随机本地密钥，并仅为 HTTP 开发环境关闭 Secure Cookie。正式部署应使用 HTTPS、保留 Secure Cookie，并通过受保护的部署配置设置独有密钥和账号。前端开发服务器通过同源代理转发 API、资产详情和 `/auth` 登录请求。若前后端不在同一主机，可通过 `VITE_API_BASE_URL` 配置 API 地址；标签二维码默认使用当前应用地址，也可在打印预览中调整基础地址。API 文档位于 <http://localhost:8000/docs>。
+本地演示账号为 `demo-admin` / `demo-admin-pass-local-only`（管理员）、`demo-user1` / `demo-user1-pass-local-only` 和 `demo-user2` / `demo-user2-pass-local-only`（预约使用者）。账号及角色由 `SPATIAL_HUB_AUTH_USERS_JSON` 配置；预约人身份取自登录会话，不由表单填写。后端会话密钥至少需要 32 字节；上述命令每次启动时生成随机本地密钥，并仅为 HTTP 开发环境关闭 Secure Cookie。正式部署应使用 HTTPS、保留 Secure Cookie，并通过受保护的部署配置设置独有密钥和账号。前端开发服务器通过同源代理转发 API、资产详情和 `/auth` 登录请求。若前后端不在同一主机，可通过 `VITE_API_BASE_URL` 配置 API 地址；标签二维码默认使用当前应用地址，也可在打印预览中调整基础地址。API 文档位于 <http://localhost:8000/docs>。
 
 ## 资产借用与归还
 
@@ -52,6 +53,42 @@ npm run dev
 扫描资产已有二维码会打开原有 `/assets/{资产编号}` 详情页，可查看当前借用人、归还日期和借用记录入口。二维码链接格式保持不变。借用看板支持按借用人搜索，并按到期日和状态查看清单；可导出当前借用 CSV 留档。
 
 本地端到端冒烟步骤见 [`docs/asset-loans-smoke.md`](docs/asset-loans-smoke.md)。
+
+## 预约共享设备
+
+登录后打开“设备预约”，管理员或主管可为投影仪、相机等单件资产开放或关闭预约。使用者可以查看设备已有占用、填写开始时间、结束时间和用途，并在“我的预约”查看或取消自己的记录；管理员和主管可查看设备预约列表。提交时服务端会检查实际时间区间，重叠时明确显示冲突设备、使用者和时段；首条记录结束的时刻可作为下一条记录的开始时刻。取消的预约不再占用时段。预约不会改变资产当前借出或实物状态。
+
+### 双用户预约操作冒烟
+
+下面流程使用独立本地数据库和三个演示账号。若已按“安装与运行”启动服务，请先停止后端，并使用以下配置重新启动，以便两个使用者都能登录且重启后数据库路径固定：
+
+```bash
+cd backend
+export TMPDIR="$PWD/../.tmp"
+mkdir -p "$TMPDIR"
+export SPATIAL_HUB_DB_PATH="$TMPDIR/equipment-reservations.sqlite3"
+export SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-admin-pass-local-only","role":"admin"},"demo-user1":{"password":"demo-user1-pass-local-only","role":"requester"},"demo-user2":{"password":"demo-user2-pass-local-only","role":"requester"}}'
+export SPATIAL_HUB_COOKIE_SECURE=false
+uvicorn app.main:app --reload
+```
+
+在另一个终端运行前端开发服务器：
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+浏览器访问 <http://127.0.0.1:5173/auth/login?next=/>，管理员登录后打开“设备预约”，为演示投影仪 `EQ-STK-101-005` 开放预约。从两个互相隔离的浏览器窗口（例如普通窗口和无痕窗口）分别登录 `demo-user1` 和 `demo-user2`，打开同一设备的预约日程。选择未来一个小时段，例如 10:00–11:00：
+
+1. `demo-user1` 预约 10:00–11:00，确认记录显示在“我的预约”及管理员列表中。
+2. `demo-user2` 尝试预约 10:30–11:30，页面应拒绝提交并展示 `demo-user1` 的冲突时段；再预约相邻的 11:00–12:00，应成功。
+3. `demo-user1` 从“我的预约”取消 10:00–11:00。`demo-user2` 随即预约已释放的 10:00–11:00，应成功。
+4. 停止后端并使用相同的 `SPATIAL_HUB_DB_PATH` 和上述账号配置重新启动。登录后检查 `demo-user2` 的两条有效预约仍在，“我的预约”只显示当前登录用户的记录；管理员列表还能核对取消记录。设备的借出状态应保持原样。
+
+测试日期和时间请按实际操作时刻调整为未来时段。重新启动后端时如更换了会话密钥，浏览器需要重新登录；预约数据仍保存在指定的 SQLite 文件中。
 
 ## 按房间开展资产盘点
 

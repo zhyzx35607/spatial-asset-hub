@@ -465,6 +465,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
 <a class="maintenance-link" href="{maintenance_url}">登记报修 / 打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
+<a href="/?reservation_asset_id={quote(asset['asset_id'], safe='')}">查看预约日程</a>
 {loan_history_html}
 <section class="maintenance-history"><h2>维修记录</h2>{repair_history}</section>
 {inventory_action}
