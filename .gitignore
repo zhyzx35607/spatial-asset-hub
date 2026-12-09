@@ -32,6 +32,8 @@ frontend/coverage/
 frontend/.pw-browsers/
 frontend/.tmp/
 .tmp/
+.tmp-ci-asset-label/
+.workers/
 
 # OS & IDE
 .DS_Store
