@@ -14,13 +14,16 @@ SpatialAssetHub 是面向园区与办公空间的资产管理示例应用，提�
 
 ## 安装与运行
 
-需要 Python 3.11 或更高版本、Node.js 22 和 npm。使用 Docker Compose 可一次启动前后端：
+需要 Python 3.11 或更高版本、Node.js 22 和 npm。使用 Docker Compose 可一次启动前后端。下面的命令为本地演示生成会话密钥并配置管理员和使用者账号：
 
 ```bash
+SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" \
+SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-admin-pass-local-only","role":"admin"},"demo-user1":{"password":"demo-user1-pass-local-only","role":"requester"}}' \
+SPATIAL_HUB_COOKIE_SECURE=false \
 docker compose up --build
 ```
 
-浏览器访问 <http://localhost:8000>。SQLite 数据保存在 Compose 数据卷中。停止服务使用 `docker compose down`。
+浏览器访问 <http://localhost:8000>，管理员使用 `demo-admin` / `demo-admin-pass-local-only` 登录，使用者使用 `demo-user1` / `demo-user1-pass-local-only` 登录。SQLite 数据保存在 Compose 数据卷中。停止服务使用 `docker compose down`。本地演示账号和 HTTP Cookie 配置仅供开发体验；正式部署应使用 HTTPS、保留 Secure Cookie，并通过受保护的部署配置设置独有密钥和账号。
 
 也可以分别启动后端和前端进行开发：
 
