@@ -1,0 +1,224 @@
+{
+  "资产编号": "EQ-STK-101-005",
+  "应用已重启": true,
+  "借出与预约保持一致": true,
+  "报修记录": {
+    "id": 1,
+    "asset_id": "EQ-STK-101-005",
+    "asset_name": "移动投影设备",
+    "description": "投影设备运行十分钟后出现间歇性异响，请检查散热风扇。",
+    "status": "completed",
+    "handler_note": "已清理风扇并连续试运行一小时，设备恢复正常。",
+    "submitted_by": "demo-user1",
+    "submitted_at": "2026-12-09T20:05:56.840417+00:00",
+    "updated_at": "2026-12-09T20:06:12.323581+00:00",
+    "handled_by": "demo-admin",
+    "handled_at": "2026-12-09T20:06:12.323581+00:00",
+    "room_id": 36,
+    "submitted_room_id": 36,
+    "room_code": "STK-101",
+    "room_name": "房间盘点演示间",
+    "records": [
+      {
+        "id": 1,
+        "action": "提交报修",
+        "status": "pending",
+        "note": "",
+        "actor": "demo-user1",
+        "created_at": "2026-12-09T20:05:56.840417+00:00"
+      },
+      {
+        "id": 2,
+        "action": "更新处理进度",
+        "status": "in_progress",
+        "note": "已检查电源，正在清理散热风扇并安排试运行。",
+        "actor": "demo-admin",
+        "created_at": "2026-12-09T20:06:06.150353+00:00"
+      },
+      {
+        "id": 3,
+        "action": "更新处理进度",
+        "status": "completed",
+        "note": "已清理风扇并连续试运行一小时，设备恢复正常。",
+        "actor": "demo-admin",
+        "created_at": "2026-12-09T20:06:12.323581+00:00"
+      }
+    ]
+  },
+  "报修前设备信息": {
+    "设备": {
+      "asset_id": "EQ-STK-101-005",
+      "name": "移动投影设备",
+      "asset_type": "投影仪",
+      "serial_number": "STK-SN-005",
+      "condition_status": "normal",
+      "assigned_room_id": 36,
+      "assigned_room_code": "STK-101",
+      "assigned_room_name": "房间盘点演示间",
+      "availability": "checked_out",
+      "current_holder": "demo-user1",
+      "checkout_due_date": "2026-12-17",
+      "due_status": null,
+      "current_loan_id": 1
+    },
+    "借还": {
+      "asset": {
+        "asset_id": "EQ-STK-101-005",
+        "name": "移动投影设备",
+        "asset_type": "投影仪",
+        "serial_number": "STK-SN-005",
+        "assigned_room_id": 36,
+        "assigned_room_code": "STK-101",
+        "assigned_room_name": "房间盘点演示间",
+        "availability": "checked_out",
+        "current_holder": "demo-user1",
+        "current_handler": "demo-admin",
+        "checkout_due_date": "2026-12-17",
+        "due_status": null,
+        "current_loan_id": 1
+      },
+      "current_loan": {
+        "id": 1,
+        "asset_id": "EQ-STK-101-005",
+        "borrower": "demo-user1",
+        "handled_by": "demo-admin",
+        "checked_out_at": "2026-12-09T20:05:52+00:00",
+        "due_date": "2026-12-17",
+        "handoff_note": "报修前已有的设备借出记录",
+        "returned_at": null,
+        "return_handled_by": "",
+        "return_note": ""
+      },
+      "history": [
+        {
+          "id": 1,
+          "asset_id": "EQ-STK-101-005",
+          "borrower": "demo-user1",
+          "handled_by": "demo-admin",
+          "checked_out_at": "2026-12-09T20:05:52+00:00",
+          "due_date": "2026-12-17",
+          "handoff_note": "报修前已有的设备借出记录",
+          "returned_at": null,
+          "return_handled_by": "",
+          "return_note": ""
+        }
+      ]
+    },
+    "预约": {
+      "asset": {
+        "asset_id": "EQ-STK-101-005",
+        "name": "移动投影设备",
+        "asset_type": "投影仪",
+        "serial_number": "STK-SN-005",
+        "reservation_enabled": true,
+        "checkout": {
+          "status": "checked_out",
+          "current_holder": "demo-user1",
+          "due_date": "2026-12-17"
+        }
+      },
+      "reservations": [
+        {
+          "id": 1,
+          "asset_id": "EQ-STK-101-005",
+          "asset_name": "移动投影设备",
+          "username": "demo-user1",
+          "starts_at": "2026-12-10T20:05:52.000000+00:00",
+          "ends_at": "2026-12-10T21:05:52.000000+00:00",
+          "purpose": "报修前已有的课程演示预约",
+          "created_at": "2026-12-09T20:05:52.332891+00:00",
+          "cancelled_at": null,
+          "cancelled_by": null
+        }
+      ]
+    }
+  },
+  "重启后设备信息": {
+    "设备": {
+      "asset_id": "EQ-STK-101-005",
+      "name": "移动投影设备",
+      "asset_type": "投影仪",
+      "serial_number": "STK-SN-005",
+      "condition_status": "normal",
+      "assigned_room_id": 36,
+      "assigned_room_code": "STK-101",
+      "assigned_room_name": "房间盘点演示间",
+      "availability": "checked_out",
+      "current_holder": "demo-user1",
+      "checkout_due_date": "2026-12-17",
+      "due_status": null,
+      "current_loan_id": 1
+    },
+    "借还": {
+      "asset": {
+        "asset_id": "EQ-STK-101-005",
+        "name": "移动投影设备",
+        "asset_type": "投影仪",
+        "serial_number": "STK-SN-005",
+        "assigned_room_id": 36,
+        "assigned_room_code": "STK-101",
+        "assigned_room_name": "房间盘点演示间",
+        "availability": "checked_out",
+        "current_holder": "demo-user1",
+        "current_handler": "demo-admin",
+        "checkout_due_date": "2026-12-17",
+        "due_status": null,
+        "current_loan_id": 1
+      },
+      "current_loan": {
+        "id": 1,
+        "asset_id": "EQ-STK-101-005",
+        "borrower": "demo-user1",
+        "handled_by": "demo-admin",
+        "checked_out_at": "2026-12-09T20:05:52+00:00",
+        "due_date": "2026-12-17",
+        "handoff_note": "报修前已有的设备借出记录",
+        "returned_at": null,
+        "return_handled_by": "",
+        "return_note": ""
+      },
+      "history": [
+        {
+          "id": 1,
+          "asset_id": "EQ-STK-101-005",
+          "borrower": "demo-user1",
+          "handled_by": "demo-admin",
+          "checked_out_at": "2026-12-09T20:05:52+00:00",
+          "due_date": "2026-12-17",
+          "handoff_note": "报修前已有的设备借出记录",
+          "returned_at": null,
+          "return_handled_by": "",
+          "return_note": ""
+        }
+      ]
+    },
+    "预约": {
+      "asset": {
+        "asset_id": "EQ-STK-101-005",
+        "name": "移动投影设备",
+        "asset_type": "投影仪",
+        "serial_number": "STK-SN-005",
+        "reservation_enabled": true,
+        "checkout": {
+          "status": "checked_out",
+          "current_holder": "demo-user1",
+          "due_date": "2026-12-17"
+        }
+      },
+      "reservations": [
+        {
+          "id": 1,
+          "asset_id": "EQ-STK-101-005",
+          "asset_name": "移动投影设备",
+          "username": "demo-user1",
+          "starts_at": "2026-12-10T20:05:52.000000+00:00",
+          "ends_at": "2026-12-10T21:05:52.000000+00:00",
+          "purpose": "报修前已有的课程演示预约",
+          "created_at": "2026-12-09T20:05:52.332891+00:00",
+          "cancelled_at": null,
+          "cancelled_by": null
+        }
+      ]
+    }
+  }
+}

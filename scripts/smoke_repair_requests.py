@@ -61,6 +61,9 @@ def running_app(port: int, env: dict[str, str], log_path: Path):
             else:
                 raise AssertionError("等待应用启动超时。")
             yield base_url
+        except BaseException:
+            print(log_path.read_text(encoding="utf-8")[-4000:], file=sys.stderr)
+            raise
         finally:
             process.terminate()
             try:
