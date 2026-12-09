@@ -858,6 +858,9 @@ body {
 }
 
 @media (max-width: 640px) {
+  .topbar-controls { width: 100%; min-width: 0; }
+  .role-switcher { width: 100%; min-width: 0; flex-wrap: wrap; }
+  .role-switcher select { flex: 1 1 160px; min-width: 0; max-width: 100%; }
   .main-tabs { overflow-x: auto; padding-bottom: 10px; }
   .tab-btn { flex: 0 0 auto; }
 }

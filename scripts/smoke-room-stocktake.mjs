@@ -136,6 +136,18 @@ async function verifySummary(page, counts) {
   assert.deepEqual(actual, expected, '页面盘点汇总不符')
 }
 
+async function verifyMobileLayout(page) {
+  const dimensions = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    document: document.documentElement.clientWidth,
+    content: document.documentElement.scrollWidth,
+  }))
+  assert.equal(dimensions.viewport, 390, '移动浏览器的 CSS 视口应为 390px')
+  assert.equal(dimensions.document, 390, '页面布局宽度应与手机视口一致')
+  assert.ok(dimensions.content <= dimensions.document,
+    `页面出现横向溢出：内容宽度 ${dimensions.content}px，视口宽度 ${dimensions.document}px`)
+}
+
 async function verifyFilter(page, label, count) {
   const filters = page.getByRole('group', { name: '筛选资产状态' })
   await filters.getByRole('button', { name: new RegExp(label) }).click()
@@ -159,16 +171,14 @@ async function run() {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 1,
-      // Keep the CSS viewport equal to the physical smoke viewport. Desktop
-      // Chromium's mobile emulation can expand the layout viewport to 473×1024
-      // here, which makes Playwright's pointer coordinates miss visible buttons.
-      isMobile: false,
+      isMobile: true,
       hasTouch: true,
       acceptDownloads: true,
     })
     let page = await context.newPage()
     await page.goto(baseUrl, { waitUntil: 'commit' })
     await page.locator('.conn-live').waitFor({ state: 'visible', timeout: 20_000 })
+    await verifyMobileLayout(page)
 
     const baseline = await page.evaluate(async (assetIds) => {
       const getJson = async (path) => {
@@ -207,6 +217,8 @@ async function run() {
     const created = await (await createResponse).json()
     const inventoryId = created.id ?? created.stocktake_id
     assert.ok(inventoryId, '创建盘点接口没有返回盘点编号')
+    await page.getByTestId(`inventory-entry-${ASSET_IDS[0]}`).waitFor({ state: 'visible' })
+    await verifyMobileLayout(page)
 
     async function recordEntry(item) {
       const row = page.getByTestId(`inventory-entry-${item.assetId}`)
@@ -265,6 +277,7 @@ async function run() {
     await page.getByTestId('complete-room-inventory').click()
     await completeResponse
     await page.getByText('已完成盘点', { exact: true }).waitFor({ state: 'visible' })
+    await verifyMobileLayout(page)
     await verifySummary(page, { registered: 5, pending: 0, found: 3, notFound: 1, locationMismatch: 1 })
 
     const [download] = await Promise.all([
@@ -290,8 +303,14 @@ async function run() {
       assert.equal(normalizeStatus(row[statusColumn]), item.status, `${item.assetId} CSV 状态不符`)
       assert.match(row[expectedRoomColumn], /STK-101/, `${item.assetId} CSV 预期位置不符`)
       assert.equal(row[noteColumn], item.note, `${item.assetId} CSV 备注不符`)
+      if (item.status === 'found') {
+        assert.match(row[observedRoomColumn], /STK-101/, `${item.assetId} CSV 发现位置不符`)
+      } else if (item.status === 'location_mismatch') {
+        assert.match(row[observedRoomColumn], /A102/, `${item.assetId} CSV 发现位置不符`)
+      } else {
+        assert.equal(row[observedRoomColumn], '未记录', `${item.assetId} CSV 发现位置应为空`)
+      }
     }
-    assert.match(exported.get(ASSET_IDS[4])[observedRoomColumn], /A102/, '位置不符设备的 CSV 实物位置不符')
 
     const afterMatches = await apiJson(page, `/api/assets?id=${encodeURIComponent(ASSET_IDS[4])}`)
     assert.equal(afterMatches.length, 1, '位置不符设备无法通过资产目录查询')
