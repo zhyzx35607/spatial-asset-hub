@@ -11,6 +11,7 @@ import CheckoutCenter from './components/CheckoutCenter.vue'
 import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
 import FloorplanLocator from './components/FloorplanLocator.vue'
+import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
 import MaintenanceOrderCenter from './components/MaintenanceOrderCenter.vue'
 import { roomAuditApi } from './services/roomAuditApi'
@@ -73,6 +74,8 @@ const maintenanceRoomId = ref<number | null>(null)
 const inventoryStartRequest = ref<{ roomId?: number; floorId?: number; nonce: number } | null>(null)
 let inventoryRequestNonce = 0
 const labelPrinterOpen = ref(false)
+const labelSelectorOpen = ref(false)
+const labelSelectorRoomId = ref<number | undefined>()
 const labelAssets = ref<CatalogAsset[]>([])
 const deepLinkAssetId = Number(pageQuery.get('asset_id'))
 let deepLinkHandled = false
@@ -178,18 +181,14 @@ function handlePrintSelectedLabels(assets: CatalogAsset[]) {
   if (labelAssets.value.length) labelPrinterOpen.value = true
 }
 
-async function handlePrintRoomLabels(room: Room) {
-  try {
-    const assets = await spatialApi.getEquipmentCheckoutAssets('all')
-    const roomAssets = assets.filter((asset) => asset.assigned_room_id === room.id)
-    if (!roomAssets.length) {
-      notify(`房间 ${room.room_code} 暂无可打印的设备标签。`)
-      return
-    }
-    handlePrintSelectedLabels(roomAssets)
-  } catch (error) {
-    notify((error as Error).message || `房间 ${room.room_code} 的设备列表加载失败。`, 'error')
-  }
+function handlePrintRoomLabels(room: Room) {
+  labelSelectorRoomId.value = room.id
+  labelSelectorOpen.value = true
+}
+
+function handlePrintSelectedRoomLabels(assets: CatalogAsset[]) {
+  labelSelectorOpen.value = false
+  handlePrintSelectedLabels(assets)
 }
 
 async function refreshRoomsAfterCheckout() {
@@ -736,6 +735,14 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @start-room-inventory="handleStartRoomInventory"
       @maintenance-room="handleOpenRoomMaintenance"
       @print-label="handlePrintRoomLabels"
+    />
+
+    <RoomAssetLabelSelector
+      v-if="labelSelectorOpen"
+      :rooms="rooms"
+      :initial-room-id="labelSelectorRoomId"
+      @close="labelSelectorOpen = false"
+      @print-selected="handlePrintSelectedRoomLabels"
     />
 
     <AssetLabelPrinter
