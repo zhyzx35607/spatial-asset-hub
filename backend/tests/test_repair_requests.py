@@ -2,27 +2,10 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi.testclient import TestClient
-
 from app.database import db_session, init_schema
-from app.qr_auth import QrSessionAuth
+from app.main import create_app
 from app.seed import seed_demo_data
-from fastapi import FastAPI
-
-from spatial_asset_hub.repair_requests.api import register_repair_request_routes
-
-
-def _repair_app(db_path):
-    app = FastAPI()
-    auth = QrSessionAuth.from_environment()
-    auth.register_routes(app)
-
-    def get_db():
-        with db_session(db_path) as conn:
-            yield conn
-
-    register_repair_request_routes(app, get_db, auth)
-    return app
+from fastapi.testclient import TestClient
 
 
 def _asset_state(conn, asset_id):
@@ -77,7 +60,7 @@ def test_request_progress_and_submitter_history_survive_restart_without_asset_ch
         )
         before = _asset_state(conn, asset_id)
 
-    created_app = _repair_app(db_path)
+    created_app = create_app(db_path, seed=False)
     with authenticated_client_factory(
         created_app, "requester.test", "synthetic-requester-pass"
     ) as requester:
@@ -146,7 +129,7 @@ def test_request_progress_and_submitter_history_survive_restart_without_asset_ch
             other_request["id"]
         ]
 
-    restarted_app = _repair_app(db_path)
+    restarted_app = create_app(db_path, seed=False)
     with authenticated_client_factory(
         restarted_app, "requester.test", "synthetic-requester-pass"
     ) as requester:
@@ -181,7 +164,7 @@ def test_repair_request_authorization_validation_and_slash_asset_history(
             (asset_id, room_id),
         )
 
-    app = _repair_app(db_path)
+    app = create_app(db_path, seed=False)
     with TestClient(app) as anonymous:
         assert anonymous.get("/api/repair-requests").status_code == 401
         assert anonymous.post(
@@ -207,3 +190,33 @@ def test_repair_request_authorization_validation_and_slash_asset_history(
         assert history.status_code == 200
         assert [item["id"] for item in history.json()] == [created.json()["id"]]
         assert requester.get("/api/repair-requests").status_code == 403
+        request_id = created.json()["id"]
+        assert requester.patch(
+            f"/api/repair-requests/{request_id}",
+            json={"status": "completed", "note": "提交人尝试处理"},
+        ).status_code == 403
+
+    with authenticated_client_factory(
+        app, "auditor.test", "synthetic-auditor-pass"
+    ) as auditor:
+        assert auditor.post(
+            "/api/repair-requests",
+            json={"asset_id": asset_id, "description": "审计员尝试提交"},
+        ).status_code == 403
+        assert auditor.patch(
+            f"/api/repair-requests/{request_id}",
+            json={"status": "completed", "note": "审计员尝试处理"},
+        ).status_code == 403
+
+    with authenticated_client_factory(app) as manager:
+        for update in (
+            {"status": "unknown", "note": "状态不合法"},
+            {"status": "completed", "note": "   "},
+        ):
+            assert manager.patch(
+                f"/api/repair-requests/{request_id}", json=update
+            ).status_code == 422
+        unchanged = manager.get(
+            f"/api/assets/{quote(asset_id, safe='')}/repair-requests"
+        ).json()[0]
+        assert unchanged == created.json()
