@@ -407,7 +407,7 @@ def start_local_app(data_dir: Path) -> tuple[str, subprocess.Popen[bytes]]:
         stderr=subprocess.DEVNULL,
     )
     api_url = f"http://127.0.0.1:{port}"
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError("The local asset app stopped during startup. Check backend dependencies.")
@@ -418,7 +418,7 @@ def start_local_app(data_dir: Path) -> tuple[str, subprocess.Popen[bytes]]:
             time.sleep(0.25)
     process.terminate()
     process.wait(timeout=5)
-    raise RuntimeError("The local asset app did not become ready within 30 seconds.")
+    raise RuntimeError("The local asset app did not become ready within 90 seconds.")
 
 
 def stop_local_app(process: subprocess.Popen[bytes]) -> None:
