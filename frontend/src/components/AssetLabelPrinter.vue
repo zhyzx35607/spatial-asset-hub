@@ -61,16 +61,42 @@ const pageStyle = computed(() => {
   }
 })
 
-const gridStyle = computed(() => ({
-  gridTemplateColumns: `repeat(${preview.value?.columns ?? 1}, minmax(0, 1fr))`,
-  gridTemplateRows: `repeat(${preview.value?.rows ?? 1}, minmax(0, 1fr))`,
-  columnGap: `${preview.value ? preview.value.column_gap_mm / preview.value.page_width_mm * 100 : 0}%`,
-  rowGap: `${preview.value ? preview.value.row_gap_mm / preview.value.page_height_mm * 100 : 0}%`,
-  left: `${preview.value ? preview.value.margin_left_mm / preview.value.page_width_mm * 100 : 0}%`,
-  right: `${preview.value ? preview.value.margin_left_mm / preview.value.page_width_mm * 100 : 0}%`,
-  top: `${preview.value ? preview.value.margin_top_mm / preview.value.page_height_mm * 100 : 0}%`,
-  bottom: `${preview.value ? preview.value.margin_top_mm / preview.value.page_height_mm * 100 : 0}%`,
-}))
+const gridStyle = computed(() => {
+  const page = preview.value
+  if (!page) return {}
+  const gridWidthMm = page.columns * page.label_width_mm + (page.columns - 1) * page.column_gap_mm
+  const gridHeightMm = page.rows * page.label_height_mm + (page.rows - 1) * page.row_gap_mm
+  return {
+    width: `${gridWidthMm / page.page_width_mm * 100}%`,
+    height: `${gridHeightMm / page.page_height_mm * 100}%`,
+    gridTemplateColumns: `repeat(${page.columns}, ${page.label_width_mm / gridWidthMm * 100}%)`,
+    gridTemplateRows: `repeat(${page.rows}, ${page.label_height_mm / gridHeightMm * 100}%)`,
+    columnGap: `${page.column_gap_mm / gridWidthMm * 100}%`,
+    rowGap: `${page.row_gap_mm / gridHeightMm * 100}%`,
+    left: `${page.margin_left_mm / page.page_width_mm * 100}%`,
+    right: 'auto',
+    top: `${page.margin_top_mm / page.page_height_mm * 100}%`,
+    bottom: 'auto',
+  }
+})
+
+const previewLabelStyle = computed(() => {
+  const page = preview.value
+  if (!page) return {}
+  const qrSizeMm = Math.min(20, page.label_height_mm * 0.8, page.label_width_mm * 0.4)
+  const fontSizePt = page.label_height_mm > 30 ? 8.5 : 6.5
+  const fontSizeMm = fontSizePt * 25.4 / 72
+  return {
+    '--qr-left': `${3 / page.label_width_mm * 100}%`,
+    '--qr-width': `${qrSizeMm / page.label_width_mm * 100}%`,
+    '--qr-height': `${qrSizeMm / page.label_height_mm * 100}%`,
+    '--copy-left': `${(3 + qrSizeMm + 2.5) / page.label_width_mm * 100}%`,
+    '--copy-right': `${2.5 / page.label_width_mm * 100}%`,
+    '--copy-top': `${5 / page.label_height_mm * 100}%`,
+    '--copy-bottom': `${2 / page.label_height_mm * 100}%`,
+    '--copy-font-size': `${fontSizeMm / page.page_width_mm * 100}cqw`,
+  }
+})
 
 function slotsForPage(pageIndex: number): Array<AssetLabelRecord | null> {
   const page = preview.value
@@ -95,6 +121,8 @@ function slotsForPage(pageIndex: number): Array<AssetLabelRecord | null> {
 function printPageStyle() {
   const page = preview.value
   if (!page) return {}
+  const qrSizeMm = Math.min(20, page.label_height_mm * 0.8, page.label_width_mm * 0.4)
+  const fontSizePt = page.label_height_mm > 30 ? 8.5 : 6.5
   return {
     width: `${page.page_width_mm}mm`,
     height: `${page.page_height_mm}mm`,
@@ -106,6 +134,8 @@ function printPageStyle() {
     '--margin-top': `${page.margin_top_mm}mm`,
     '--columns': page.columns,
     '--rows': page.rows,
+    '--qr-size': `${qrSizeMm}mm`,
+    '--copy-font-size': `${fontSizePt}pt`,
   }
 }
 
@@ -145,6 +175,12 @@ onBeforeUnmount(() => {
 })
 
 function defaultBaseUrl(): string {
+  const configuredApi = import.meta.env.VITE_API_BASE_URL?.trim()
+  if (configuredApi) {
+    // Match equipmentAssetDetailUrl(), whose /assets/{id} route is rooted at
+    // this API base when the UI and backend live on separate hosts.
+    return new URL(configuredApi, `${window.location.origin}/`).toString().replace(/\/+$/, '')
+  }
   const configured = import.meta.env.VITE_APP_BASE_URL?.trim()
   if (configured) return configured
   // The current page may be an /assets/{id} deep link. QR targets need the
@@ -279,7 +315,7 @@ function printLabels() {
           <div v-if="preview" class="label-page-wrap">
             <div class="label-preview-page" :style="pageStyle">
               <div class="label-preview-grid" :style="gridStyle">
-                <article v-for="(label, index) in visibleSlots" :key="label?.asset_id ?? `empty-${index}`" class="label-preview-item" :class="{ empty: !label }">
+                <article v-for="(label, index) in visibleSlots" :key="label?.asset_id ?? `empty-${index}`" class="label-preview-item" :class="{ empty: !label }" :style="previewLabelStyle">
                   <template v-if="label">
                     <div class="label-preview-qr" v-html="label.qr_svg" />
                     <div class="label-preview-copy">
@@ -528,6 +564,7 @@ function printLabels() {
 
 .label-preview-page {
   position: relative;
+  container-type: inline-size;
   flex: 0 0 auto;
   background: #fff;
   box-shadow: 0 3px 14px rgb(15 23 42 / 15%);
@@ -541,14 +578,12 @@ function printLabels() {
 }
 
 .label-preview-item {
-  display: flex;
+  position: relative;
   min-width: 0;
   min-height: 0;
-  align-items: center;
-  gap: 4%;
   overflow: hidden;
   border: 1px dashed #bac4ce;
-  padding: 2.5%;
+  padding: 0;
   box-sizing: border-box;
   background: #fff;
 }
@@ -559,12 +594,12 @@ function printLabels() {
 }
 
 .label-preview-qr {
-  display: grid;
-  flex: 0 1 40%;
-  max-width: 40%;
-  max-height: 80%;
-  aspect-ratio: 1;
-  place-items: center;
+  position: absolute;
+  top: 50%;
+  left: var(--qr-left);
+  width: var(--qr-width);
+  height: var(--qr-height);
+  transform: translateY(-50%);
 }
 
 .label-preview-qr :deep(svg) {
@@ -575,13 +610,14 @@ function printLabels() {
 
 .label-preview-copy {
   display: flex;
-  min-width: 0;
+  position: absolute;
+  inset: var(--copy-top) var(--copy-right) var(--copy-bottom) var(--copy-left);
   flex-direction: column;
-  gap: 3px;
+  gap: 0.35em;
   overflow: hidden;
   color: #1e293b;
-  font-size: 9px;
-  line-height: 1.2;
+  font-size: var(--copy-font-size);
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
@@ -717,15 +753,14 @@ function printLabels() {
   }
 
   .label-print-item {
-    display: flex !important;
+    position: relative !important;
+    display: block !important;
     box-sizing: border-box !important;
     min-width: 0 !important;
     min-height: 0 !important;
-    align-items: center !important;
-    gap: 2mm !important;
     overflow: hidden !important;
     border: 0.2mm solid #cbd5e1 !important;
-    padding: 1.5mm !important;
+    padding: 0 !important;
     background: #fff !important;
     color: #111827 !important;
     font-family: Arial, sans-serif !important;
@@ -737,11 +772,12 @@ function printLabels() {
   }
 
   .label-print-qr {
-    display: block !important;
-    flex: 0 1 40% !important;
-    max-width: 40% !important;
-    max-height: 80% !important;
-    aspect-ratio: 1 !important;
+    position: absolute !important;
+    top: 50% !important;
+    left: 3mm !important;
+    width: var(--qr-size) !important;
+    height: var(--qr-size) !important;
+    transform: translateY(-50%) !important;
   }
 
   .label-print-qr svg {
@@ -752,12 +788,14 @@ function printLabels() {
 
   .label-print-copy {
     display: flex !important;
+    position: absolute !important;
+    inset: 5mm 2.5mm 2mm calc(3mm + var(--qr-size) + 2.5mm) !important;
     min-width: 0 !important;
     flex-direction: column !important;
-    gap: 1mm !important;
+    gap: 0.5mm !important;
     overflow: hidden !important;
-    font-size: 2.5mm !important;
-    line-height: 1.15 !important;
+    font-size: var(--copy-font-size) !important;
+    line-height: 1.3 !important;
     overflow-wrap: anywhere !important;
   }
 

@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import AssetLabelPrinter from '../src/components/AssetLabelPrinter.vue'
 import CheckoutCenter from '../src/components/CheckoutCenter.vue'
 import { spatialApi } from '../src/services/api'
@@ -17,8 +17,11 @@ vi.mock('../src/services/api', () => ({
   },
 }))
 
+afterEach(() => vi.unstubAllEnvs())
+
 describe('asset label printer', () => {
   it('requests and renders a preview when opened with selected assets', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
     const assets = ['EQ-A105-001', 'EQ-A102-001', 'EQ-A201-001'].map((asset_id, index) => ({
       asset_id,
       name: `Equipment ${index + 1}`,
@@ -61,6 +64,7 @@ describe('asset label printer', () => {
 
     expect(spatialApi.previewAssetLabels).toHaveBeenCalledWith(expect.objectContaining({
       asset_ids: assets.map((asset) => asset.asset_id),
+      base_url: 'https://api.example.test/spatial',
       layout: 'sheet',
       paper_size: 'a4',
       label_width_mm: 63.5,
