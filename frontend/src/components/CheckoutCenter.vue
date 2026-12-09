@@ -12,9 +12,12 @@ import type {
   Room,
 } from '../types/spatial'
 import type { CatalogAsset } from '../types/roomAudit'
+import { repairRequestsApi } from '../services/repairRequestsApi'
+import type { RepairRequest, RepairRequestStatus } from '../types/repairRequests'
 
 const props = defineProps<{
   live: boolean
+  canSubmitRepair?: boolean
   rooms: Room[]
   selectedRoomId: number | null
   initialAssetId?: string | null
@@ -56,6 +59,12 @@ const assets = ref<EquipmentCheckoutAsset[]>([])
 const selectedAssetId = ref<string | null>(null)
 const selectedAssetIds = ref<string[]>([])
 const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
+const repairRequests = ref<RepairRequest[]>([])
+const repairDescription = ref('')
+const repairRequestsLoading = ref(false)
+const submittingRepairRequest = ref(false)
+const repairRequestError = ref('')
+const repairRequestNotice = ref('')
 const loans = ref<EquipmentCheckoutLoanRow[]>([])
 const assetsLoading = ref(false)
 const loansLoading = ref(false)
@@ -110,6 +119,8 @@ watch(() => props.live, (live) => {
   if (!live) {
     assets.value = []
     loans.value = []
+    repairRequests.value = []
+    repairRequestsLoading.value = false
   }
 })
 
@@ -166,6 +177,10 @@ async function loadLoans() {
 async function openAsset(assetId: string) {
   selectedAssetId.value = assetId
   selectedDetail.value = null
+  repairRequests.value = []
+  repairDescription.value = ''
+  repairRequestError.value = ''
+  repairRequestNotice.value = ''
   error.value = ''
   borrower.value = ''
   handledBy.value = ''
@@ -174,12 +189,64 @@ async function openAsset(assetId: string) {
   returnHandledBy.value = ''
   returnNote.value = ''
   detailLoading.value = true
+  void loadRepairRequests(assetId)
   try {
     selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
   } catch (err) {
     error.value = `设备详情加载失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
     detailLoading.value = false
+  }
+}
+
+async function loadRepairRequests(assetId: string) {
+  if (selectedAssetId.value !== assetId) return
+  if (!props.live) {
+    repairRequests.value = []
+    return
+  }
+  repairRequestsLoading.value = true
+  repairRequestError.value = ''
+  try {
+    const records = await repairRequestsApi.listForAsset(assetId)
+    if (selectedAssetId.value === assetId) repairRequests.value = records
+  } catch (err) {
+    if (selectedAssetId.value === assetId) {
+      repairRequestError.value = `报修记录加载失败：${(err as Error).message || '请稍后重试。'}`
+    }
+  } finally {
+    if (selectedAssetId.value === assetId) repairRequestsLoading.value = false
+  }
+}
+
+async function submitRepairRequest() {
+  const asset = selectedAsset.value
+  const description = repairDescription.value.trim()
+  if (!asset || !description) return
+  submittingRepairRequest.value = true
+  repairRequestError.value = ''
+  repairRequestNotice.value = ''
+  try {
+    await repairRequestsApi.create({ asset_id: asset.asset_id, description })
+    if (selectedAssetId.value === asset.asset_id) {
+      repairDescription.value = ''
+      repairRequestNotice.value = '报修已提交，处理进度会显示在下方。'
+      await loadRepairRequests(asset.asset_id)
+    }
+  } catch (err) {
+    if (selectedAssetId.value === asset.asset_id) {
+      repairRequestError.value = `提交报修失败：${(err as Error).message || '请稍后重试。'}`
+    }
+  } finally {
+    submittingRepairRequest.value = false
+  }
+}
+
+function repairStatusLabel(status: RepairRequestStatus): string {
+  switch (status) {
+    case 'in_progress': return '处理中'
+    case 'completed': return '已完成'
+    default: return '待处理'
   }
 }
 
@@ -502,6 +569,47 @@ async function refreshDashboard() {
                       </li>
                     </ul>
                   </div>
+
+                  <section class="checkout-repair-section" aria-labelledby="checkout-repair-heading">
+                    <h5 id="checkout-repair-heading">报修进度与历史记录</h5>
+                    <form v-if="live && canSubmitRepair" class="checkout-repair-form" @submit.prevent="submitRepairRequest">
+                      <label for="checkout-repair-description">故障描述</label>
+                      <textarea
+                        id="checkout-repair-description"
+                        v-model="repairDescription"
+                        class="input-text"
+                        rows="3"
+                        maxlength="2000"
+                        required
+                        placeholder="请描述故障现象、发生时间或异常情况"
+                      />
+                      <button
+                        class="btn btn-primary"
+                        type="submit"
+                        :disabled="submittingRepairRequest || !repairDescription.trim()"
+                      >{{ submittingRepairRequest ? '正在提交…' : '提交报修' }}</button>
+                    </form>
+                    <p v-if="repairRequestError" class="checkout-repair-error" role="alert">{{ repairRequestError }}</p>
+                    <p v-if="repairRequestNotice" class="checkout-repair-notice" role="status">{{ repairRequestNotice }}</p>
+                    <p v-if="repairRequestsLoading" class="muted-text">正在加载报修记录…</p>
+                    <p v-else-if="!repairRequestError && !repairRequests.length" class="muted-text">暂无报修记录。</p>
+                    <ul v-else-if="repairRequests.length" class="checkout-repair-list">
+                      <li v-for="request in repairRequests" :key="request.id" class="checkout-repair-record">
+                        <div class="checkout-repair-heading">
+                          <strong>{{ repairStatusLabel(request.status) }}</strong>
+                          <span>{{ dateTimeLabel(request.submitted_at) }} · {{ request.submitted_by }}</span>
+                        </div>
+                        <p class="checkout-repair-description">{{ request.description }}</p>
+                        <p v-if="request.status !== 'completed'" class="checkout-repair-pending">此报修尚未完成。</p>
+                        <p v-if="request.handler_note" class="checkout-repair-note">处理说明：{{ request.handler_note }}</p>
+                        <ol v-if="request.records.length" class="checkout-repair-history">
+                          <li v-for="record in request.records" :key="record.id">
+                            {{ record.action }} · {{ repairStatusLabel(record.status) }} · {{ record.actor }} · {{ dateTimeLabel(record.created_at) }}<span v-if="record.note"> · {{ record.note }}</span>
+                          </li>
+                        </ol>
+                      </li>
+                    </ul>
+                  </section>
                 </template>
               </div>
             </td>
@@ -610,6 +718,95 @@ async function refreshDashboard() {
   width: 16px;
   height: 16px;
   accent-color: var(--primary);
+}
+
+.checkout-repair-section {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border, #dbe3ee);
+}
+
+.checkout-repair-section h5 {
+  margin: 0 0 12px;
+}
+
+.checkout-repair-form {
+  display: grid;
+  gap: 8px;
+  max-width: 640px;
+  margin-bottom: 12px;
+}
+
+.checkout-repair-form textarea {
+  resize: vertical;
+  font: inherit;
+}
+
+.checkout-repair-form button {
+  justify-self: start;
+}
+
+.checkout-repair-list {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.checkout-repair-record {
+  padding: 12px;
+  border: 1px solid var(--border, #dbe3ee);
+  border-radius: 8px;
+}
+
+.checkout-repair-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px 12px;
+}
+
+.checkout-repair-heading span,
+.checkout-repair-history {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.checkout-repair-description,
+.checkout-repair-note {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+
+.checkout-repair-pending {
+  margin: 8px 0 0;
+  color: #9a3412;
+  font-weight: 600;
+}
+
+.checkout-repair-history {
+  display: grid;
+  gap: 4px;
+  padding-left: 20px;
+}
+
+.checkout-repair-error,
+.checkout-repair-notice {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.checkout-repair-error {
+  color: #b91c1c;
+  background: #fee2e2;
+}
+
+.checkout-repair-notice {
+  color: #166534;
+  background: #dcfce7;
 }
 
 .sr-only {

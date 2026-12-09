@@ -304,6 +304,37 @@ CREATE TABLE IF NOT EXISTS maintenance_order_records (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS repair_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    submitted_room_id INTEGER,
+    description TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'in_progress', 'completed')),
+    handler_note TEXT NOT NULL DEFAULT '',
+    submitted_by TEXT NOT NULL,
+    submitted_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    handled_by TEXT,
+    handled_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_repair_requests_asset
+    ON repair_requests(asset_id, submitted_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_repair_requests_status
+    ON repair_requests(status, submitted_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS repair_request_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    request_id INTEGER NOT NULL REFERENCES repair_requests(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'in_progress', 'completed')),
+    note TEXT NOT NULL DEFAULT '',
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_repair_request_records_request
+    ON repair_request_records(request_id, id);
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_checkout_one_active_per_room
     ON checkout_loans(room_id) WHERE returned_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_checkout_due_date

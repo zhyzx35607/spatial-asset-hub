@@ -234,6 +234,7 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         asset = _asset_dict(row)
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
+        can_submit_repair = _principal.role in {"admin", "manager", "requester"}
         loan_columns = {
             str(column["name"])
             for column in conn.execute("PRAGMA table_info(equipment_loans)").fetchall()
@@ -318,6 +319,24 @@ def register_room_audit_routes(app, get_db, auth) -> None:
 <ul>{record_list}</ul><p>{photo_links}</p></article>"""
             )
         repair_history = "".join(repair_cards) or '<p>暂无维修记录。</p>'
+        repair_submit_link = (
+            '<a class="maintenance-link" href="#repair-request-form">提交报修</a>'
+            if can_submit_repair
+            else ""
+        )
+        repair_submission_form = (
+            f"""<section class="repair-request">
+<h2>提交报修</h2>
+<form id="repair-request-form" data-asset-id="{values['asset_id']}">
+<label for="repair-description">故障描述</label>
+<textarea id="repair-description" name="description" maxlength="2000" required placeholder="请描述设备故障、发生时间或异常现象"></textarea>
+<div class="actions"><button type="submit">提交报修</button></div>
+<p id="repair-request-result" role="status" aria-live="polite"></p>
+</form>
+</section>"""
+            if can_submit_repair
+            else ""
+        )
         maintenance_url = f"/?maintenance_asset_id={quote(asset_id, safe='')}"
         print_label_url = html.escape(f"/?{urlencode({'print_asset': asset['asset_id']})}", quote=True)
         if asset["current_holder"]:
@@ -442,6 +461,13 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .loan-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .maintenance-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .maintenance-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.repair-request, .repair-request-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.repair-request h2, .repair-request-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.repair-request textarea {{ width: 100%; min-height: 110px; box-sizing: border-box; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
+.repair-request-record {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
+.repair-request-record h3 {{ margin: 0; font-size: 1rem; }}
+.repair-request-record p {{ margin-top: 8px; }}
+.repair-request-record .unfinished {{ color: #9a3412; font-weight: 600; }}
 .loan-record {{ padding: 14px 0; border-top: 1px solid #e2e8f0; }}
 .loan-record h3 {{ margin: 0; font-size: 1rem; }}
 .loan-details {{ margin: 12px 0 0; grid-template-columns: 8rem 1fr; gap: 8px 12px; }}
@@ -463,13 +489,116 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>设备状态</dt><dd>{values['condition_status']}</dd>
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
-<a class="maintenance-link" href="{maintenance_url}">登记报修 / 打开维修看板</a>
+{repair_submit_link}
+<a href="{maintenance_url}">打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 <a href="/?reservation_asset_id={quote(asset['asset_id'], safe='')}">查看预约日程</a>
 {loan_history_html}
+{repair_submission_form}
+<section id="repair-request-history" class="repair-request-history" data-asset-id="{values['asset_id']}" aria-live="polite">
+<h2>报修进度与历史记录</h2>
+<p id="repair-request-loading">正在加载报修记录……</p>
+<div id="repair-request-list"></div>
+</section>
 <section class="maintenance-history"><h2>维修记录</h2>{repair_history}</section>
 {inventory_action}
-</main></body></html>"""
+</main><script>
+(() => {{
+  const form = document.getElementById("repair-request-form");
+  const assetId = document.getElementById("repair-request-history").dataset.assetId;
+  const loading = document.getElementById("repair-request-loading");
+  const recordList = document.getElementById("repair-request-list");
+  const statusLabels = {{ pending: "待处理", in_progress: "处理中", completed: "已完成" }};
+
+  function addText(parent, tagName, text, className) {{
+    const element = document.createElement(tagName);
+    element.textContent = text;
+    if (className) element.className = className;
+    parent.appendChild(element);
+    return element;
+  }}
+
+  function renderRequests(requests) {{
+    recordList.replaceChildren();
+    if (requests.length === 0) {{
+      addText(recordList, "p", "暂无报修记录。");
+      return;
+    }}
+
+    for (const request of requests) {{
+      const article = document.createElement("article");
+      article.className = "repair-request-record";
+      const status = statusLabels[request.status] || "未知状态";
+      addText(article, "h3", `报修 #${{request.id}} · ${{status}}`);
+      if (request.status !== "completed") {{
+        addText(article, "p", "此报修尚未完成。", "unfinished");
+      }}
+      addText(article, "p", `提交人 ${{request.submitted_by || "—"}} · ${{request.submitted_at || ""}}`);
+      addText(article, "p", request.description || "");
+      if (request.handler_note) addText(article, "p", `处理说明：${{request.handler_note}}`);
+
+      if (request.records && request.records.length) {{
+        const records = document.createElement("ul");
+        for (const record of request.records) {{
+          const recordStatus = statusLabels[record.status] || record.status || "";
+          const entry = document.createElement("li");
+          entry.textContent = [record.action, recordStatus, record.actor, record.created_at, record.note]
+            .filter(Boolean).join(" · ");
+          records.appendChild(entry);
+        }}
+        article.appendChild(records);
+      }}
+      recordList.appendChild(article);
+    }}
+  }}
+
+  async function loadRequests() {{
+    loading.textContent = "正在加载报修记录……";
+    try {{
+      const response = await fetch(`/api/assets/${{encodeURIComponent(assetId)}}/repair-requests`, {{
+        credentials: "same-origin"
+      }});
+      if (!response.ok) throw new Error("加载报修记录失败，请刷新页面重试。");
+      renderRequests(await response.json());
+      loading.textContent = "";
+    }} catch (error) {{
+      loading.textContent = error.message || "加载报修记录失败，请刷新页面重试。";
+    }}
+  }}
+
+  if (form) {{
+    const description = document.getElementById("repair-description");
+    const result = document.getElementById("repair-request-result");
+    form.addEventListener("submit", async (event) => {{
+      event.preventDefault();
+      const button = form.querySelector("button[type=submit]");
+      button.disabled = true;
+      result.textContent = "正在提交……";
+      try {{
+        const response = await fetch("/api/repair-requests", {{
+          method: "POST",
+          credentials: "same-origin",
+          headers: {{ "Content-Type": "application/json" }},
+          body: JSON.stringify({{ asset_id: assetId, description: description.value.trim() }})
+        }});
+        if (!response.ok) {{
+          const payload = await response.json().catch(() => ({{}}));
+          throw new Error(payload.detail || "提交失败，请检查描述后重试。");
+        }}
+        description.value = "";
+        result.textContent = "报修已提交，处理进度会显示在下方。";
+        await loadRequests();
+      }} catch (error) {{
+        result.textContent = error.message || "提交失败，请稍后重试。";
+      }} finally {{
+        button.disabled = false;
+      }}
+    }});
+  }}
+
+  loadRequests();
+}})();
+</script></body></html>"""
         return HTMLResponse(page)
 
     @app.post("/api/room-audits", tags=["Room audits"])

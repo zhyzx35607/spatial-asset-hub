@@ -18,6 +18,7 @@ def authenticated_client_factory(monkeypatch: pytest.MonkeyPatch):
     users = {
         "admin.test": {"password": "synthetic-admin-pass", "role": "admin"},
         "requester.test": {"password": "synthetic-requester-pass", "role": "requester"},
+        "auditor.test": {"password": "synthetic-auditor-pass", "role": "auditor"},
     }
     monkeypatch.setenv("SPATIAL_HUB_SESSION_SECRET", "test-only-secret-with-at-least-32-bytes")
     monkeypatch.setenv("SPATIAL_HUB_AUTH_USERS_JSON", json.dumps(users))

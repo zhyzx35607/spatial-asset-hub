@@ -14,6 +14,7 @@ import FloorplanLocator from './components/FloorplanLocator.vue'
 import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
 import MaintenanceOrderCenter from './components/MaintenanceOrderCenter.vue'
+import RepairRequestCenter from './components/RepairRequestCenter.vue'
 import EquipmentReservations from './components/EquipmentReservations.vue'
 import { roomAuditApi } from './services/roomAuditApi'
 import { validateOfflineTransition } from './utils/offlinePlanning'
@@ -47,7 +48,7 @@ import type {
 import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
@@ -103,6 +104,13 @@ const quotaByDeptId = computed(() => {
   }
   return map
 })
+
+const canManageRepairRequests = computed(() =>
+  reservationUser.value?.role === 'admin' || reservationUser.value?.role === 'manager',
+)
+const canSubmitRepair = computed(() =>
+  ['admin', 'manager', 'requester'].includes(reservationUser.value?.role ?? ''),
+)
 
 function notify(msg: string, tone: 'info' | 'error' = 'info') {
   toastMessage.value = msg
@@ -635,6 +643,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
       <button type="button" class="tab-btn" data-testid="equipment-reservations-tab" :class="{ active: activeTab === 'reservations' }" @click="activeTab = 'reservations'">设备预约</button>
       <button type="button" class="tab-btn" data-testid="maintenance-orders-tab" :class="{ active: activeTab === 'maintenance' }" @click="activeTab = 'maintenance'">设备报修与维修记录</button>
+      <button v-if="canManageRepairRequests" type="button" class="tab-btn" data-testid="repair-requests-tab" :class="{ active: activeTab === 'repair-requests' }" @click="activeTab = 'repair-requests'">报修处理</button>
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
       <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="selectedRoom = null; activeTab = 'room-inventory'">房间盘点</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">楼层资产定位</button>
@@ -689,6 +698,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       <CheckoutCenter
         v-else-if="activeTab === 'checkout'"
         :live="isLiveBackend"
+        :can-submit-repair="canSubmitRepair"
         :rooms="rooms"
         :selected-room-id="selectedRoom?.id ?? null"
         :initial-asset-id="deepLinkEquipmentAssetId"
@@ -716,6 +726,12 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :role="currentRole"
         :initial-asset-id="deepLinkMaintenanceAssetId"
         :initial-room-id="maintenanceRoomId"
+      />
+
+      <RepairRequestCenter
+        v-else-if="activeTab === 'repair-requests' && canManageRepairRequests"
+        :live="isLiveBackend"
+        :rooms="rooms"
       />
 
       <RoomAuditCenter
