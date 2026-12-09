@@ -24,6 +24,15 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined
 let previewRequest = 0
 
 const assetIds = computed(() => props.assets.map((asset) => asset.asset_id))
+const sheetLabelCapacity = computed(() => {
+  const pageWidthMm = paperSize.value === 'a4' ? 210 : 215.9
+  const pageHeightMm = paperSize.value === 'a4' ? 297 : 279.4
+  const columnGapMm = paperSize.value === 'a4' ? 2.5 : 3.175
+  const rowGapMm = paperSize.value === 'a4' ? 3.1 : 2.54
+  const columns = Math.max(1, Math.floor((pageWidthMm + columnGapMm) / (labelWidthMm.value + columnGapMm)))
+  const rows = Math.max(1, Math.floor((pageHeightMm + rowGapMm) / (labelHeightMm.value + rowGapMm)))
+  return columns * rows
+})
 const requestPayload = computed<AssetLabelRequest>(() => ({
   asset_ids: assetIds.value,
   base_url: baseUrl.value.trim(),
@@ -214,7 +223,7 @@ async function downloadPdf() {
     const objectUrl = URL.createObjectURL(pdf)
     const link = document.createElement('a')
     link.href = objectUrl
-    link.download = 'asset-labels.pdf'
+    link.download = '资产二维码标签.pdf'
     link.click()
     URL.revokeObjectURL(objectUrl)
   } catch (error) {
@@ -274,7 +283,7 @@ function printLabels() {
           <label v-if="layout === 'sheet'" class="label-field">
             <span>首张标签位置</span>
             <select v-model.number="startPosition" class="input-select">
-              <option v-for="position in (preview?.labels_per_page || (paperSize === 'a4' ? 27 : 30))" :key="position" :value="position">{{ position }}</option>
+              <option v-for="position in (preview?.labels_per_page || sheetLabelCapacity)" :key="position" :value="position">{{ position }}</option>
             </select>
           </label>
 
@@ -309,7 +318,7 @@ function printLabels() {
         <section class="label-preview-panel" aria-label="打印预览">
           <div class="label-preview-heading">
             <strong>打印预览</strong>
-            <span v-if="preview">第 {{ currentPage + 1 }} / {{ pageCount }} 页 · {{ preview.page_width_mm }} × {{ preview.page_height_mm }} 毫米</span>
+            <span v-if="preview">第 {{ currentPage + 1 }} / {{ pageCount }} 页 · {{ preview.page_width_mm }} × {{ preview.page_height_mm }} 毫米 · 标签 {{ preview.label_width_mm }} × {{ preview.label_height_mm }} 毫米</span>
             <span v-else-if="previewLoading">正在生成预览…</span>
           </div>
           <div v-if="preview" class="label-page-wrap">
@@ -623,6 +632,7 @@ function printLabels() {
 
 .label-preview-copy strong,
 .label-preview-copy span {
+  min-width: 0;
   overflow: hidden;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -801,6 +811,7 @@ function printLabels() {
 
   .label-print-copy strong,
   .label-print-copy span {
+    min-width: 0 !important;
     display: -webkit-box !important;
     overflow: hidden !important;
     -webkit-box-orient: vertical !important;

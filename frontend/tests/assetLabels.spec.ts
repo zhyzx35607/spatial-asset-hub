@@ -22,9 +22,10 @@ afterEach(() => vi.unstubAllEnvs())
 describe('asset label printer', () => {
   it('requests and renders a preview when opened with selected assets', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
+    const longAssetName = 'Long-named equipment whose text must stay inside the label copy area'
     const assets = ['EQ-A105-001', 'EQ-A102-001', 'EQ-A201-001'].map((asset_id, index) => ({
       asset_id,
-      name: `Equipment ${index + 1}`,
+      name: index === 0 ? longAssetName : `Equipment ${index + 1}`,
       asset_type: 'Monitor',
       serial_number: `SN-${index + 1}`,
       assigned_room_id: index + 1,
@@ -75,6 +76,13 @@ describe('asset label printer', () => {
     expect(wrapper.get('label.label-field-wide').text()).toContain('应用访问地址')
     expect((wrapper.get('input[type="url"]').element as HTMLInputElement).value).toBeTruthy()
     expect(wrapper.findAll('.label-preview-item:not(.empty)')).toHaveLength(3)
+    const label = wrapper.get('.label-preview-item:not(.empty)')
+    expect(label.get('.label-preview-copy strong').text()).toBe(longAssetName)
+    const labelElement = label.element as HTMLElement
+    const qrLeft = Number.parseFloat(labelElement.style.getPropertyValue('--qr-left'))
+    const qrWidth = Number.parseFloat(labelElement.style.getPropertyValue('--qr-width'))
+    const copyLeft = Number.parseFloat(labelElement.style.getPropertyValue('--copy-left'))
+    expect(qrLeft + qrWidth).toBeLessThanOrEqual(copyLeft)
     expect(wrapper.get('[data-testid="print-asset-labels"]').text()).toContain('浏览器打印')
     wrapper.unmount()
   })
