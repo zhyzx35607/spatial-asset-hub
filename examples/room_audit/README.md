@@ -9,9 +9,10 @@
 终端一启动 API：
 
 ```bash
-mkdir -p .tmp
+export TMPDIR="$PWD/.tmp"
+mkdir -p "$TMPDIR/venv"
 cd backend
-dev_venv="${TMPDIR:-/tmp}/venv/spatial-asset-hub"
+dev_venv="$TMPDIR/venv/spatial-asset-hub"
 python3 -m venv "$dev_venv"
 source "$dev_venv/bin/activate"
 pip install -r requirements.txt

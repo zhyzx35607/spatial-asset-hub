@@ -175,6 +175,14 @@ function dateLabel(value: string | null | undefined): string {
           </div>
         </div>
 
+        <div class="drawer-section room-stocktake-action">
+          <div>
+            <strong>房间资产盘点</strong>
+            <span>按本次清单逐项核对设备编号，盘点期间保留资产快照。</span>
+          </div>
+          <button class="btn btn-primary" type="button" data-testid="start-room-inventory" :disabled="!live" @click="emit('start-room-inventory', room)">开始房间盘点</button>
+        </div>
+
         <div class="drawer-section room-inventory-action">
           <div>
             <strong>房间设备二维码标签</strong>
@@ -358,6 +366,33 @@ function dateLabel(value: string | null | undefined): string {
   border-radius: 9px;
   padding: 12px;
   background: #f7faf8;
+}
+
+.room-stocktake-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #dfe9e4;
+  border-radius: 9px;
+  padding: 12px;
+  background: #f7faf8;
+}
+
+.room-stocktake-action > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.room-stocktake-action strong {
+  color: #37574c;
+  font-size: 12px;
+}
+
+.room-stocktake-action span {
+  color: #778780;
+  font-size: 11px;
 }
 
 .room-inventory-action > div {

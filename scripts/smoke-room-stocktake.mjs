@@ -162,7 +162,7 @@ async function run() {
       acceptDownloads: true,
     })
     let page = await context.newPage()
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+    await page.goto(baseUrl, { waitUntil: 'commit' })
     await page.locator('.conn-live').waitFor({ state: 'visible', timeout: 20_000 })
 
     const baseline = await page.evaluate(async (assetIds) => {
@@ -174,8 +174,12 @@ async function run() {
       const rooms = await getJson('/api/rooms')
       const room = rooms.find((item) => item.room_code === 'STK-101')
       if (!room) throw new Error('找不到 STK-101 示例房间')
-      const assets = await Promise.all(assetIds.map((id) => getJson(`/api/assets/${encodeURIComponent(id)}`)))
-      return { roomId: room.id, assets: assets.map((asset) => ({ asset_id: asset.asset_id, assigned_room_id: asset.assigned_room_id })) }
+      const assets = await getJson(`/api/assets?room_id=${room.id}`)
+      return {
+        roomId: room.id,
+        assets: assets.filter((asset) => assetIds.includes(asset.asset_id))
+          .map((asset) => ({ asset_id: asset.asset_id, assigned_room_id: asset.assigned_room_id })),
+      }
     }, ASSET_IDS)
     assert.equal(baseline.assets.length, 5, 'STK-101 必须有五件示例资产')
     for (const asset of baseline.assets) {
@@ -183,14 +187,13 @@ async function run() {
     }
 
     await page.getByTestId('room-inventory-tab').click()
-    const roomSelect = page.getByTestId('inventory-room')
-    const roomValue = await roomSelect.locator('option').evaluateAll((options) => {
-      const option = options.find((item) => item.textContent?.includes('STK-101'))
+    const roomPicker = page.getByTestId('inventory-room')
+    const roomValue = await roomPicker.locator('option').evaluateAll((options) => {
+      const option = options.find((candidate) => candidate.textContent?.includes('STK-101'))
       return option?.value ?? null
     })
-    assert.ok(roomValue, '盘点房间选择器中没有 STK-101')
-    await roomSelect.selectOption(roomValue)
-
+    assert.ok(roomValue, `盘点范围选择器中找不到 ${ROOM_CODE}`)
+    await roomPicker.selectOption(roomValue)
     const createResponse = page.waitForResponse((response) => {
       const request = response.request()
       return request.method() === 'POST' && /\/api\/(room-stocktakes|room-inventories)$/.test(new URL(response.url()).pathname)
@@ -229,7 +232,7 @@ async function run() {
     await page.close()
 
     page = await context.newPage()
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' })
+    await page.goto(baseUrl, { waitUntil: 'commit' })
     await page.locator('.conn-live').waitFor({ state: 'visible', timeout: 20_000 })
     await page.getByTestId('room-inventory-tab').click()
     await page.getByTestId(`open-inventory-${inventoryId}`).click()
@@ -287,10 +290,14 @@ async function run() {
     }
     assert.match(exported.get(ASSET_IDS[4])[observedRoomColumn], /A102/, '位置不符设备的 CSV 实物位置不符')
 
-    const after = await apiJson(page, `/api/assets/${encodeURIComponent(ASSET_IDS[4])}`)
+    const afterMatches = await apiJson(page, `/api/assets?id=${encodeURIComponent(ASSET_IDS[4])}`)
+    assert.equal(afterMatches.length, 1, '位置不符设备无法通过资产目录查询')
+    const after = afterMatches[0]
     assert.equal(after.assigned_room_id, baseline.roomId, '盘点把原资产位置改写了')
     for (const asset of baseline.assets) {
-      const current = await apiJson(page, `/api/assets/${encodeURIComponent(asset.asset_id)}`)
+      const matches = await apiJson(page, `/api/assets?id=${encodeURIComponent(asset.asset_id)}`)
+      assert.equal(matches.length, 1, `${asset.asset_id} 无法通过资产目录查询`)
+      const current = matches[0]
       assert.equal(current.assigned_room_id, asset.assigned_room_id, `${asset.asset_id} 的资产归属被盘点改写`)
     }
     console.log(`房间盘点浏览器冒烟通过：${ROOM_CODE} 五件资产、手机端筛选、断点续盘、完成及 CSV 导出。`)
