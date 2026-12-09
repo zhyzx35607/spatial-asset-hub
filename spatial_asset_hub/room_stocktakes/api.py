@@ -36,6 +36,12 @@ class UpdateEntryRequest(BaseModel):
     observation: str = Field(default="", max_length=500)
     observed_room_id: int | None = Field(default=None, gt=0)
 
+    @model_validator(mode="after")
+    def mismatch_requires_observed_room(self) -> UpdateEntryRequest:
+        if self.status == "location_mismatch" and self.observed_room_id is None:
+            raise ValueError("位置不符时必须填写发现位置。")
+        return self
+
 
 class AddAssetRequest(BaseModel):
     asset_id: str = Field(min_length=1, max_length=100)
@@ -196,6 +202,20 @@ def _require_room(conn: sqlite3.Connection, room_id: int) -> sqlite3.Row:
     return room
 
 
+def _validate_mismatch_location(
+    status: str,
+    observed_room_id: int | None,
+    *,
+    expected_room_id: int | None = None,
+) -> None:
+    if status != "location_mismatch":
+        return
+    if observed_room_id is None:
+        raise HTTPException(422, "位置不符时必须填写发现位置。")
+    if expected_room_id is not None and observed_room_id == expected_room_id:
+        raise HTTPException(422, "位置不符时，发现位置不能与预期位置相同。")
+
+
 def _touch(conn: sqlite3.Connection, inventory_id: int) -> None:
     conn.execute(
         "UPDATE room_inventories SET updated_at = ? WHERE id = ?",
@@ -341,18 +361,23 @@ def register_room_stocktake_routes(app, get_db) -> None:
         if inventory["status"] != "in_progress":
             raise HTTPException(409, "已完成的盘点不能修改。")
         entry = conn.execute(
-            "SELECT id, is_expected FROM room_inventory_entries WHERE id = ? AND inventory_id = ?",
+            "SELECT id, is_expected, expected_room_id FROM room_inventory_entries WHERE id = ? AND inventory_id = ?",
             (entry_id, inventory_id),
         ).fetchone()
         if entry is None:
             raise HTTPException(404, f"盘点明细 {entry_id} 不存在。")
         if request.status == "pending" and not entry["is_expected"]:
             raise HTTPException(409, "额外登记的资产不能改回未盘状态。")
+        _validate_mismatch_location(
+            request.status,
+            request.observed_room_id,
+            expected_room_id=int(entry["expected_room_id"])
+            if entry["expected_room_id"] is not None
+            else None,
+        )
         if request.observed_room_id is not None:
             _require_room(conn, request.observed_room_id)
         observed_room_id = request.observed_room_id
-        if request.status == "location_mismatch" and observed_room_id is None and inventory["scope_type"] == "room":
-            observed_room_id = int(inventory["room_id"])
         conn.execute(
             """
             UPDATE room_inventory_entries
@@ -389,12 +414,27 @@ def register_room_stocktake_routes(app, get_db) -> None:
         if request.observed_room_id is not None:
             _require_room(conn, request.observed_room_id)
         observed_room_id = request.observed_room_id
-        if observed_room_id is None and inventory["scope_type"] == "room":
+        if (
+            observed_room_id is None
+            and request.status == "found"
+            and inventory["scope_type"] == "room"
+        ):
             observed_room_id = int(inventory["room_id"])
         existing = conn.execute(
-            "SELECT id FROM room_inventory_entries WHERE inventory_id = ? AND asset_id = ?",
+            "SELECT id, expected_room_id FROM room_inventory_entries WHERE inventory_id = ? AND asset_id = ?",
             (inventory_id, asset_id),
         ).fetchone()
+        if existing is None:
+            expected_room_id = asset["assigned_room_id"]
+        else:
+            expected_room_id = existing["expected_room_id"]
+        _validate_mismatch_location(
+            request.status,
+            observed_room_id,
+            expected_room_id=(
+                int(expected_room_id) if expected_room_id is not None else None
+            ),
+        )
         if existing is not None:
             conn.execute(
                 """

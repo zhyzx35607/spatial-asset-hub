@@ -9,7 +9,7 @@ import io
 import json
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -70,7 +70,11 @@ class Api:
             raise SmokeError(f"{method} {path} 未返回有效 JSON。") from error
 
     def get_asset(self, asset_id: str) -> dict:
-        return self.json("GET", f"/api/assets/{quote(asset_id, safe='')}")
+        # The public catalog supports exact ID filtering; asset detail is login-protected.
+        matches = self.json("GET", f"/api/assets?{urlencode({'id': asset_id})}")
+        if not isinstance(matches, list) or len(matches) != 1:
+            raise SmokeError(f"公共资产目录中无法唯一查询 {asset_id}。")
+        return matches[0]
 
 
 def require(condition: bool, message: str) -> None:
@@ -163,7 +167,14 @@ def run(base_url: str) -> None:
     for asset_id in ASSET_IDS[3:]:
         record(asset_id)
     completed = api.json("POST", f"{detail_path}/complete")
-    expected_counts = {"expected": 5, "found": 3, "not_found": 1, "pending": 0, "location_mismatch": 1}
+    expected_counts = {
+        "expected": 5,
+        "found": 3,
+        "not_found": 1,
+        "pending": 0,
+        "location_mismatch": 1,
+        "unverified": 0,
+    }
     require(completed.get("status") == "completed", f"盘点没有完成：{completed.get('status')}。")
     require(completed.get("counts") == expected_counts, f"完成汇总不符：{completed.get('counts')}。")
 

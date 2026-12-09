@@ -326,7 +326,7 @@ function floorLabel(floor: Floor) {
             <label v-if="draftFor(entry).status === 'found' || draftFor(entry).status === 'location_mismatch'" class="inventory-observation-label" :for="`observed-room-${entry.id}`">发现位置</label>
             <select v-if="draftFor(entry).status === 'found' || draftFor(entry).status === 'location_mismatch'" :id="`observed-room-${entry.id}`" v-model.number="drafts[entry.id].observed_room_id" class="input-select observed-room-select" :disabled="savingEntryId !== null" :data-testid="`observed-room-${entry.asset_id}`">
               <option :value="null">选择实物所在房间</option>
-              <option v-for="room in rooms" :key="room.id" :value="room.id">{{ room.room_code }} · {{ room.room_name }}</option>
+              <option v-for="room in rooms" :key="room.id" :value="room.id" :disabled="draftFor(entry).status === 'location_mismatch' && room.id === entry.expected_room_id">{{ room.room_code }} · {{ room.room_name }}</option>
             </select>
             <label class="inventory-observation-label" :for="`observation-${entry.id}`">备注（选填）</label>
             <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="inventory-observation" :disabled="savingEntryId !== null" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="可记录现场情况或盘点说明"></textarea>

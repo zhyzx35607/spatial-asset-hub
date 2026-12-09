@@ -34,6 +34,7 @@ def test_floor_and_room_inventory_persist_label_confirmation_and_export(client):
     page = client.get(f"/assets/{asset_id}?inventory_id={inventory['id']}")
     assert page.status_code == 200
     assert 'action="/room-inventories/from-label"' in page.text
+    assert "实际所在房间（位置不符时必填）" in page.text
     added = client.post(
         "/room-inventories/from-label",
         data={
@@ -45,7 +46,7 @@ def test_floor_and_room_inventory_persist_label_confirmation_and_export(client):
         follow_redirects=False,
     )
     assert added.status_code == 303
-    assert f"saved=location_mismatch" in added.headers["location"]
+    assert "saved=location_mismatch" in added.headers["location"]
     assert "已记录为“位置不符”" in client.get(added.headers["location"]).text
 
     detail = client.get(f"/api/room-inventories/{inventory['id']}").json()
@@ -158,3 +159,112 @@ def test_room_stocktake_snapshots_persists_and_exports_all_five_assets(client):
         asset = client.get(f"/api/assets/{asset_id}").json()
         expected_room_id = stocktake_room["id"]
         assert asset["assigned_room_id"] == expected_room_id
+
+
+def test_room_stocktake_can_finish_with_unverified_assets(client):
+    rooms = {room["room_code"]: room for room in client.get("/api/rooms").json()}
+    room = rooms["STK-101"]
+    created = client.post("/api/room-stocktakes", json={"room_id": room["id"]})
+    assert created.status_code == 201
+    inventory = created.json()
+    entry = inventory["entries"][0]
+
+    missing_location = client.patch(
+        f"/api/room-stocktakes/{inventory['id']}/entries/{entry['id']}",
+        json={"status": "location_mismatch"},
+    )
+    assert missing_location.status_code == 422
+    same_location = client.patch(
+        f"/api/room-stocktakes/{inventory['id']}/entries/{entry['id']}",
+        json={"status": "location_mismatch", "observed_room_id": room["id"]},
+    )
+    assert same_location.status_code == 422
+
+    saved = client.patch(
+        f"/api/room-stocktakes/{inventory['id']}/entries/{entry['id']}",
+        json={"status": "found", "observed_room_id": room["id"]},
+    )
+    assert saved.status_code == 200
+    completed = client.post(f"/api/room-stocktakes/{inventory['id']}/complete")
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    assert completed.json()["counts"]["expected"] == 5
+    assert completed.json()["counts"]["found"] == 1
+    assert completed.json()["counts"]["pending"] == 4
+    assert completed.json()["counts"]["unverified"] == 4
+
+    rows = list(csv.DictReader(io.StringIO(
+        client.get(f"/api/room-stocktakes/{inventory['id']}/export.csv").text.lstrip("\ufeff")
+    )))
+    assert len(rows) == 5
+    pending_rows = [row for row in rows if row["盘点状态"] == "待核实"]
+    assert len(pending_rows) == 4
+    assert all(row["预期位置"] == "STK-101" for row in pending_rows)
+
+
+def test_room_stocktake_add_asset_routes_validate_mismatch_location(client):
+    rooms = {room["room_code"]: room for room in client.get("/api/rooms").json()}
+    expected_room = rooms["STK-101"]
+    found_room = rooms["A102"]
+    inventory = client.post(
+        "/api/room-stocktakes", json={"room_id": expected_room["id"]}
+    ).json()
+    asset_id = inventory["entries"][0]["asset_id"]
+    add_url = f"/api/room-stocktakes/{inventory['id']}/assets"
+
+    same_room = client.post(
+        add_url,
+        json={
+            "asset_id": asset_id,
+            "status": "location_mismatch",
+            "observed_room_id": expected_room["id"],
+        },
+    )
+    assert same_room.status_code == 422
+    unexpected_asset_id = "EQ-A102-001"
+    missing_unexpected_location = client.post(
+        add_url,
+        json={"asset_id": unexpected_asset_id, "status": "location_mismatch"},
+    )
+    assert missing_unexpected_location.status_code == 422
+    same_unexpected_location = client.post(
+        add_url,
+        json={
+            "asset_id": unexpected_asset_id,
+            "status": "location_mismatch",
+            "observed_room_id": rooms["A102"]["id"],
+        },
+    )
+    assert same_unexpected_location.status_code == 422
+    label_missing_room = client.post(
+        "/room-stocktakes/from-label",
+        data={
+            "inventory_id": inventory["id"],
+            "asset_id": unexpected_asset_id,
+            "status": "location_mismatch",
+        },
+        follow_redirects=False,
+    )
+    assert label_missing_room.status_code == 422
+    saved = client.post(
+        add_url,
+        json={
+            "asset_id": asset_id,
+            "status": "location_mismatch",
+            "observed_room_id": found_room["id"],
+        },
+    )
+    assert saved.status_code == 200
+    entry = next(row for row in saved.json()["entries"] if row["asset_id"] == asset_id)
+    assert entry["status"] == "location_mismatch"
+    assert entry["observed_room_code"] == "A102"
+
+    floor_inventory = client.post(
+        "/api/room-stocktakes", json={"floor_id": expected_room["floor_id"]}
+    ).json()
+    floor_asset_id = floor_inventory["entries"][0]["asset_id"]
+    missing_floor_location = client.post(
+        f"/api/room-stocktakes/{floor_inventory['id']}/assets",
+        json={"asset_id": floor_asset_id, "status": "location_mismatch"},
+    )
+    assert missing_floor_location.status_code == 422

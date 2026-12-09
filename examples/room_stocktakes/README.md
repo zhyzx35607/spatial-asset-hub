@@ -74,7 +74,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/frontend/.pw-browsers" \
   node scripts/smoke-room-stocktake.mjs --base-url http://127.0.0.1:5173
 ```
 
-浏览器以 390 × 844 手机视口打开应用，登记前三件后离开并关闭页面，再重新进入同一条进行中的盘点，核对保存的备注和汇总。之后登记另外两件，检查已找到 3 件、未找到 1 件、位置不符 1 件、未核实 0 件，筛选各状态并下载、解析五件资产的 CSV。可通过 `node scripts/smoke-room-stocktake.mjs --help` 查看 `--base-url`、`--chromium` 和对应环境变量。
+浏览器以 390 × 844 手机视口打开应用，登记前三件后离开并关闭页面，再重新进入同一条进行中的盘点，核对保存的备注和汇总。之后登记另外两件，检查已找到 3 件、未找到 1 件、位置不符 1 件、未核实 0 件，筛选各状态并下载、解析五件资产的 CSV。接着再创建第二条盘点，只登记两件后结束，确认页面显示三件未核实资产及其预期位置，并核对导出 CSV 仍包含五件资产和“待核实”状态。脚本会在隔离数据库中留下这两条已完成记录。可通过 `node scripts/smoke-room-stocktake.mjs --help` 查看 `--base-url`、`--chromium` 和对应环境变量。
 
 ## 代码检查
 

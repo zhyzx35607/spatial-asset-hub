@@ -33,6 +33,7 @@ frontend/.pw-browsers/
 frontend/.tmp/
 .tmp/
 .tmp-ci-asset-label/
+.task-tmp/
 .workers/
 
 # OS & IDE

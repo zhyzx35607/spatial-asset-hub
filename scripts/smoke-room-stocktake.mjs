@@ -24,7 +24,8 @@ const smokeRows = ASSET_IDS.map((assetId, index) => ({
 const HELP = `房间资产盘点浏览器冒烟
 
 在运行中的应用中，通过 390 × 844 手机视口验证 STK-101 房间的现场盘点、续盘、状态筛选和 CSV 导出。
-脚本会创建并完成一条盘点记录。运行前请将应用连接到包含五件虚构演示资产的隔离数据库。
+脚本会创建并完成一条盘点记录，再创建并结束一条仍有三件资产未核实的记录。
+运行前请将应用连接到包含五件虚构演示资产的隔离数据库。
 
 用法
   node scripts/smoke-room-stocktake.mjs [选项]
@@ -95,6 +96,7 @@ function columnIndex(headers, candidates) {
 
 function normalizeStatus(value) {
   const normalized = value.trim()
+  if (normalized === 'pending' || normalized === '待核实') return 'pending'
   if (normalized === 'found' || normalized === '已找到') return 'found'
   if (normalized === 'not_found' || normalized === '未找到') return 'not_found'
   if (normalized === 'location_mismatch' || normalized === '位置不符') return 'location_mismatch'
@@ -157,7 +159,10 @@ async function run() {
     const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       deviceScaleFactor: 1,
-      isMobile: true,
+      // Keep the CSS viewport equal to the physical smoke viewport. Desktop
+      // Chromium's mobile emulation can expand the layout viewport to 473×1024
+      // here, which makes Playwright's pointer coordinates miss visible buttons.
+      isMobile: false,
       hasTouch: true,
       acceptDownloads: true,
     })
@@ -262,12 +267,10 @@ async function run() {
     await page.getByText('已完成盘点', { exact: true }).waitFor({ state: 'visible' })
     await verifySummary(page, { registered: 5, pending: 0, found: 3, notFound: 1, locationMismatch: 1 })
 
-    const downloadResponse = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('.csv'))
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('export-room-inventory').click(),
     ])
-    await downloadResponse
     const csvPath = await download.path()
     assert.ok(csvPath, '浏览器没有生成 CSV 下载文件')
     const csv = parseCsv(await readFile(csvPath, 'utf8'))
@@ -300,7 +303,54 @@ async function run() {
       const current = matches[0]
       assert.equal(current.assigned_room_id, asset.assigned_room_id, `${asset.asset_id} 的资产归属被盘点改写`)
     }
-    console.log(`房间盘点浏览器冒烟通过：${ROOM_CODE} 五件资产、手机端筛选、断点续盘、完成及 CSV 导出。`)
+
+    // 第二次盘点只登记两件，其余三件保持未核实并随记录完成。
+    await page.getByTestId('room-inventory-back').click()
+    await page.getByTestId('inventory-room').selectOption(roomValue)
+    const partialCreateResponse = page.waitForResponse((response) => {
+      const request = response.request()
+      return request.method() === 'POST' && /\/api\/(room-stocktakes|room-inventories)$/.test(new URL(response.url()).pathname)
+    })
+    await page.getByTestId('create-room-inventory').click()
+    const partialCreated = await (await partialCreateResponse).json()
+    assert.ok(partialCreated.id ?? partialCreated.stocktake_id, '第二次盘点接口没有返回盘点编号')
+    for (const item of smokeRows.slice(0, 2)) await recordEntry(item)
+    await verifySummary(page, { registered: 2, pending: 3, found: 2, notFound: 0, locationMismatch: 0 })
+
+    const partialCompleteResponse = page.waitForResponse((response) => response.request().method() === 'POST' && /\/(complete|finish)$/.test(new URL(response.url()).pathname))
+    await page.getByTestId('complete-room-inventory').click()
+    await partialCompleteResponse
+    await page.getByText('已完成盘点', { exact: true }).waitFor({ state: 'visible' })
+    await verifySummary(page, { registered: 2, pending: 3, found: 2, notFound: 0, locationMismatch: 0 })
+    const unverified = page.locator('[data-testid="completed-inventory-unverified"] [data-testid^="unverified-entry-"]')
+    assert.equal(await unverified.count(), 3, '完成后的未核实清单必须保留三件资产')
+    for (const item of smokeRows.slice(2)) {
+      const pendingEntry = page.getByTestId(`unverified-entry-${item.assetId}`)
+      assert.match(await pendingEntry.locator('.inventory-expected-location').innerText(), /STK-101/, `${item.assetId} 未核实清单缺少预期位置`)
+    }
+
+    const [partialDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      page.getByTestId('export-room-inventory').click(),
+    ])
+    const partialCsvPath = await partialDownload.path()
+    assert.ok(partialCsvPath, '部分完成盘点没有生成 CSV 下载文件')
+    const partialCsv = parseCsv(await readFile(partialCsvPath, 'utf8'))
+    const [partialHeaders, ...partialValues] = partialCsv
+    const partialAssetColumn = columnIndex(partialHeaders, ['资产编号'])
+    const partialStatusColumn = columnIndex(partialHeaders, ['盘点状态', '状态', '差异类型'])
+    const partialExpectedRoomColumn = columnIndex(partialHeaders, ['预期位置', '应在位置', '预期房间'])
+    assert.equal(partialValues.length, 5, '部分完成盘点 CSV 必须包含快照中的五件资产')
+    const partialExport = new Map(partialValues.map((row) => [row[partialAssetColumn], row]))
+    const recordedAssetIds = new Set(smokeRows.slice(0, 2).map((item) => item.assetId))
+    for (const item of smokeRows) {
+      const row = partialExport.get(item.assetId)
+      assert.ok(row, `部分完成盘点 CSV 缺少 ${item.assetId}`)
+      assert.match(row[partialExpectedRoomColumn], /STK-101/, `${item.assetId} 部分完成盘点 CSV 预期位置不符`)
+      const expectedStatus = recordedAssetIds.has(item.assetId) ? 'found' : 'pending'
+      assert.equal(normalizeStatus(row[partialStatusColumn]), expectedStatus, `${item.assetId} 部分完成盘点 CSV 状态不符`)
+    }
+    console.log(`房间盘点浏览器冒烟通过：${ROOM_CODE} 五件资产、手机端筛选、断点续盘、完整与部分完成及 CSV 导出。`)
   } finally {
     await browser.close()
   }

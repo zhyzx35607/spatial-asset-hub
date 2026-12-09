@@ -387,7 +387,7 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         room_options = conn.execute(
             "SELECT id, room_code, room_name FROM rooms ORDER BY room_code"
         ).fetchall()
-        observed_options = ['<option value="">暂不记录实际房间</option>'] + [
+        observed_options = ['<option value="">仅记录为已找到时可留空</option>'] + [
             f'<option value="{int(room["id"])}">{html.escape(str(room["room_code"]))} · {html.escape(str(room["room_name"]))}</option>'
             for room in room_options
         ]
@@ -429,7 +429,7 @@ def register_room_audit_routes(app, get_db, auth) -> None:
 <input type="hidden" name="asset_id" value="{values['asset_id']}">
 <label for="inventory">选择进行中的盘点</label>
 <select id="inventory" name="inventory_id">{''.join(options)}</select>
-<label for="observed-room">实际所在房间（位置不符时可填写）</label>
+<label for="observed-room">实际所在房间（位置不符时必填）</label>
 <select id="observed-room" name="observed_room_id">{''.join(observed_options)}</select>
 <div class="actions"><button type="submit" name="status" value="found">记录为已找到</button>
 <button type="submit" name="status" value="location_mismatch" class="secondary">记录为位置不符</button></div>
