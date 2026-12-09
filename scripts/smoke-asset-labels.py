@@ -295,7 +295,7 @@ def run_smoke(
         if app_base_url == api_url
         else login_opener(app_base_url, username, password)
     )
-    catalog = request_json(f"{api_url}/api/assets")
+    catalog = request_json(f"{api_url}/api/assets", opener=api_opener)
     by_id = {str(asset["asset_id"]): asset for asset in catalog}
     missing = [asset_id for asset_id in asset_ids if asset_id not in by_id]
     if missing:
@@ -309,7 +309,9 @@ def run_smoke(
         "paper_size": selection["paper_size"],
         "start_position": selection["start_position"],
     }
-    preview = request_json(f"{api_url}/api/asset-labels/preview", base_payload)
+    preview = request_json(
+        f"{api_url}/api/asset-labels/preview", base_payload, opener=api_opener
+    )
     labels = assert_preview(preview, base_payload, asset_ids, (210, 297), 1)
     for asset, label in zip(selected, labels, strict=True):
         expected_url = application_asset_url(app_base_url, asset["asset_id"])
@@ -343,7 +345,9 @@ def run_smoke(
                 "paper_size": paper_size,
                 "start_position": start_position,
             }
-            layout_preview = request_json(f"{api_url}/api/asset-labels/preview", payload)
+            layout_preview = request_json(
+                f"{api_url}/api/asset-labels/preview", payload, opener=api_opener
+            )
             layout_labels = assert_preview(
                 layout_preview, payload, asset_ids, expected_size, expected_pages
             )

@@ -83,7 +83,9 @@ const allVisibleSelected = computed(() =>
   visibleAssets.value.length > 0 && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.asset_id)),
 )
 
-const selectedLabelAssets = computed(() => assets.value.filter((asset) => selectedAssetIds.value.includes(asset.asset_id)))
+const selectedLabelAssets = computed(() => selectedAssetIds.value
+  .map((id) => assets.value.find((asset) => asset.asset_id === id))
+  .filter((asset): asset is EquipmentCheckoutAsset => asset !== undefined))
 const loanFilters = computed<EquipmentCheckoutLoanFilters>(() => ({
   borrower: borrowerFilter.value.trim() || undefined,
   due_from: dueFrom.value || undefined,

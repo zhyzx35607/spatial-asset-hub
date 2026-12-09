@@ -11,6 +11,7 @@ vi.mock('../src/services/api', () => ({
     downloadAssetLabelsPdf: vi.fn(),
     getEquipmentCheckoutAssets: vi.fn(),
     getEquipmentCheckoutAsset: vi.fn(),
+    getEquipmentCheckoutLoans: vi.fn(),
     equipmentLoansCsvUrl: vi.fn(() => '/api/equipment-checkout/loans.csv'),
     equipmentAssetDetailUrl: vi.fn((assetId: string) => `/assets/${assetId}`),
   },
@@ -74,15 +75,15 @@ describe('asset label printer', () => {
     wrapper.unmount()
   })
 
-  it('emits selected catalog assets from the equipment list and links to their detail pages', async () => {
-    const assets = ['EQ-A105-001', 'EQ-A102-001'].map((asset_id, index) => ({
+  it('preserves selection order across room filters when printing selected labels', async () => {
+    const assets = ['EQ-A101-001', 'EQ-A102-001', 'EQ-A101-002', 'EQ-A102-002'].map((asset_id, index) => ({
       asset_id,
       name: `Equipment ${index + 1}`,
       asset_type: 'Monitor',
       serial_number: `SN-${index + 1}`,
-      assigned_room_id: index + 1,
-      assigned_room_code: `A10${index + 1}`,
-      assigned_room_name: `Room ${index + 1}`,
+      assigned_room_id: index % 2 + 1,
+      assigned_room_code: `A10${index % 2 + 1}`,
+      assigned_room_name: `Room ${index % 2 + 1}`,
       availability: 'available' as const,
       due_status: null,
       current_holder: null,
@@ -90,6 +91,7 @@ describe('asset label printer', () => {
       current_loan_id: null,
     }))
     vi.mocked(spatialApi.getEquipmentCheckoutAssets).mockResolvedValue(assets)
+    vi.mocked(spatialApi.getEquipmentCheckoutLoans).mockResolvedValue([])
 
     const checkout = mount(CheckoutCenter, {
       props: {
@@ -103,11 +105,14 @@ describe('asset label printer', () => {
     })
     await flushPromises()
     await checkout.get('[aria-label="按房间筛选"]').setValue('2')
-    expect(checkout.findAll('a.checkout-asset-link')).toHaveLength(1)
+    expect(checkout.findAll('a.checkout-asset-link')).toHaveLength(2)
     await checkout.get('[aria-label="勾选 EQ-A102-001 打印标签"]').setValue(true)
+    expect(checkout.findAll('a.checkout-asset-link')[0].attributes('href')).toBe('/assets/EQ-A102-001')
+    await checkout.get('[aria-label="按房间筛选"]').setValue('1')
+    await checkout.get('[aria-label="勾选 EQ-A101-001 打印标签"]').setValue(true)
+    expect(checkout.text()).toContain('已勾选 2 台')
     await checkout.get('[data-testid="print-selected-asset-labels"]').trigger('click')
-    expect(checkout.emitted('print-labels')).toEqual([[[assets[1]]]])
-    expect(checkout.get('a.checkout-asset-link').attributes('href')).toBe('/assets/EQ-A102-001')
+    expect(checkout.emitted('print-labels')).toEqual([[[assets[1], assets[0]]]])
     checkout.unmount()
   })
 

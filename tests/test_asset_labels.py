@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 
 from fastapi import HTTPException
@@ -31,9 +32,33 @@ def test_layouts_report_physical_label_sheet_geometry():
     assert (small["page_width_mm"], small["page_height_mm"], small["labels_per_page"]) == (50, 30, 1)
 
 
-def test_preview_and_pdf_use_catalog_identifier_name_and_serial(tmp_path):
+def test_preview_and_pdf_use_catalog_identifier_and_name_without_private_fields(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPATIAL_HUB_SESSION_SECRET", "asset-label-tests-only-secret-key-32-bytes")
+    monkeypatch.setenv(
+        "SPATIAL_HUB_AUTH_USERS_JSON",
+        json.dumps({
+            "demo-admin": {"password": "demo-pass", "role": "admin"},
+            "demo-requester": {"password": "demo-pass", "role": "requester"},
+        }),
+    )
+    monkeypatch.setenv("SPATIAL_HUB_COOKIE_SECURE", "false")
     app = create_app(db_path=tmp_path / "labels.db", seed=True)
     with TestClient(app) as client:
+        anonymous_detail = client.get("/assets/EQ-A105-001", follow_redirects=False)
+        assert anonymous_detail.status_code == 303
+        assert anonymous_detail.headers["location"].startswith("/auth/login?next=")
+        denied = client.post(
+            "/api/asset-labels/preview",
+            json={"asset_ids": ["EQ-A105-001"], "base_url": "https://hub.example"},
+        )
+        assert denied.status_code == 401
+        login = client.post(
+            "/auth/login",
+            data={"username": "demo-admin", "password": "demo-pass", "next": "/"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+
         assets = client.get("/api/assets").json()
         selected = assets[:2]
         assert len(selected) == 2
@@ -54,7 +79,8 @@ def test_preview_and_pdf_use_catalog_identifier_name_and_serial(tmp_path):
         assert [label["asset_id"] for label in preview["labels"]] == [asset["asset_id"] for asset in selected]
         for label, asset in zip(preview["labels"], selected, strict=True):
             assert label["name"] == asset["name"]
-            assert label["serial_number"] == asset["serial_number"]
+            assert set(label) == {"asset_id", "name", "asset_url", "qr_svg"}
+            assert not {"serial_number", "borrower", "phone", "email"}.intersection(label)
             assert label["asset_url"] == f"https://hub.example/app/assets/{asset['asset_id']}"
             assert label["qr_svg"].startswith("<?xml") or "<svg" in label["qr_svg"]
 
@@ -79,3 +105,16 @@ def test_preview_and_pdf_use_catalog_identifier_name_and_serial(tmp_path):
         encoded_id = "EQ%2FTEST%2001"
         assert client.get(f"/api/assets/{encoded_id}").json()["asset_id"] == "EQ/TEST 01"
         assert "<h1>Test device</h1>" in client.get(f"/assets/{encoded_id}").text
+
+    with TestClient(app) as requester_client:
+        login = requester_client.post(
+            "/auth/login",
+            data={"username": "demo-requester", "password": "demo-pass", "next": "/"},
+            follow_redirects=False,
+        )
+        assert login.status_code == 303
+        forbidden = requester_client.post(
+            "/api/asset-labels/pdf",
+            json={"asset_ids": ["EQ-A105-001"], "base_url": "https://hub.example"},
+        )
+        assert forbidden.status_code == 403

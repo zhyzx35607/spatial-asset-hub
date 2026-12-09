@@ -158,7 +158,7 @@ class QrSessionAuth:
 <button type="submit">登录</button></form></main></html>"""
             )
 
-        @app.post("/auth/login", include_in_schema=False)
+        @app.post("/auth/login", response_model=None, include_in_schema=False)
         def login(
             request: Request,
             username: str = Form(),
