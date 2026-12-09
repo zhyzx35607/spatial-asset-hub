@@ -8,6 +8,9 @@ services:
       - "8000:8000"
     environment:
       SPATIAL_HUB_DB_PATH: /var/lib/spatial-hub/spatial_asset_hub.db
+      SPATIAL_HUB_SESSION_SECRET: ${SPATIAL_HUB_SESSION_SECRET:?请设置会话密钥}
+      SPATIAL_HUB_AUTH_USERS_JSON: ${SPATIAL_HUB_AUTH_USERS_JSON:?请设置登录账号}
+      SPATIAL_HUB_COOKIE_SECURE: ${SPATIAL_HUB_COOKIE_SECURE:-true}
     volumes:
       - spatial-hub-data:/var/lib/spatial-hub
     restart: unless-stopped
