@@ -134,7 +134,9 @@ def register_repair_request_routes(app, get_db, auth) -> None:
                VALUES (?, '提交报修', 'pending', ?, ?)""",
             (request_id, principal.username, submitted_at),
         )
-        return _request_dict(conn, _request_row(conn, request_id))
+        result = _request_dict(conn, _request_row(conn, request_id))
+        conn.commit()
+        return result
 
     @app.get(
         "/api/assets/{asset_id:path}/repair-requests",
@@ -228,4 +230,6 @@ def register_repair_request_routes(app, get_db, auth) -> None:
                VALUES (?, '更新处理进度', ?, ?, ?, ?)""",
             (request_id, request.status, note, principal.username, handled_at),
         )
-        return _request_dict(conn, _request_row(conn, request_id))
+        result = _request_dict(conn, _request_row(conn, request_id))
+        conn.commit()
+        return result

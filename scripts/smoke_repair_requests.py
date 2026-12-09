@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -37,7 +38,7 @@ class ChineseArgumentParser(argparse.ArgumentParser):
 
 
 @contextmanager
-def running_app(port: int, env: dict[str, str], log_path: Path):
+def running_app(port: int, env: dict[str, str], log_path: Path, retained_log_path: Path):
     base_url = f"http://127.0.0.1:{port}"
     with log_path.open("a", encoding="utf-8") as log:
         process = subprocess.Popen(
@@ -47,8 +48,10 @@ def running_app(port: int, env: dict[str, str], log_path: Path):
             stdout=log,
             stderr=subprocess.STDOUT,
         )
+        failed = False
         try:
-            deadline = time.monotonic() + 30
+            # 留足共享 CI/开发机上的冷启动时间；失败日志会复制到输出目录供定位。
+            deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 if process.poll() is not None:
                     raise AssertionError(f"应用启动失败。{log_path.read_text(encoding='utf-8')[-2000:]}")
@@ -62,7 +65,7 @@ def running_app(port: int, env: dict[str, str], log_path: Path):
                 raise AssertionError("等待应用启动超时。")
             yield base_url
         except BaseException:
-            print(log_path.read_text(encoding="utf-8")[-4000:], file=sys.stderr)
+            failed = True
             raise
         finally:
             process.terminate()
@@ -71,6 +74,12 @@ def running_app(port: int, env: dict[str, str], log_path: Path):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+            if log_path.is_file():
+                retained_log_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(log_path, retained_log_path)
+                if failed:
+                    print(f"应用启动日志已保留至 {retained_log_path}。", file=sys.stderr)
+                    print(log_path.read_text(encoding="utf-8")[-4000:], file=sys.stderr)
 
 
 def api(context, method: str, path: str, payload: dict | None = None):
@@ -127,7 +136,7 @@ def run(output_dir: Path) -> None:
             try:
                 requester = browser.new_context(base_url=base_url, viewport={"width": 1280, "height": 900})
                 manager = browser.new_context(base_url=base_url, viewport={"width": 1440, "height": 1000})
-                with running_app(port, env, work_dir / "app.log"):
+                with running_app(port, env, work_dir / "app.log", output_dir / "app-startup.log"):
                     manager_page = login(manager, base_url, "demo-admin", "/")
                     requester_page = login(requester, base_url, "demo-user1", ASSET_PATH)
 
@@ -195,7 +204,7 @@ def run(output_dir: Path) -> None:
                     assert asset_state(requester) == original, "报修处理改变了原设备、借出或预约信息。"
 
                 # 保持同一数据库和登录密钥，真正结束并重新启动应用进程。
-                with running_app(port, env, work_dir / "app.log"):
+                with running_app(port, env, work_dir / "app.log", output_dir / "app-startup.log"):
                     requester_page.reload()
                     expect(record.get_by_role("heading")).to_contain_text("已完成")
                     expect(record).to_contain_text(DESCRIPTION)

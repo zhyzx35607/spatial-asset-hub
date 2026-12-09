@@ -343,13 +343,15 @@ CREATE INDEX IF NOT EXISTS idx_checkout_due_date
 
 
 def create_connection(db_path: str | Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn = sqlite3.connect(str(db_path), timeout=30.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
 def init_schema(conn: sqlite3.Connection) -> None:
+    # Keep API readers available while a repair or other write transaction commits.
+    conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
     inventory_entry_columns = {
         str(row["name"])
