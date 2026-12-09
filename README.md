@@ -115,6 +115,8 @@ npm run dev
 
 可用演示资产验证跨房间的部分选择：在 A105 勾选 `EQ-A105-001`，切换到 STK-101 后再从 5 台资产中勾选 `EQ-STK-101-001`、`EQ-STK-101-002`，已勾选数量应为 3。打开 A4 预览后可把首张标签位置设为第 4 格，预览应为一页；点击“浏览器打印 / 另存为 PDF”，在打印对话框选择 A4、100% 缩放并关闭浏览器页眉页脚，保存后检查 PDF 中 3 个标签的位置、文字和二维码。开发者可按 [`examples/asset_labels/README.md`](examples/asset_labels/README.md) 启动隔离的演示实例，并运行 `python scripts/smoke-asset-labels.py` 检查 PDF 页数、页面尺寸、二维码解码结果和对应资产详情。
 
+本轮实测结果和手机实机扫码限制见 [`docs/asset-label-validation.md`](docs/asset-label-validation.md)。
+
 ## 设备报修与维修记录
 
 ### 从资产详情提交报修
