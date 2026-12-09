@@ -30,7 +30,7 @@ const message = ref('')
 
 const discrepancies = computed(() => audit.value?.entries.filter((entry) => entry.status === 'not_found' || entry.status === 'unexpected') ?? [])
 const canComplete = computed(() => Boolean(audit.value && audit.value.status === 'in_progress' && audit.value.counts.pending === 0))
-const listFilters = [['in_progress', 'In progress'], ['completed', 'Completed'], ['all', 'All']] as const
+const listFilters = [['in_progress', '进行中'], ['completed', '已完成'], ['all', '全部']] as const
 
 async function loadList() {
   if (!props.live) return
@@ -38,7 +38,7 @@ async function loadList() {
   try {
     auditList.value = await roomAuditApi.list(listStatus.value)
   } catch (err) {
-    error.value = (err as Error).message || 'Could not load room audits.'
+    error.value = (err as Error).message || '无法加载房间盘点。'
   }
 }
 
@@ -48,7 +48,7 @@ async function loadRoomAssignments(roomId: number | null) {
   try {
     assignedAssets.value = await roomAuditApi.searchAssets('', false, roomId)
   } catch (err) {
-    error.value = (err as Error).message || 'Could not load the room’s assigned assets.'
+    error.value = (err as Error).message || '无法加载此房间内的资产。'
   }
 }
 
@@ -97,7 +97,7 @@ async function showAudit(id: number) {
     view.value = 'audit'
     clearSearch()
   } catch (err) {
-    error.value = (err as Error).message || 'Could not open this audit.'
+    error.value = (err as Error).message || '无法打开此盘点。'
   } finally {
     loading.value = false
   }
@@ -112,7 +112,7 @@ async function createAudit() {
     await showAudit(created.id)
     await loadList()
   } catch (err) {
-    error.value = (err as Error).message || 'Could not start the room audit.'
+    error.value = (err as Error).message || '无法开始房间盘点。'
   } finally {
     loading.value = false
   }
@@ -133,9 +133,9 @@ async function saveEntry(entry: RoomAuditEntry) {
   try {
     const updated = await roomAuditApi.updateEntry(audit.value.id, entry.id, { status, observation: draft.observation })
     applyUpdatedAudit(updated, entry.id)
-    message.value = `Saved ${entry.asset_id}.`
+    message.value = `已保存 ${entry.asset_id}。`
   } catch (err) {
-    error.value = (err as Error).message || 'Could not save this checklist item.'
+    error.value = (err as Error).message || '无法保存此盘点项。'
   } finally {
     savingEntryId.value = null
   }
@@ -151,10 +151,10 @@ async function runSearch(exact = false) {
   try {
     searchResults.value = await roomAuditApi.searchAssets(query, exact)
     if (exact && searchResults.value.length === 1) selectedAsset.value = searchResults.value[0]
-    if (!searchResults.value.length) message.value = exact ? `No asset has ID ${query}.` : 'No matching assets found.'
+    if (!searchResults.value.length) message.value = exact ? `未找到编号为 ${query} 的资产。` : '未找到匹配的资产。'
     else message.value = ''
   } catch (err) {
-    error.value = (err as Error).message || 'Could not search the asset catalog.'
+    error.value = (err as Error).message || '无法搜索资产目录。'
   } finally {
     loading.value = false
   }
@@ -176,9 +176,9 @@ async function addUnexpected(asset: CatalogAsset) {
     searchText.value = ''
     exactAssetId.value = ''
     unexpectedObservation.value = ''
-    message.value = `${asset.asset_id} recorded as unexpected. The catalog assignment was left unchanged.`
+    message.value = `已将 ${asset.asset_id} 记录为意外发现，资产目录中的分配信息未更改。`
   } catch (err) {
-    error.value = (err as Error).message || 'Could not add this unexpected asset.'
+    error.value = (err as Error).message || '无法记录此意外发现的资产。'
   } finally {
     addingUnexpected.value = false
   }
@@ -194,7 +194,7 @@ async function completeAudit() {
     listStatus.value = 'all'
     await loadList()
   } catch (err) {
-    error.value = (err as Error).message || 'Could not complete the audit.'
+    error.value = (err as Error).message || '无法完成盘点。'
   } finally {
     loading.value = false
   }
@@ -205,10 +205,10 @@ function assetAlreadyRecorded(assetId: string) {
 }
 
 function statusLabel(status: RoomAuditOutcome) {
-  if (status === 'found') return 'Found'
-  if (status === 'not_found') return 'Not found'
-  if (status === 'unexpected') return 'Unexpected'
-  return 'Pending'
+  if (status === 'found') return '已找到'
+  if (status === 'not_found') return '未找到'
+  if (status === 'unexpected') return '意外发现'
+  return '待盘点'
 }
 
 function dateLabel(value: string | null | undefined) {
@@ -227,44 +227,44 @@ function goBack() {
   <section class="panel room-audit">
     <div class="section-header">
       <div>
-        <h3>Room audit</h3>
-        <p class="muted-text">Check the assets assigned to a room and record discrepancies without changing the catalog.</p>
+        <h3>房间盘点</h3>
+        <p class="muted-text">核对房间内分配的资产并记录差异，不会更改资产目录。</p>
       </div>
-      <button v-if="view === 'audit'" class="btn btn-outline" type="button" data-testid="room-audit-back" @click="goBack">All audits</button>
+      <button v-if="view === 'audit'" class="btn btn-outline" type="button" data-testid="room-audit-back" @click="goBack">全部盘点</button>
     </div>
 
-    <p v-if="!live" class="audit-notice">Room audits need the live backend. Connect to the catalog to start or resume an audit.</p>
+    <p v-if="!live" class="audit-notice">房间盘点需要连接后端。请连接资产目录以开始或继续盘点。</p>
     <p v-if="error" class="audit-error" role="alert">{{ error }}</p>
     <p v-if="message" class="audit-message" role="status">{{ message }}</p>
 
     <template v-if="view === 'list' && live">
       <div class="audit-start">
-        <label class="audit-room-label" for="audit-room">Start or resume a room audit</label>
+        <label class="audit-room-label" for="audit-room">开始或继续房间盘点</label>
         <div class="audit-start-controls">
           <select id="audit-room" v-model.number="selectedRoomId" class="input-select" data-testid="room-audit-room">
-            <option :value="null">Choose a room</option>
+            <option :value="null">选择房间</option>
             <option v-for="room in rooms" :key="room.id" :value="room.id">{{ room.room_code }} · {{ room.room_name }}</option>
           </select>
           <button class="btn btn-primary" type="button" data-testid="create-room-audit" :disabled="!selectedRoomId || loading" @click="createAudit">
-            {{ loading ? 'Opening…' : 'Open audit' }}
+            {{ loading ? '正在打开…' : '开始盘点' }}
           </button>
         </div>
-        <p v-if="selectedRoomId" class="muted-text audit-assignment-count">{{ assignedAssets.length }} asset{{ assignedAssets.length === 1 ? '' : 's' }} currently assigned here. Opening an unfinished audit resumes its saved checklist.</p>
+        <p v-if="selectedRoomId" class="muted-text audit-assignment-count">当前房间已分配 {{ assignedAssets.length }} 项资产。打开未完成的盘点会继续已保存的清单。</p>
       </div>
 
-      <div class="audit-list-toolbar" role="group" aria-label="Filter room audits">
+      <div class="audit-list-toolbar" role="group" aria-label="筛选房间盘点">
         <button v-for="filter in listFilters" :key="filter[0]" class="btn btn-outline" :class="{ active: listStatus === filter[0] }" type="button" :aria-pressed="listStatus === filter[0]" @click="listStatus = filter[0]">{{ filter[1] }}</button>
       </div>
-      <p v-if="loading && !auditList.length" class="empty-tip">Loading audits…</p>
-      <p v-else-if="!auditList.length" class="empty-tip">No {{ listStatus === 'all' ? '' : listStatus.replace('_', ' ') + ' ' }}audits yet. Choose a room to begin.</p>
+      <p v-if="loading && !auditList.length" class="empty-tip">正在加载盘点记录…</p>
+      <p v-else-if="!auditList.length" class="empty-tip">暂无盘点记录，请选择房间开始。</p>
       <div v-else class="audit-list">
         <article v-for="item in auditList" :key="item.id" class="audit-list-item" :data-testid="`audit-row-${item.id}`">
           <div>
             <strong>{{ item.room_code }} · {{ item.room_name }}</strong>
-            <p class="muted-text">{{ item.counts.expected }} expected · {{ item.counts.found }} found · {{ item.counts.not_found }} missing · {{ item.counts.unexpected }} unexpected</p>
-            <p class="muted-text">{{ item.status === 'completed' ? 'Completed' : 'Updated' }} {{ dateLabel(item.completed_at ?? item.updated_at) }}</p>
+            <p class="muted-text">应盘点 {{ item.counts.expected }} 项 · 已找到 {{ item.counts.found }} 项 · 缺失 {{ item.counts.not_found }} 项 · 意外发现 {{ item.counts.unexpected }} 项</p>
+            <p class="muted-text">{{ item.status === 'completed' ? '完成时间' : '更新时间' }} {{ dateLabel(item.completed_at ?? item.updated_at) }}</p>
           </div>
-          <button class="btn btn-primary" type="button" :data-testid="`open-audit-${item.id}`" @click="showAudit(item.id)">{{ item.status === 'completed' ? 'View summary' : 'Resume audit' }}</button>
+          <button class="btn btn-primary" type="button" :data-testid="`open-audit-${item.id}`" @click="showAudit(item.id)">{{ item.status === 'completed' ? '查看摘要' : '继续盘点' }}</button>
         </article>
       </div>
     </template>
@@ -272,96 +272,96 @@ function goBack() {
     <template v-else-if="view === 'audit' && audit">
       <div class="audit-heading">
         <div>
-          <div class="audit-kicker">{{ audit.status === 'completed' ? 'Completed room audit' : 'Room checklist' }}</div>
+          <div class="audit-kicker">{{ audit.status === 'completed' ? '已完成的房间盘点' : '房间盘点清单' }}</div>
           <h4>{{ audit.room_code }} · {{ audit.room_name }}</h4>
-          <p class="muted-text">{{ audit.status === 'completed' ? `Completed ${dateLabel(audit.completed_at)}` : `Saved progress · updated ${dateLabel(audit.updated_at)}` }}</p>
+          <p class="muted-text">{{ audit.status === 'completed' ? `完成时间 ${dateLabel(audit.completed_at)}` : `进度已保存 · 更新时间 ${dateLabel(audit.updated_at)}` }}</p>
         </div>
-        <a v-if="audit.status === 'completed'" class="btn btn-primary" :href="roomAuditApi.exportUrl(audit.id)" :download="`room-audit-${audit.room_code}.csv`" data-testid="export-room-audit">Download discrepancy CSV</a>
+        <a v-if="audit.status === 'completed'" class="btn btn-primary" :href="roomAuditApi.exportUrl(audit.id)" :download="`room-audit-${audit.room_code}.csv`" data-testid="export-room-audit">下载差异 CSV</a>
       </div>
 
-      <div class="audit-counts" aria-label="Audit progress">
-        <div><strong>{{ audit.counts.found }}</strong><span>Found</span></div>
-        <div><strong>{{ audit.counts.not_found }}</strong><span>Missing</span></div>
-        <div><strong>{{ audit.counts.pending }}</strong><span>Pending</span></div>
-        <div><strong>{{ audit.counts.unexpected }}</strong><span>Unexpected</span></div>
+      <div class="audit-counts" aria-label="盘点进度">
+        <div><strong>{{ audit.counts.found }}</strong><span>已找到</span></div>
+        <div><strong>{{ audit.counts.not_found }}</strong><span>缺失</span></div>
+        <div><strong>{{ audit.counts.pending }}</strong><span>待盘点</span></div>
+        <div><strong>{{ audit.counts.unexpected }}</strong><span>意外发现</span></div>
       </div>
 
       <template v-if="audit.status === 'in_progress'">
         <div class="audit-section-heading">
-          <div><h5>Expected assets</h5><p class="muted-text">Mark each assigned asset as Found or Not found. Save after adding an observation.</p></div>
+          <div><h5>应盘点资产</h5><p class="muted-text">将每项已分配资产标记为已找到或未找到，填写备注后保存。</p></div>
         </div>
-        <div v-if="!audit.entries.some((entry) => entry.expected_room_id === audit?.room_id)" class="empty-tip">No assets are currently assigned to this room.</div>
+        <div v-if="!audit.entries.some((entry) => entry.expected_room_id === audit?.room_id)" class="empty-tip">当前房间未分配资产。</div>
         <div class="audit-entry-list">
           <article v-for="entry in audit.entries.filter((item) => item.expected_room_id === audit?.room_id)" :key="entry.id" class="audit-entry" :data-testid="`audit-entry-${entry.asset_id}`">
             <div class="audit-entry-title">
               <div><strong>{{ entry.asset.name }}</strong><span class="audit-id">{{ entry.asset_id }} · {{ entry.asset.asset_type }}<template v-if="entry.asset.serial_number"> · SN {{ entry.asset.serial_number }}</template></span></div>
               <span class="audit-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             </div>
-            <div class="audit-entry-actions" role="group" :aria-label="`Record ${entry.asset_id} status`">
-              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'found' }" type="button" :aria-pressed="draftFor(entry).status === 'found'" :data-testid="`mark-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'found' }">Found</button>
-              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'not_found' }" type="button" :aria-pressed="draftFor(entry).status === 'not_found'" :data-testid="`mark-not-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'not_found' }">Not found</button>
+            <div class="audit-entry-actions" role="group" :aria-label="`记录 ${entry.asset_id} 的盘点结果`">
+              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'found' }" type="button" :aria-pressed="draftFor(entry).status === 'found'" :data-testid="`mark-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'found' }">已找到</button>
+              <button class="btn btn-outline" :class="{ active: draftFor(entry).status === 'not_found' }" type="button" :aria-pressed="draftFor(entry).status === 'not_found'" :data-testid="`mark-not-found-${entry.asset_id}`" @click="drafts[entry.id] = { ...draftFor(entry), status: 'not_found' }">未找到</button>
             </div>
-            <label class="audit-observation-label" :for="`observation-${entry.id}`">Observation <span>(optional)</span></label>
-            <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="audit-observation" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="Brief note, condition, or where it was found"></textarea>
+            <label class="audit-observation-label" :for="`observation-${entry.id}`">备注 <span>（选填）</span></label>
+            <textarea :id="`observation-${entry.id}`" v-model="drafts[entry.id].observation" class="audit-observation" rows="2" maxlength="500" :data-testid="`observation-${entry.asset_id}`" placeholder="简要记录资产状况或发现位置"></textarea>
             <div class="audit-entry-footer">
-              <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">View catalog asset</a>
-              <button class="btn btn-outline" type="button" @click="printCatalogAsset(entry.asset)">Print label</button>
-              <button class="btn btn-primary" type="button" :disabled="savingEntryId === entry.id || !draftFor(entry).status" :data-testid="`save-entry-${entry.asset_id}`" @click="saveEntry(entry)">{{ savingEntryId === entry.id ? 'Saving…' : 'Save item' }}</button>
+              <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer">查看资产详情</a>
+              <button class="btn btn-outline" type="button" @click="printCatalogAsset(entry.asset)">打印标签</button>
+              <button class="btn btn-primary" type="button" :disabled="savingEntryId === entry.id || !draftFor(entry).status" :data-testid="`save-entry-${entry.asset_id}`" @click="saveEntry(entry)">{{ savingEntryId === entry.id ? '正在保存…' : '保存盘点项' }}</button>
             </div>
           </article>
         </div>
 
         <section class="audit-unexpected">
-          <div><h5>Record an unexpected asset</h5><p class="muted-text">Search the catalog or enter an exact asset ID. This records the finding and keeps its assignment unchanged.</p></div>
+          <div><h5>记录意外发现的资产</h5><p class="muted-text">搜索资产目录或输入准确的资产编号。记录发现情况不会更改资产分配信息。</p></div>
           <form class="audit-search-row" @submit.prevent="runSearch(false)">
-            <input v-model="searchText" class="input-text" type="search" placeholder="Search name, asset ID, or serial" aria-label="Search catalog assets" data-testid="asset-search-input">
-            <button class="btn btn-outline" type="submit" data-testid="search-assets">Search</button>
+            <input v-model="searchText" class="input-text" type="search" placeholder="搜索名称、资产编号或序列号" aria-label="搜索资产目录" data-testid="asset-search-input">
+            <button class="btn btn-outline" type="submit" data-testid="search-assets">搜索</button>
           </form>
           <form class="audit-search-row audit-id-search" @submit.prevent="runSearch(true)">
-            <input v-model="exactAssetId" class="input-text" type="text" placeholder="Exact asset ID" aria-label="Exact asset ID" data-testid="asset-id-input">
-            <button class="btn btn-outline" type="submit" data-testid="lookup-asset-id">Look up ID</button>
+            <input v-model="exactAssetId" class="input-text" type="text" placeholder="准确的资产编号" aria-label="准确的资产编号" data-testid="asset-id-input">
+            <button class="btn btn-outline" type="submit" data-testid="lookup-asset-id">查询编号</button>
           </form>
-          <label class="audit-observation-label audit-unexpected-observation-label" for="unexpected-observation">Observation <span>(optional)</span></label>
-          <textarea id="unexpected-observation" v-model="unexpectedObservation" class="audit-observation" rows="2" maxlength="500" data-testid="unexpected-observation" placeholder="Where was this item found? Add a brief note"></textarea>
+          <label class="audit-observation-label audit-unexpected-observation-label" for="unexpected-observation">备注 <span>（选填）</span></label>
+          <textarea id="unexpected-observation" v-model="unexpectedObservation" class="audit-observation" rows="2" maxlength="500" data-testid="unexpected-observation" placeholder="记录发现位置或简要说明"></textarea>
           <div v-if="searchResults.length" class="asset-search-results" data-testid="asset-search-results">
             <article v-for="asset in searchResults" :key="asset.asset_id" class="asset-search-result" :class="{ selected: selectedAsset?.asset_id === asset.asset_id }">
               <button class="asset-result-select" type="button" :data-testid="`select-asset-${asset.asset_id}`" @click="selectedAsset = asset">
                 <strong>{{ asset.asset_id }} · {{ asset.name }}</strong>
                 <span>{{ asset.asset_type }}<template v-if="asset.serial_number"> · SN {{ asset.serial_number }}</template></span>
-                <span>{{ asset.assigned_room_code ? `Assigned to ${asset.assigned_room_code} · ${asset.assigned_room_name}` : 'Unassigned' }}</span>
+                <span>{{ asset.assigned_room_code ? `已分配至 ${asset.assigned_room_code} · ${asset.assigned_room_name}` : '未分配' }}</span>
                 <span class="asset-loan-status" :class="`loan-${asset.due_status || asset.availability || 'available'}`">
-                  {{ asset.due_status === 'overdue' ? 'Overdue' : asset.availability === 'checked_out' ? 'Checked out' : 'Available' }}
-                  <template v-if="asset.current_holder"> · {{ asset.current_holder }} · due {{ asset.checkout_due_date }}</template>
+                  {{ asset.due_status === 'overdue' ? '已逾期' : asset.availability === 'checked_out' ? '已借出' : '可用' }}
+                  <template v-if="asset.current_holder"> · {{ asset.current_holder }} · 应归还日期 {{ asset.checkout_due_date }}</template>
                 </span>
               </button>
               <div class="asset-result-actions">
-                <button class="btn btn-outline" type="button" :data-testid="`print-label-${asset.asset_id}`" @click="printCatalogAsset(asset)">Print label</button>
-                <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? 'Already on checklist' : 'Record unexpected' }}</button>
-                <button class="btn btn-outline" type="button" :data-testid="`locate-asset-${asset.asset_id}`" @click="emit('locate-asset', asset.asset_id)">Find on floor plan</button>
+                <button class="btn btn-outline" type="button" :data-testid="`print-label-${asset.asset_id}`" @click="printCatalogAsset(asset)">打印标签</button>
+                <button class="btn btn-outline" type="button" :disabled="assetAlreadyRecorded(asset.asset_id) || addingUnexpected" :data-testid="`add-unexpected-${asset.asset_id}`" @click="addUnexpected(asset)">{{ assetAlreadyRecorded(asset.asset_id) ? '已在盘点清单中' : '记录意外发现' }}</button>
+                <button class="btn btn-outline" type="button" :data-testid="`locate-asset-${asset.asset_id}`" @click="emit('locate-asset', asset.asset_id)">在平面图中定位</button>
               </div>
             </article>
           </div>
-          <p v-if="selectedAsset && assetAlreadyRecorded(selectedAsset.asset_id)" class="muted-text">{{ selectedAsset.asset_id }} is already on this checklist.</p>
+          <p v-if="selectedAsset && assetAlreadyRecorded(selectedAsset.asset_id)" class="muted-text">{{ selectedAsset.asset_id }} 已在此盘点清单中。</p>
         </section>
 
         <div class="audit-complete-bar">
-          <p v-if="audit.counts.pending" class="muted-text">Save all {{ audit.counts.pending }} remaining expected item{{ audit.counts.pending === 1 ? '' : 's' }} before completing.</p>
-          <button class="btn btn-primary" type="button" data-testid="complete-room-audit" :disabled="!canComplete || loading" @click="completeAudit">Complete audit</button>
+          <p v-if="audit.counts.pending" class="muted-text">完成盘点前，请先保存剩余 {{ audit.counts.pending }} 项应盘点资产。</p>
+          <button class="btn btn-primary" type="button" data-testid="complete-room-audit" :disabled="!canComplete || loading" @click="completeAudit">完成盘点</button>
         </div>
       </template>
 
       <template v-else>
-        <div class="audit-summary-heading"><h5>Discrepancies</h5><p class="muted-text">The catalog remains unchanged. Use each asset link to review its catalog record.</p></div>
-        <p v-if="!discrepancies.length" class="empty-tip">No discrepancies recorded for this room.</p>
+        <div class="audit-summary-heading"><h5>盘点差异</h5><p class="muted-text">资产目录未更改。点击资产链接可查看目录记录。</p></div>
+        <p v-if="!discrepancies.length" class="empty-tip">此房间没有记录盘点差异。</p>
         <div v-else class="audit-discrepancies">
           <article v-for="entry in discrepancies" :key="entry.id" class="audit-discrepancy" :data-testid="`discrepancy-${entry.asset_id}`">
             <span class="audit-status" :class="`status-${entry.status}`">{{ statusLabel(entry.status) }}</span>
             <div><strong>{{ entry.asset.name }}</strong><span class="audit-id">{{ entry.asset_id }} · {{ entry.asset.asset_type }}</span><p v-if="entry.observation" class="audit-observation-text">{{ entry.observation }}</p></div>
-            <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer" :data-testid="`asset-details-${entry.asset_id}`">Asset details</a>
-            <button class="btn btn-outline btn-xs" type="button" @click="printCatalogAsset(entry.asset)">Print label</button>
+            <a :href="roomAuditApi.assetUrl(entry.asset_id)" target="_blank" rel="noreferrer" :data-testid="`asset-details-${entry.asset_id}`">资产详情</a>
+            <button class="btn btn-outline btn-xs" type="button" @click="printCatalogAsset(entry.asset)">打印标签</button>
           </article>
         </div>
-        <div class="audit-summary-totals"><strong>{{ audit.counts.not_found }} missing</strong><strong>{{ audit.counts.unexpected }} unexpected</strong><span>{{ audit.counts.found }} found</span></div>
+        <div class="audit-summary-totals"><strong>{{ audit.counts.not_found }} 项缺失</strong><strong>{{ audit.counts.unexpected }} 项意外发现</strong><span>{{ audit.counts.found }} 项已找到</span></div>
       </template>
     </template>
   </section>

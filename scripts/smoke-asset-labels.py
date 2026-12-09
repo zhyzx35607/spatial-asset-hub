@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export equipment label PDFs, decode their QR codes, and open each asset detail."""
+"""导出设备标签 PDF，解码二维码并打开对应资产详情。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,18 @@ class DecodedQr:
     text: str
     center_x_mm: float
     center_y_mm: float
+
+
+class ChineseHelpFormatter(argparse.HelpFormatter):
+    def _format_usage(self, usage, actions, groups, prefix):
+        if prefix is None:
+            prefix = "用法："
+        return super()._format_usage(usage, actions, groups, prefix)
+
+    def start_section(self, heading: str) -> None:
+        if heading == "options":
+            heading = "选项"
+        super().start_section(heading)
 
 
 def request_json(
@@ -262,6 +274,8 @@ def verify_asset_detail(
     escaped_asset_id = html.escape(asset_id)
     if f"<h1>{escaped_name}</h1>" not in page or f"<dd>{escaped_asset_id}</dd>" not in page:
         raise AssertionError(f"Application detail page did not open the intended asset for {page_url}.")
+    if 'id="repair-request-form"' not in page or "提交报修" not in page:
+        raise AssertionError(f"Application detail page did not expose the existing repair form for {page_url}.")
 
     record = request_json(
         f"{api_url}/api/assets/{quote(asset_id, safe='')}", opener=api_opener
@@ -432,14 +446,31 @@ def stop_local_app(process: subprocess.Popen[bytes]) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=ChineseHelpFormatter, add_help=False
+    )
+    parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
     parser.add_argument(
         "--api-url",
-        help="Use a running API (set SPATIAL_HUB_SMOKE_USERNAME and SPATIAL_HUB_SMOKE_PASSWORD)",
+        metavar="接口地址",
+        help="使用已运行的接口（需设置 SPATIAL_HUB_SMOKE_USERNAME 和 SPATIAL_HUB_SMOKE_PASSWORD）",
     )
-    parser.add_argument("--application-base-url", help="Public URL encoded in QR labels")
-    parser.add_argument("--asset-ids", help="Comma-separated equipment IDs in label order")
-    parser.add_argument("--output", type=Path, help="Keep the exported A4 PDF at this path")
+    parser.add_argument(
+        "--application-base-url",
+        metavar="应用地址",
+        help="二维码中写入的手机可访问应用地址",
+    )
+    parser.add_argument(
+        "--asset-ids",
+        metavar="资产编号列表",
+        help="按标签顺序排列、以逗号分隔的资产编号",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        metavar="PDF路径",
+        help="将导出的 A4 PDF 保存在此路径",
+    )
     args = parser.parse_args()
     selection = json.loads(EXAMPLE_SELECTION.read_text(encoding="utf-8"))
 
