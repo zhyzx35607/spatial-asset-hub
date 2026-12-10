@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const [appUrl, outputArg] = process.argv.slice(2);
@@ -13,6 +15,8 @@ if (!appUrl || !outputArg || !username || !password) {
 }
 
 const outputPath = resolve(outputArg);
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const assetIds = ['EQ-A105-001', 'EQ-STK-101-001', 'EQ-STK-101-002'];
 await mkdir(dirname(outputPath), { recursive: true });
 const launchOptions = process.env.SMOKE_CHROMIUM
   ? { executablePath: process.env.SMOKE_CHROMIUM, args: ['--no-sandbox'] }
@@ -68,7 +72,50 @@ try {
   await download.saveAs(outputPath);
   const pdf = await readFile(outputPath);
   assert.ok(pdf.subarray(0, 5).equals(Buffer.from('%PDF-')), '下载内容不是有效 PDF');
-  console.log(`PASS：从真实资产列表选择 3 台设备并下载标签 PDF：${outputPath}`);
+
+  const verifier = spawnSync(
+    process.env.PYTHON ?? 'python3',
+    [
+      'scripts/smoke-asset-labels.py',
+      '--api-url',
+      appUrl,
+      '--application-base-url',
+      appUrl,
+      '--asset-ids',
+      assetIds.join(','),
+      '--verify-pdf',
+      outputPath,
+    ],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: process.env,
+    },
+  );
+  if (verifier.error) throw verifier.error;
+  assert.equal(
+    verifier.status,
+    0,
+    `标签二维码解码或资产详情检查失败：\n${verifier.stdout}\n${verifier.stderr}`,
+  );
+  const verifiedLabelsLine = verifier.stdout
+    .split(/\r?\n/)
+    .find((line) => line.startsWith('VERIFIED_ASSET_LABELS_JSON='));
+  assert.ok(verifiedLabelsLine, '二维码验证器没有返回已解码的标签地址');
+  const verifiedLabels = JSON.parse(verifiedLabelsLine.slice('VERIFIED_ASSET_LABELS_JSON='.length));
+  assert.deepEqual(
+    verifiedLabels.map(({ asset_id }) => asset_id),
+    assetIds,
+    '解码的二维码没有匹配所选资产顺序',
+  );
+
+  for (const label of verifiedLabels) {
+    await page.goto(label.asset_url, { waitUntil: 'domcontentloaded' });
+    assert.equal(await page.locator('h1').first().textContent(), label.name);
+    assert.ok((await page.locator('dd').allTextContents()).includes(label.asset_id));
+  }
+
+  console.log(`PASS：下载 PDF 并解码其 3 个二维码，在真实应用中打开对应资产详情：${outputPath}`);
 } finally {
   await browser.close();
 }

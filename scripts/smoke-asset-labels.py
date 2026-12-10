@@ -284,6 +284,54 @@ def verify_asset_detail(
         raise AssertionError(f"QR opened the wrong catalog record for {page_url}.")
 
 
+def verify_downloaded_pdf(
+    args: argparse.Namespace,
+    api_url: str,
+    username: str,
+    password: str,
+) -> int:
+    app_base_url = (args.application_base_url or api_url).rstrip("/")
+    asset_ids = [asset_id.strip() for asset_id in args.asset_ids.split(",") if asset_id.strip()]
+    if not asset_ids or len(asset_ids) != len(set(asset_ids)):
+        raise ValueError("Provide a non-empty list of unique equipment IDs.")
+    if not args.verify_pdf.is_file():
+        raise FileNotFoundError(f"Downloaded label PDF does not exist: {args.verify_pdf}")
+
+    if request_json(f"{api_url}/api/health").get("status") != "ok":
+        raise AssertionError(f"Asset API is not healthy: {api_url}")
+    api_opener = login_opener(api_url, username, password)
+    app_opener = api_opener if app_base_url == api_url else login_opener(app_base_url, username, password)
+    catalog = request_json(f"{api_url}/api/assets", opener=api_opener)
+    by_id = {str(asset["asset_id"]): asset for asset in catalog}
+    missing = [asset_id for asset_id in asset_ids if asset_id not in by_id]
+    if missing:
+        raise AssertionError(f"Example equipment is missing from the live catalog: {missing}")
+
+    labels = [
+        {
+            "asset_id": asset_id,
+            "name": by_id[asset_id]["name"],
+            "asset_url": application_asset_url(app_base_url, asset_id),
+        }
+        for asset_id in asset_ids
+    ]
+    decoded_pages, page_sizes, page_text = decode_pdf(args.verify_pdf.read_bytes())
+    if len(decoded_pages) != 1:
+        raise AssertionError(f"Downloaded A4 label PDF has {len(decoded_pages)} pages, expected 1.")
+    assert_page_sizes(page_sizes, (210, 297), "downloaded A4 label")
+    assert_decoded_order(decoded_pages, labels, "downloaded A4 label")
+    assert_pdf_text(page_text, labels, "downloaded A4 label")
+    for label in labels:
+        verify_asset_detail(api_url, label, api_opener, app_opener)
+
+    print("VERIFIED_ASSET_LABELS_JSON=" + json.dumps(labels, ensure_ascii=False))
+    print(
+        "PASS: decoded the frontend-downloaded A4 PDF and opened the matching "
+        f"asset details for {', '.join(asset_ids)}."
+    )
+    return 0
+
+
 def run_smoke(
     args: argparse.Namespace,
     selection: dict[str, Any],
@@ -471,8 +519,32 @@ def main() -> int:
         metavar="PDF路径",
         help="将导出的 A4 PDF 保存在此路径",
     )
+    parser.add_argument(
+        "--verify-pdf",
+        type=Path,
+        metavar="PDF路径",
+        help="解码已运行应用下载的 A4 PDF 并打开对应资产详情",
+    )
     args = parser.parse_args()
     selection = json.loads(EXAMPLE_SELECTION.read_text(encoding="utf-8"))
+
+    if args.verify_pdf:
+        if not args.api_url:
+            raise ValueError("--verify-pdf requires --api-url for the running application.")
+        if not args.asset_ids:
+            raise ValueError("--verify-pdf requires --asset-ids for the selected labels.")
+        username = os.getenv("SPATIAL_HUB_SMOKE_USERNAME", "")
+        password = os.getenv("SPATIAL_HUB_SMOKE_PASSWORD", "")
+        if not username or not password:
+            raise ValueError(
+                "Set SPATIAL_HUB_SMOKE_USERNAME and SPATIAL_HUB_SMOKE_PASSWORD for the running API."
+            )
+        return verify_downloaded_pdf(
+            args,
+            args.api_url.rstrip("/"),
+            username,
+            password,
+        )
 
     if args.api_url:
         username = os.getenv("SPATIAL_HUB_SMOKE_USERNAME", "")
