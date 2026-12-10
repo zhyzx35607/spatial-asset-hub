@@ -363,6 +363,27 @@ def verify(output_dir: Path) -> dict:
                         screenshots.append(screenshot)
                         detail_page.close()
                     checks.append("逐台打开三台设备详情，核对搬迁时间、原房间及目标房间记录")
+
+                    page.get_by_test_id("room-inventory-tab").click()
+                    stocktake = page.locator(".room-inventory")
+                    stocktake.get_by_test_id("inventory-room").select_option(
+                        value=str(target_room["id"])
+                    )
+                    stocktake.get_by_test_id("create-room-inventory").click()
+                    expect(stocktake.locator(".inventory-heading h4")).to_contain_text(
+                        f"{target_room['room_code']} · {target_room['room_name']}"
+                    )
+                    expect(stocktake.locator(".inventory-counts")).to_contain_text("3")
+                    for asset_id in asset_ids:
+                        entry = stocktake.get_by_test_id(f"inventory-entry-{asset_id}")
+                        expect(entry).to_be_visible()
+                        expect(entry.locator(".inventory-expected-location")).to_have_text(
+                            f"应在：{target_room['room_code']} · {target_room['room_name']}"
+                        )
+                    screenshot = "05-target-room-stocktake-updated.png"
+                    page.screenshot(path=str(output_dir / screenshot), full_page=True)
+                    screenshots.append(screenshot)
+                    checks.append("从房间盘点页面新建目标房间盘点，核对新快照包含三台设备及更新后的房间位置")
                     context.close()
             finally:
                 browser.close()

@@ -130,6 +130,13 @@ python3 scripts/smoke_asset_movements_ui.py --help
 
 默认验收输出位于 `artifacts/asset-movements-ui`，可用 `--output-dir` 指定其他目录；如系统已安装 Chromium，也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定其可执行文件。验收脚本在 `.tmp` 下创建并清理隔离数据库，结束时会关闭应用进程。
 
+API 测试使用隔离数据库，覆盖管理员批量移动、移动后房间归属与位置历史查询，以及非管理员权限和过期来源清单冲突：
+
+```bash
+cd backend
+python -m pytest -q tests/test_asset_movements.py
+```
+
 ## 按房间开展资产盘点
 
 管理员可从空间筛选或盘点页面选择房间并创建盘点。创建时会把当时属于该房间的资产资料保存为本次预期清单；之后资产目录发生调整，不会改变这份清单。打开未完成的记录即可继续上次进度。
