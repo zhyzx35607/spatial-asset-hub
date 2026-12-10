@@ -1,0 +1,94 @@
+{
+  "verified_at": "2026-12-10T22:35:16.342473+00:00",
+  "application": "FastAPI with production-built Vue frontend",
+  "source_room": {
+    "room_code": "SMK-DA9D8D-A",
+    "room_name": "搬迁验收来源房间 DA9D8D",
+    "id": 37
+  },
+  "target_room": {
+    "room_code": "SMK-DA9D8D-B",
+    "room_name": "搬迁验收目标房间 DA9D8D",
+    "id": 38
+  },
+  "asset_ids": [
+    "SMK-DA9D8D-EQ-001",
+    "SMK-DA9D8D-EQ-002",
+    "SMK-DA9D8D-EQ-003"
+  ],
+  "movement": {
+    "moved_at": "2026-12-10T22:34:45+00:00",
+    "assets": [
+      "SMK-DA9D8D-EQ-001",
+      "SMK-DA9D8D-EQ-002",
+      "SMK-DA9D8D-EQ-003"
+    ]
+  },
+  "checks": [
+    "通过应用接口创建两个独立验收房间，并在临时验收数据库创建三台示例设备",
+    "从房间清单选择来源房间，并确认三台指定设备均在清单中",
+    "确认页显示来源、目标房间和全部三台设备的名称、编号与状态",
+    "从清单确认批量移动，应用返回统一搬迁时间且来源清单立即变为空",
+    "切换到目标房间后，搬迁设备立即出现在新房间的实时清单及汇总中",
+    "逐台打开三台设备详情，核对搬迁时间、原房间及目标房间记录",
+    "从房间盘点页面新建目标房间盘点，核对新快照包含三台设备及更新后的房间位置"
+  ],
+  "api_responses": [
+    {
+      "method": "GET",
+      "path": "/api/rooms/1/inventory",
+      "status": 200,
+      "total": 0,
+      "asset_ids": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/37/inventory",
+      "status": 200,
+      "total": 3,
+      "asset_ids": [
+        "SMK-DA9D8D-EQ-001",
+        "SMK-DA9D8D-EQ-002",
+        "SMK-DA9D8D-EQ-003"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/asset-movements",
+      "status": 200,
+      "asset_ids": [
+        "SMK-DA9D8D-EQ-001",
+        "SMK-DA9D8D-EQ-002",
+        "SMK-DA9D8D-EQ-003"
+      ],
+      "moved_at": "2026-12-10T22:34:45+00:00"
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/37/inventory",
+      "status": 200,
+      "total": 0,
+      "asset_ids": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/rooms/38/inventory",
+      "status": 200,
+      "total": 3,
+      "asset_ids": [
+        "SMK-DA9D8D-EQ-001",
+        "SMK-DA9D8D-EQ-002",
+        "SMK-DA9D8D-EQ-003"
+      ]
+    }
+  ],
+  "screenshots": [
+    "01-source-room-inventory.png",
+    "02-move-confirmation.png",
+    "03-target-room-inventory-updated.png",
+    "04-asset-detail-01.png",
+    "04-asset-detail-02.png",
+    "04-asset-detail-03.png",
+    "05-target-room-stocktake-updated.png"
+  ]
+}

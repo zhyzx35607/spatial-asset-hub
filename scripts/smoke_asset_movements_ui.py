@@ -370,8 +370,29 @@ def verify(output_dir: Path) -> dict:
                         value=str(target_room["id"])
                     )
                     stocktake.get_by_test_id("create-room-inventory").click()
-                    expect(stocktake.locator(".inventory-heading h4")).to_contain_text(
+                    target_label = (
                         f"{target_room['room_code']} · {target_room['room_name']}"
+                    )
+                    stocktake_view = page.wait_for_function(
+                        """label => {
+                            const heading = document.querySelector('.inventory-heading h4');
+                            if (heading?.textContent?.includes(label)) return 'detail';
+                            return Array.from(document.querySelectorAll('.inventory-list-item'))
+                                .some(row => row.textContent?.includes(label)) ? 'list' : false;
+                        }""",
+                        arg=target_label,
+                    )
+                    if stocktake_view == "list":
+                        inventory_row = stocktake.locator(".inventory-list-item").filter(
+                            has_text=target_label
+                        )
+                        expect(inventory_row).to_contain_text("应盘 3 项")
+                        inventory_row.get_by_role(
+                            "button", name="继续盘点", exact=True
+                        ).click()
+                        checks.append("从盘点列表继续打开新建的目标房间盘点记录")
+                    expect(stocktake.locator(".inventory-heading h4")).to_contain_text(
+                        target_label
                     )
                     expect(stocktake.locator(".inventory-counts")).to_contain_text("3")
                     for asset_id in asset_ids:
