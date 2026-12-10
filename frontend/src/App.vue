@@ -777,6 +777,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :rooms="rooms"
         :floors="floors"
         :initial-room-id="roomAssetsInitialRoomId"
+        @print-labels="handlePrintSelectedLabels"
       />
 
       <RoomFloorplanMap

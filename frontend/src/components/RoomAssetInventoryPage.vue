@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
 import type { RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
+import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, Room } from '../types/spatial'
 
 const props = defineProps<{
@@ -9,6 +10,10 @@ const props = defineProps<{
   rooms: Room[]
   floors: Floor[]
   initialRoomId?: number | null
+}>()
+
+const emit = defineEmits<{
+  (event: 'print-labels', assets: CatalogAsset[]): void
 }>()
 
 const statuses: Array<{ value: RoomAssetStatus; label: string }> = [
@@ -35,12 +40,16 @@ const maintenanceLabels: Record<string, string> = {
 const selectedRoomId = ref<number | null>(null)
 const statusFilter = ref<RoomAssetStatus>('all')
 const inventory = ref<RoomInventoryView | null>(null)
+const selectedLabelAssets = ref<CatalogAsset[]>([])
 const loading = ref(false)
 const error = ref('')
 let requestVersion = 0
 
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
 const selectedRoomFloor = computed(() => props.floors.find((floor) => floor.id === selectedRoom.value?.floor_id) ?? null)
+const selectedAssetIds = computed(() => selectedLabelAssets.value.map((asset) => asset.asset_id))
+const allVisibleSelected = computed(() => Boolean(inventory.value?.assets.length)
+  && inventory.value!.assets.every((asset) => selectedAssetIds.value.includes(asset.asset_id)))
 
 watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]) => {
   if (initialRoomId && rooms.some((room) => room.id === initialRoomId)) {
@@ -90,6 +99,46 @@ function checkoutLabel(asset: RoomInventoryAsset) {
 function dateLabel(value: string | null) {
   return value ? value.slice(0, 10) : '—'
 }
+
+function toCatalogAsset(asset: RoomInventoryAsset): CatalogAsset {
+  return {
+    asset_id: asset.asset_id,
+    name: asset.name,
+    asset_type: asset.asset_type,
+    serial_number: asset.serial_number,
+    assigned_room_id: asset.assigned_room_id,
+    assigned_room_code: asset.assigned_room_code,
+    assigned_room_name: asset.assigned_room_name,
+    availability: asset.due_status === 'overdue' || asset.due_status === 'upcoming'
+      ? asset.due_status
+      : asset.availability,
+    current_holder: asset.borrower || asset.current_holder,
+    checkout_due_date: asset.checkout_due_date,
+    due_status: asset.due_status === 'none' ? null : asset.due_status,
+  }
+}
+
+function toggleSelectedAsset(asset: RoomInventoryAsset) {
+  const selected = selectedLabelAssets.value.slice()
+  const index = selected.findIndex((item) => item.asset_id === asset.asset_id)
+  if (index >= 0) selected.splice(index, 1)
+  else selected.push(toCatalogAsset(asset))
+  selectedLabelAssets.value = selected
+}
+
+function toggleVisibleAssets() {
+  if (!inventory.value) return
+  const visibleIds = new Set(inventory.value.assets.map((asset) => asset.asset_id))
+  if (allVisibleSelected.value) {
+    selectedLabelAssets.value = selectedLabelAssets.value.filter((asset) => !visibleIds.has(asset.asset_id))
+    return
+  }
+  const selectedIds = new Set(selectedLabelAssets.value.map((asset) => asset.asset_id))
+  selectedLabelAssets.value = [
+    ...selectedLabelAssets.value,
+    ...inventory.value.assets.filter((asset) => !selectedIds.has(asset.asset_id)).map(toCatalogAsset),
+  ]
+}
 </script>
 
 <template>
@@ -138,9 +187,17 @@ function dateLabel(value: string | null) {
           {{ status.label }}
         </button>
       </div>
-      <button v-if="live" type="button" class="refresh-button" :disabled="loading" @click="loadInventory">
-        {{ loading ? '正在刷新…' : '刷新清单' }}
-      </button>
+      <div class="inventory-actions">
+        <span class="selection-count">已勾选 {{ selectedLabelAssets.length }} 台</span>
+        <button type="button" class="refresh-button" :disabled="!inventory?.assets.length" @click="toggleVisibleAssets">
+          {{ allVisibleSelected ? '取消当前结果' : '全选当前结果' }}
+        </button>
+        <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空勾选</button>
+        <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
+        <button v-if="live" type="button" class="refresh-button" :disabled="loading" @click="loadInventory">
+          {{ loading ? '正在刷新…' : '刷新清单' }}
+        </button>
+      </div>
     </div>
 
     <p v-if="error" class="state-message error-message" role="alert">{{ error }}</p>
@@ -153,6 +210,7 @@ function dateLabel(value: string | null) {
       <table class="asset-table">
         <thead>
           <tr>
+            <th><span class="sr-only">勾选打印标签</span></th>
             <th>设备</th>
             <th>借用情况</th>
             <th>维护状态</th>
@@ -162,6 +220,14 @@ function dateLabel(value: string | null) {
         </thead>
         <tbody>
           <tr v-for="asset in inventory.assets" :key="asset.asset_id">
+            <td>
+              <input
+                type="checkbox"
+                :checked="selectedAssetIds.includes(asset.asset_id)"
+                :aria-label="`勾选 ${asset.asset_id} 打印标签`"
+                @change="toggleSelectedAsset(asset)"
+              >
+            </td>
             <td>
               <strong class="asset-name">{{ asset.name }}</strong>
               <span class="asset-number">{{ asset.asset_id }}</span>
@@ -204,11 +270,15 @@ h2 { margin: 0; font-size: 22px; }
 .summary-card.total { background: #f3f8f5; }
 .summary-card.warning strong { color: #a45c25; }
 .inventory-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.inventory-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.selection-count { color: #71827a; font-size: 12px; white-space: nowrap; }
 .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
 .filter-button, .refresh-button { min-height: 34px; padding: 0 12px; border: 1px solid #dce6e0; border-radius: 18px; background: #fff; color: #5c7067; font: inherit; font-size: 12px; cursor: pointer; }
 .filter-button.active { border-color: #3b7960; background: #eaf4ee; color: #2c644b; font-weight: 700; }
 .refresh-button { border-radius: 7px; white-space: nowrap; }
 .refresh-button:disabled { opacity: .55; cursor: wait; }
+.print-button { min-height: 34px; padding: 0 12px; border: 1px solid #2f7756; border-radius: 7px; background: #327d59; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.print-button:disabled { opacity: .5; cursor: not-allowed; }
 .state-message { margin: 0; padding: 30px 16px; border: 1px dashed #dce6e0; border-radius: 10px; color: #74847d; text-align: center; font-size: 13px; }
 .error-message { border-color: #efc8c4; background: #fff8f7; color: #a84238; }
 .asset-table-wrap { overflow-x: auto; border: 1px solid #e1e9e4; border-radius: 10px; background: #fff; }
@@ -228,6 +298,7 @@ h2 { margin: 0; font-size: 22px; }
 .maintenance-label.pending { color: #a25a24; font-weight: 600; }
 .detail-link { color: #34775a; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .detail-link:hover { text-decoration: underline; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
-@media (max-width: 650px) { .page-heading, .inventory-toolbar { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } }
+@media (max-width: 650px) { .page-heading, .inventory-toolbar { align-items: stretch; flex-direction: column; } .inventory-actions { justify-content: flex-start; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } }
 </style>
