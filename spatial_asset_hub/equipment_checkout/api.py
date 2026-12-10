@@ -306,11 +306,15 @@ def register_equipment_checkout_routes(app, get_db) -> None:
                 loan_id,
             ),
         )
-        return _loan_dict(
+        returned_loan = _loan_dict(
             conn.execute(
                 "SELECT * FROM equipment_loans WHERE id = ?", (loan_id,)
             ).fetchone()
         )
+        # The page reloads the asset immediately after this response. Commit
+        # before sending success so its follow-up GET cannot read stale state.
+        conn.commit()
+        return returned_loan
 
     @app.get("/api/equipment-checkout/due", tags=["设备借用"])
     def due_assets(

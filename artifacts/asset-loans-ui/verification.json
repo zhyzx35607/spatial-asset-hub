@@ -1,0 +1,16 @@
+{
+  "verified_at": "2026-12-10T07:01:28.527864+00:00",
+  "application": "FastAPI with production-built Vue frontend",
+  "asset_id": "EQ-A105-002",
+  "checks": [
+    "页面登记借出，并显示当前借用人、预计归还日和借出备注",
+    "页面按“借出中”筛选后显示该设备和当前借用人",
+    "页面登记归还后清除当前借用，并在历史记录中保留借用人、归还经办人和备注",
+    "页面“已归还”历史筛选可查到记录，设备状态恢复为“可借用”"
+  ],
+  "screenshots": [
+    "01-checkout-registered.png",
+    "02-checked-out-filter.png",
+    "03-returned-history.png"
+  ]
+}
