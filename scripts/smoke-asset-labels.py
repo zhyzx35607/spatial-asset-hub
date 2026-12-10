@@ -263,6 +263,7 @@ def verify_asset_detail(
     label: dict[str, Any],
     api_opener: OpenerDirector,
     app_opener: OpenerDirector,
+    maintenance_orders: list[dict[str, Any]],
 ) -> None:
     asset_id = str(label["asset_id"])
     page_url = label["asset_url"]
@@ -276,12 +277,86 @@ def verify_asset_detail(
         raise AssertionError(f"Application detail page did not open the intended asset for {page_url}.")
     if 'id="repair-request-form"' not in page or "提交报修" not in page:
         raise AssertionError(f"Application detail page did not expose the existing repair form for {page_url}.")
+    if "<h2>加入当前盘点</h2>" not in page:
+        raise AssertionError(f"Asset detail for {asset_id} does not expose the room stocktake entry.")
 
     record = request_json(
         f"{api_url}/api/assets/{quote(asset_id, safe='')}", opener=api_opener
     )
     if record.get("asset_id") != asset_id or record.get("name") != label["name"]:
         raise AssertionError(f"QR opened the wrong catalog record for {page_url}.")
+
+    condition_labels = {
+        "normal": "正常使用",
+        "observing": "观察使用",
+        "unavailable": "暂不可用",
+        "assessment_required": "待评估",
+    }
+    location = " · ".join(
+        part
+        for part in (record.get("assigned_room_code"), record.get("assigned_room_name"))
+        if part
+    ) or "未分配"
+    holder = record.get("current_holder")
+    if holder:
+        availability = {
+            "overdue": "逾期",
+            "upcoming": "即将到期",
+        }.get(str(record.get("due_status")), "借出中")
+        expected_fields = {
+            "当前借用人": str(holder),
+        }
+    else:
+        availability = "可借用"
+        expected_fields = {}
+    expected_fields.update(
+        {
+            "当前归属": location,
+            "设备状态": condition_labels.get(
+                str(record.get("condition_status")), "未知"
+            ),
+            "借用状态": availability,
+        }
+    )
+    for field, expected in expected_fields.items():
+        rendered = f"<dt>{html.escape(field)}</dt><dd>{html.escape(expected)}</dd>"
+        if rendered not in page:
+            raise AssertionError(
+                f"Asset detail for {asset_id} does not show {field}={expected!r}."
+            )
+
+    status_labels = {
+        "pending": "待处理",
+        "in_progress": "处理中",
+        "completed": "已完成",
+    }
+    asset_orders = [
+        order for order in maintenance_orders if str(order.get("asset_id")) == asset_id
+    ]
+    if not asset_orders and "<p>暂无维修记录。</p>" not in page:
+        raise AssertionError(
+            f"Asset detail for {asset_id} does not show its empty maintenance history."
+        )
+    for order in asset_orders:
+        heading = (
+            f"<h3>{html.escape(str(order['order_no']))} · "
+            f"{status_labels.get(str(order['status']), '未知')}</h3>"
+        )
+        description = f"<p>{html.escape(str(order['description']))}</p>"
+        if heading not in page or description not in page:
+            raise AssertionError(
+                f"Asset detail for {asset_id} does not show maintenance order {order['order_no']}."
+            )
+
+    maintenance_summary = "、".join(
+        f"{order['order_no']} {status_labels.get(str(order['status']), '未知')}"
+        for order in asset_orders
+    ) or "暂无维修记录"
+    condition = condition_labels.get(str(record.get("condition_status")), "未知")
+    print(
+        f"DETAIL_OK: {asset_id} | 房间={location} | 借用人={holder or '无'} | "
+        f"设备状态={condition} | 维护={maintenance_summary}"
+    )
 
 
 def verify_downloaded_pdf(
@@ -302,6 +377,9 @@ def verify_downloaded_pdf(
     api_opener = login_opener(api_url, username, password)
     app_opener = api_opener if app_base_url == api_url else login_opener(app_base_url, username, password)
     catalog = request_json(f"{api_url}/api/assets", opener=api_opener)
+    maintenance_orders = request_json(
+        f"{api_url}/api/maintenance-orders", opener=api_opener
+    )
     by_id = {str(asset["asset_id"]): asset for asset in catalog}
     missing = [asset_id for asset_id in asset_ids if asset_id not in by_id]
     if missing:
@@ -322,7 +400,9 @@ def verify_downloaded_pdf(
     assert_decoded_order(decoded_pages, labels, "downloaded A4 label")
     assert_pdf_text(page_text, labels, "downloaded A4 label")
     for label in labels:
-        verify_asset_detail(api_url, label, api_opener, app_opener)
+        verify_asset_detail(
+            api_url, label, api_opener, app_opener, maintenance_orders
+        )
 
     print("VERIFIED_ASSET_LABELS_JSON=" + json.dumps(labels, ensure_ascii=False))
     print(
@@ -358,6 +438,9 @@ def run_smoke(
         else login_opener(app_base_url, username, password)
     )
     catalog = request_json(f"{api_url}/api/assets", opener=api_opener)
+    maintenance_orders = request_json(
+        f"{api_url}/api/maintenance-orders", opener=api_opener
+    )
     by_id = {str(asset["asset_id"]): asset for asset in catalog}
     missing = [asset_id for asset_id in asset_ids if asset_id not in by_id]
     if missing:
@@ -433,12 +516,17 @@ def run_smoke(
 
             if layout == "sheet" and paper_size == "a4":
                 a4_pdf = pdf_bytes
+                for page in decoded_pages:
+                    for barcode in page:
+                        print(f"QR_DECODED: {barcode.text}")
 
         if not saved_output:
             saved_output = temp_path / "asset-labels-a4.pdf"
         saved_output.write_bytes(a4_pdf)
         for label in labels:
-            verify_asset_detail(api_url, label, api_opener, app_opener)
+            verify_asset_detail(
+                api_url, label, api_opener, app_opener, maintenance_orders
+            )
 
         print(
             "PASS: exported and decoded A4, Letter, and small-label PDFs. "

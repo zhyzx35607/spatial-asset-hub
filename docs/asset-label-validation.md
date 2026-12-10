@@ -23,3 +23,17 @@
 验证命令和结果：隔离环境中的 `python -m pytest -q tests/test_asset_labels.py` 为 3 项通过；`frontend` 的 `npm test` 为 43 项通过（含标签组件的 2 项测试），`npm run build` 通过。`npm ci` 完成，安装输出报告 13 项依赖安全公告（10 项中危、1 项高危、2 项严重），本轮未修改依赖清单。提交前 `gitleaks protect --no-banner --redact --log-level error` 和 `git diff --check` 均通过。脱敏扫描器仍无法执行：环境未设置 `$GOAL_CARDS_DIR`，且仓库没有 `desensitize_check.py`；本次烟测另外确认标签预览不包含序列号或资产类型字段。
 
 该烟测解析二维码并通过 HTTP 客户端打开实际资产详情，验证了生成到详情页的应用链路；它不等同于手机相机实机扫码。示例二维码使用本机回环地址，手机验收仍需按上文设置可由手机访问的应用地址并现场扫码。
+
+## 二维码链接详情复核（2026-12-10）
+
+为覆盖待处理维修记录的设备，本轮使用 `.tmp/venv/asset-label-smoke/bin/python scripts/smoke-asset-labels.py --output .tmp/asset-labels-a4-round2.pdf` 重新启动 FastAPI 应用。应用使用临时 SQLite 数据库并初始化仓库中的示例资产，通过实际导出的 A4、Letter 和 50 × 30 毫米 PDF 解码二维码；再以登录会话请求每个解码出的详情地址，均返回 HTTP 200，并核对页面的资产编号、房间、借用人、设备状态和维修记录。
+
+本次 PDF 解码出的 A4 二维码地址为：
+
+- `http://127.0.0.1:41121/assets/EQ-A105-001`
+- `http://127.0.0.1:41121/assets/EQ-STK-101-002`
+- `http://127.0.0.1:41121/assets/EQ-STK-101-004`
+
+实际打开的详情显示 `EQ-A105-001` 位于 A105「边缘计算联调室」，无借用人，设备状态为正常使用，暂无维修记录；`EQ-STK-101-002` 位于 STK-101「房间盘点演示间」，借用人为「示例巡检组」，设备状态为正常使用，暂无维修记录；`EQ-STK-101-004` 位于 STK-101「房间盘点演示间」，无借用人，设备状态为正常使用，并显示维修单 `MO-STK-101-004-DEMO` 状态「待处理」。定向标签测试为 3 项通过，出现 1 条 Starlette 关于 `httpx` 测试客户端的弃用提示。PDF 保存在被忽略的 `.tmp/asset-labels-a4-round2.pdf`。
+
+提交前 `gitleaks protect --no-banner --redact --log-level error` 和 `git diff --check` 均通过。当前环境未设置 `$GOAL_CARDS_DIR`，工作区也没有验收文档引用的 `desensitize_check.py`，因此脱敏扫描器不可用。

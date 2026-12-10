@@ -13,6 +13,10 @@ const props = defineProps<{
   currentActor: string
 }>()
 
+const emit = defineEmits<{
+  (event: 'print-labels', assets: CatalogAsset[]): void
+}>()
+
 const statuses: Array<{ value: RoomAssetStatus; label: string }> = [
   { value: 'all', label: '全部设备' },
   { value: 'available', label: '未借出' },
@@ -37,6 +41,7 @@ const maintenanceLabels: Record<string, string> = {
 const selectedRoomId = ref<number | null>(null)
 const statusFilter = ref<RoomAssetStatus>('all')
 const inventory = ref<RoomInventoryView | null>(null)
+const selectedLabelAssets = ref<CatalogAsset[]>([])
 const loading = ref(false)
 const error = ref('')
 const selectedAssetIds = ref<string[]>([])
@@ -269,6 +274,14 @@ async function confirmMove() {
               >
             </td>
             <td>
+              <input
+                type="checkbox"
+                :checked="selectedAssetIds.includes(asset.asset_id)"
+                :aria-label="`勾选 ${asset.asset_id} 打印标签`"
+                @change="toggleSelectedAsset(asset)"
+              >
+            </td>
+            <td>
               <strong class="asset-name">{{ asset.name }}</strong>
               <span class="asset-number">{{ asset.asset_id }}</span>
               <span class="asset-type">{{ asset.asset_type }}<template v-if="asset.serial_number"> · {{ asset.serial_number }}</template></span>
@@ -346,6 +359,8 @@ h2 { margin: 0; font-size: 22px; }
 .summary-card.total { background: #f3f8f5; }
 .summary-card.warning strong { color: #a45c25; }
 .inventory-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.inventory-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.selection-count { color: #71827a; font-size: 12px; white-space: nowrap; }
 .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
 .filter-button, .refresh-button { min-height: 34px; padding: 0 12px; border: 1px solid #dce6e0; border-radius: 18px; background: #fff; color: #5c7067; font: inherit; font-size: 12px; cursor: pointer; }
 .filter-button.active { border-color: #3b7960; background: #eaf4ee; color: #2c644b; font-weight: 700; }
@@ -394,6 +409,7 @@ h2 { margin: 0; font-size: 22px; }
 .maintenance-label.pending { color: #a25a24; font-weight: 600; }
 .detail-link { color: #34775a; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .detail-link:hover { text-decoration: underline; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
 @media (max-width: 650px) { .page-heading, .inventory-toolbar { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions { justify-content: space-between; flex-wrap: wrap; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
 </style>
