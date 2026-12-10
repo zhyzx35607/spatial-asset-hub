@@ -157,6 +157,21 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS asset_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    source_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL,
+    source_room_code TEXT NOT NULL,
+    source_room_name TEXT NOT NULL,
+    target_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL,
+    target_room_code TEXT NOT NULL,
+    target_room_name TEXT NOT NULL,
+    moved_at TEXT NOT NULL,
+    actor TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asset_movements_asset_time
+    ON asset_movements(asset_id, moved_at DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS room_floorplan_maps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     room_id INTEGER NOT NULL UNIQUE REFERENCES rooms(id) ON DELETE CASCADE,

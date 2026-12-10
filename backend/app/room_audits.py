@@ -42,6 +42,20 @@ def _asset_dict(row: sqlite3.Row) -> dict:
             due_status = "overdue"
         elif due_day <= today + timedelta(days=7):
             due_status = "upcoming"
+    latest_movement = None
+    if row["latest_movement_id"] is not None:
+        source_room_id = row["latest_source_room_id"]
+        target_room_id = row["latest_target_room_id"]
+        latest_movement = {
+            "id": int(row["latest_movement_id"]),
+            "moved_at": str(row["latest_moved_at"]),
+            "source_room_id": int(source_room_id) if source_room_id is not None else None,
+            "source_room_code": str(row["latest_source_room_code"]),
+            "source_room_name": str(row["latest_source_room_name"]),
+            "target_room_id": int(target_room_id) if target_room_id is not None else None,
+            "target_room_code": str(row["latest_target_room_code"]),
+            "target_room_name": str(row["latest_target_room_name"]),
+        }
     return {
         "asset_id": str(row["asset_id"]),
         "name": str(row["name"]),
@@ -64,6 +78,7 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "current_loan_id": int(row["current_loan_id"])
         if row["current_loan_id"] is not None
         else None,
+        "latest_movement": latest_movement,
     }
 
 
@@ -71,10 +86,22 @@ def _asset_select() -> str:
     return """
         SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name,
                l.borrower AS current_holder, l.due_date AS checkout_due_date,
-               l.id AS current_loan_id
+               l.id AS current_loan_id,
+               m.id AS latest_movement_id, m.moved_at AS latest_moved_at,
+               m.source_room_id AS latest_source_room_id,
+               m.source_room_code AS latest_source_room_code,
+               m.source_room_name AS latest_source_room_name,
+               m.target_room_id AS latest_target_room_id,
+               m.target_room_code AS latest_target_room_code,
+               m.target_room_name AS latest_target_room_name
         FROM room_assets a
         LEFT JOIN rooms r ON r.id = a.assigned_room_id
         LEFT JOIN equipment_loans l ON l.asset_id = a.asset_id AND l.returned_at IS NULL
+        LEFT JOIN asset_movements m ON m.id = (
+            SELECT movement.id FROM asset_movements movement
+            WHERE movement.asset_id = a.asset_id
+            ORDER BY movement.moved_at DESC, movement.id DESC LIMIT 1
+        )
     """
 
 
@@ -324,6 +351,36 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             if can_submit_repair
             else ""
         )
+        latest_movement = asset["latest_movement"]
+        if latest_movement:
+            source_location = " · ".join(
+                part
+                for part in (
+                    latest_movement["source_room_code"],
+                    latest_movement["source_room_name"],
+                )
+                if part
+            )
+            target_location = " · ".join(
+                part
+                for part in (
+                    latest_movement["target_room_code"],
+                    latest_movement["target_room_name"],
+                )
+                if part
+            )
+            movement_history = f"""<section class="movement-history">
+<h2>最近位置变更</h2>
+<dl class="movement-details">
+<dt>搬迁时间</dt><dd>{html.escape(latest_movement['moved_at'])}</dd>
+<dt>原房间</dt><dd>{html.escape(source_location or '—')}</dd>
+<dt>目标房间</dt><dd>{html.escape(target_location or '—')}</dd>
+</dl></section>"""
+        else:
+            movement_history = (
+                '<section class="movement-history"><h2>最近位置变更</h2>'
+                "<p>暂无搬迁记录。</p></section>"
+            )
         repair_submission_form = (
             f"""<section class="repair-request">
 <h2>提交报修</h2>
@@ -484,6 +541,9 @@ button {{ color: white; border-color: #1d4ed8; background: #1d4ed8; cursor: poin
 button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .inventory {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .inventory h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.movement-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.movement-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.movement-details {{ margin: 12px 0 0; grid-template-columns: 8rem 1fr; gap: 8px 12px; }}
 .loan-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .loan-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .equipment-checkout-actions {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
@@ -525,6 +585,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <a href="{maintenance_url}">打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 <a href="/?reservation_asset_id={quote(asset['asset_id'], safe='')}">查看预约日程</a>
+{movement_history}
 {checkout_actions}
 {loan_history_html}
 {repair_submission_form}

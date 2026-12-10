@@ -35,6 +35,7 @@ from spatial_asset_hub.floorplan_map.api import register_floorplan_map_routes
 from spatial_asset_hub.repair_requests.api import register_repair_request_routes
 from spatial_asset_hub.room_inventory.api import register_room_inventory_routes
 from spatial_asset_hub.room_stocktakes.api import register_room_stocktake_routes
+from spatial_asset_hub.room_move.api import register_room_move_routes
 from .checkout import register_checkout_routes, room_out
 
 from .database import db_session, init_schema, row_to_room_dict
@@ -750,6 +751,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_floorplan_routes(app, get_db)
     register_floorplan_map_routes(app, get_db)
     register_repair_request_routes(app, get_db, app.state.qr_auth)
+    register_room_move_routes(app, get_db, get_actor_context, app.state.qr_auth)
     register_room_audit_routes(app, get_db, app.state.qr_auth)
     register_room_inventory_routes(app, get_db)
     register_room_stocktake_routes(app, get_db)

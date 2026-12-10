@@ -47,3 +47,16 @@ export interface RoomInventoryView {
   status: RoomAssetStatus
   assets: RoomInventoryAsset[]
 }
+
+export interface AssetMovementRoom {
+  id: number
+  room_code: string
+  room_name: string
+}
+
+export interface AssetMovementResult {
+  moved_at: string
+  source_room: AssetMovementRoom
+  target_room: AssetMovementRoom
+  assets: Array<{ asset_id: string; name: string }>
+}

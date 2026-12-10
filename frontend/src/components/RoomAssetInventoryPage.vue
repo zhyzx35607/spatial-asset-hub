@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
-import type { RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
-import type { Floor, Room } from '../types/spatial'
+import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
+import type { Floor, Role, Room } from '../types/spatial'
 
 const props = defineProps<{
   live: boolean
   rooms: Room[]
   floors: Floor[]
   initialRoomId?: number | null
+  currentRole: Role
+  currentActor: string
 }>()
 
 const statuses: Array<{ value: RoomAssetStatus; label: string }> = [
@@ -37,10 +39,25 @@ const statusFilter = ref<RoomAssetStatus>('all')
 const inventory = ref<RoomInventoryView | null>(null)
 const loading = ref(false)
 const error = ref('')
+const selectedAssetIds = ref<string[]>([])
+const moveDialogOpen = ref(false)
+const targetRoomId = ref<number | null>(null)
+const moving = ref(false)
+const moveError = ref('')
+const moveMessage = ref('')
 let requestVersion = 0
 
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
 const selectedRoomFloor = computed(() => props.floors.find((floor) => floor.id === selectedRoom.value?.floor_id) ?? null)
+const targetRooms = computed(() => props.rooms.filter((room) => room.id !== selectedRoomId.value))
+const selectedAssets = computed(() =>
+  (inventory.value?.assets ?? []).filter((asset) => selectedAssetIds.value.includes(asset.asset_id)),
+)
+const allVisibleSelected = computed(() =>
+  Boolean(inventory.value?.assets.length && inventory.value.assets.every((asset) => selectedAssetIds.value.includes(asset.asset_id))),
+)
+const targetRoom = computed(() => props.rooms.find((room) => room.id === targetRoomId.value) ?? null)
+const canMoveAssets = computed(() => props.currentRole === 'admin' || props.currentRole === 'manager')
 
 watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]) => {
   if (initialRoomId && rooms.some((room) => room.id === initialRoomId)) {
@@ -50,7 +67,20 @@ watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]
   }
 }, { immediate: true })
 
-watch(() => [props.live, selectedRoomId.value, statusFilter.value] as const, () => void loadInventory(), { immediate: true })
+watch(() => [props.live, selectedRoomId.value, statusFilter.value] as const, () => {
+  selectedAssetIds.value = []
+  moveDialogOpen.value = false
+  moveError.value = ''
+  moveMessage.value = ''
+  void loadInventory()
+}, { immediate: true })
+
+watch(canMoveAssets, (allowed) => {
+  if (!allowed) {
+    selectedAssetIds.value = []
+    moveDialogOpen.value = false
+  }
+})
 
 async function loadInventory() {
   const version = ++requestVersion
@@ -89,6 +119,57 @@ function checkoutLabel(asset: RoomInventoryAsset) {
 
 function dateLabel(value: string | null) {
   return value ? value.slice(0, 10) : '—'
+}
+
+function toggleAsset(assetId: string, checked: boolean) {
+  selectedAssetIds.value = checked
+    ? [...new Set([...selectedAssetIds.value, assetId])]
+    : selectedAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleVisibleAssets(checked: boolean) {
+  const visibleIds = inventory.value?.assets.map((asset) => asset.asset_id) ?? []
+  selectedAssetIds.value = checked
+    ? [...new Set([...selectedAssetIds.value, ...visibleIds])]
+    : selectedAssetIds.value.filter((id) => !visibleIds.includes(id))
+}
+
+function openMoveDialog() {
+  if (!canMoveAssets.value || !selectedAssets.value.length || !targetRooms.value.length) return
+  targetRoomId.value = targetRooms.value[0].id
+  moveError.value = ''
+  moveMessage.value = ''
+  moveDialogOpen.value = true
+}
+
+function closeMoveDialog() {
+  if (moving.value) return
+  moveDialogOpen.value = false
+}
+
+function movementTimeLabel(value: string) {
+  return new Date(value).toLocaleString('zh-CN', { hour12: false })
+}
+
+async function confirmMove() {
+  if (!canMoveAssets.value || !selectedRoom.value || !targetRoom.value || !selectedAssets.value.length || moving.value) return
+  moving.value = true
+  moveError.value = ''
+  try {
+    const result: AssetMovementResult = await spatialApi.moveAssets({
+      source_room_id: selectedRoom.value.id,
+      target_room_id: targetRoom.value.id,
+      asset_ids: selectedAssets.value.map((asset) => asset.asset_id),
+    }, props.currentActor, props.currentRole)
+    moveMessage.value = `已将 ${result.assets.length} 台设备移动到 ${result.target_room.room_code} · ${result.target_room.room_name}，时间：${movementTimeLabel(result.moved_at)}。`
+    moveDialogOpen.value = false
+    selectedAssetIds.value = []
+    await loadInventory()
+  } catch (err) {
+    moveError.value = (err as Error).message || '无法移动所选设备。'
+  } finally {
+    moving.value = false
+  }
 }
 </script>
 
@@ -138,10 +219,19 @@ function dateLabel(value: string | null) {
           {{ status.label }}
         </button>
       </div>
-      <button v-if="live" type="button" class="refresh-button" :disabled="loading" @click="loadInventory">
-        {{ loading ? '正在刷新…' : '刷新清单' }}
-      </button>
+      <div class="toolbar-actions">
+        <span v-if="canMoveAssets && selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
+        <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
+          移动到其他房间
+        </button>
+        <button v-if="live" type="button" class="refresh-button" :disabled="loading" @click="loadInventory">
+          {{ loading ? '正在刷新…' : '刷新清单' }}
+        </button>
+      </div>
     </div>
+
+    <p v-if="moveMessage" class="move-message" role="status">{{ moveMessage }}</p>
+    <p v-if="moveError && !moveDialogOpen" class="state-message error-message" role="alert">{{ moveError }}</p>
 
     <p v-if="error" class="state-message error-message" role="alert">{{ error }}</p>
     <p v-else-if="!live" class="state-message">连接空间资产服务后，可查看实时借用与维护状态。</p>
@@ -153,6 +243,14 @@ function dateLabel(value: string | null) {
       <table class="asset-table">
         <thead>
           <tr>
+            <th v-if="canMoveAssets" class="selection-cell">
+              <input
+                type="checkbox"
+                aria-label="选择当前清单中的全部设备"
+                :checked="allVisibleSelected"
+                @change="toggleVisibleAssets(($event.target as HTMLInputElement).checked)"
+              >
+            </th>
             <th>设备</th>
             <th>借用情况</th>
             <th>维护状态</th>
@@ -162,6 +260,14 @@ function dateLabel(value: string | null) {
         </thead>
         <tbody>
           <tr v-for="asset in inventory.assets" :key="asset.asset_id">
+            <td v-if="canMoveAssets" class="selection-cell">
+              <input
+                type="checkbox"
+                :aria-label="`选择设备 ${asset.name}（${asset.asset_id}）`"
+                :checked="selectedAssetIds.includes(asset.asset_id)"
+                @change="toggleAsset(asset.asset_id, ($event.target as HTMLInputElement).checked)"
+              >
+            </td>
             <td>
               <strong class="asset-name">{{ asset.name }}</strong>
               <span class="asset-number">{{ asset.asset_id }}</span>
@@ -183,6 +289,42 @@ function dateLabel(value: string | null) {
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div v-if="moveDialogOpen" class="move-dialog-backdrop" @click.self="closeMoveDialog" @keydown.esc="closeMoveDialog">
+      <section class="move-dialog" role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" tabindex="-1">
+        <header class="move-dialog-heading">
+          <div>
+            <p class="eyebrow">设备位置变更</p>
+            <h3 id="move-dialog-title">确认批量移动</h3>
+          </div>
+          <button type="button" class="dialog-close" aria-label="关闭确认窗口" :disabled="moving" @click="closeMoveDialog">×</button>
+        </header>
+        <p class="move-route">
+          <span>{{ selectedRoom?.room_code }} · {{ selectedRoom?.room_name }}</span>
+          <span aria-hidden="true">→</span>
+          <label>
+            <span class="visually-hidden">目标房间</span>
+            <select v-model.number="targetRoomId" aria-label="目标房间">
+              <option v-for="room in targetRooms" :key="room.id" :value="room.id">{{ room.room_code }} · {{ room.room_name }}</option>
+            </select>
+          </label>
+        </p>
+        <p class="dialog-summary">将移动以下 {{ selectedAssets.length }} 台设备</p>
+        <ul class="move-asset-list">
+          <li v-for="asset in selectedAssets" :key="asset.asset_id">
+            <span><strong>{{ asset.name }}</strong><small>{{ asset.asset_id }}</small></span>
+            <span class="status-pill" :class="asset.availability === 'checked_out' ? 'borrowed' : 'available'">{{ checkoutLabel(asset) }}</span>
+          </li>
+        </ul>
+        <p v-if="moveError" class="dialog-error" role="alert">{{ moveError }}</p>
+        <footer class="move-dialog-actions">
+          <button type="button" class="cancel-button" :disabled="moving" @click="closeMoveDialog">取消</button>
+          <button type="button" class="move-button" :disabled="!targetRoom || moving" @click="confirmMove">
+            {{ moving ? '正在移动…' : `确认移动 ${selectedAssets.length} 台设备` }}
+          </button>
+        </footer>
+      </section>
     </div>
   </section>
 </template>
@@ -209,6 +351,30 @@ h2 { margin: 0; font-size: 22px; }
 .filter-button.active { border-color: #3b7960; background: #eaf4ee; color: #2c644b; font-weight: 700; }
 .refresh-button { border-radius: 7px; white-space: nowrap; }
 .refresh-button:disabled { opacity: .55; cursor: wait; }
+.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.selection-count { color: #61776c; font-size: 12px; white-space: nowrap; }
+.move-button, .cancel-button { min-height: 38px; padding: 0 14px; border: 1px solid #317257; border-radius: 8px; background: #34785a; color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.move-button:disabled, .cancel-button:disabled, .dialog-close:disabled { opacity: .55; cursor: wait; }
+.move-message { margin: 0; padding: 11px 14px; border: 1px solid #cde4d4; border-radius: 8px; background: #f1f8f3; color: #316847; font-size: 12px; }
+.selection-cell { width: 42px; text-align: center !important; }
+.selection-cell input { width: 16px; height: 16px; accent-color: #34785a; cursor: pointer; }
+.move-dialog-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 20px; background: rgb(23 38 31 / 42%); }
+.move-dialog { display: grid; gap: 16px; width: min(560px, 100%); max-height: min(80vh, 760px); overflow: auto; padding: 22px; border: 1px solid #dce7e0; border-radius: 14px; background: #fff; box-shadow: 0 20px 60px rgb(22 40 30 / 22%); }
+.move-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.move-dialog-heading h3 { margin: 0; color: #253e32; font-size: 19px; }
+.dialog-close { width: 34px; height: 34px; border: 1px solid #e0e8e3; border-radius: 8px; background: white; color: #687b71; font-size: 22px; cursor: pointer; }
+.move-route { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin: 0; color: #41594d; font-size: 13px; }
+.move-route select { width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid #d9e4de; border-radius: 8px; background: white; color: #2b4037; font: inherit; }
+.dialog-summary { margin: 0; color: #64786d; font-size: 12px; }
+.move-asset-list { display: grid; gap: 0; max-height: 280px; overflow: auto; margin: 0; padding: 0; border: 1px solid #e2eae5; border-radius: 9px; list-style: none; }
+.move-asset-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-bottom: 1px solid #edf1ee; }
+.move-asset-list li:last-child { border-bottom: 0; }
+.move-asset-list li > span:first-child { display: grid; gap: 3px; color: #30483b; font-size: 12px; }
+.move-asset-list small { color: #829088; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; }
+.move-dialog-actions { display: flex; justify-content: flex-end; gap: 9px; }
+.cancel-button { border-color: #dce6e0; background: white; color: #5c7067; }
+.dialog-error { margin: 0; color: #a84238; font-size: 12px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .state-message { margin: 0; padding: 30px 16px; border: 1px dashed #dce6e0; border-radius: 10px; color: #74847d; text-align: center; font-size: 13px; }
 .error-message { border-color: #efc8c4; background: #fff8f7; color: #a84238; }
 .asset-table-wrap { overflow-x: auto; border: 1px solid #e1e9e4; border-radius: 10px; background: #fff; }
@@ -229,5 +395,5 @@ h2 { margin: 0; font-size: 22px; }
 .detail-link { color: #34775a; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .detail-link:hover { text-decoration: underline; }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
-@media (max-width: 650px) { .page-heading, .inventory-toolbar { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } }
+@media (max-width: 650px) { .page-heading, .inventory-toolbar { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions { justify-content: space-between; flex-wrap: wrap; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
 </style>

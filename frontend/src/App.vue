@@ -777,6 +777,8 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :rooms="rooms"
         :floors="floors"
         :initial-room-id="roomAssetsInitialRoomId"
+        :current-role="currentRole"
+        :current-actor="currentActor"
       />
 
       <RoomFloorplanMap

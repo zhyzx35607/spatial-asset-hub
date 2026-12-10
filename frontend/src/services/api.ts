@@ -25,7 +25,7 @@ import type {
   WorkflowOrder,
   WorkflowType,
 } from '../types/spatial'
-import type { RoomAssetStatus, RoomInventoryView } from '../types/roomAssets'
+import type { AssetMovementResult, RoomAssetStatus, RoomInventoryView } from '../types/roomAssets'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -117,6 +117,12 @@ export const spatialApi = {
     const params = new URLSearchParams({ status })
     return requestJson<RoomInventoryView>(`/api/rooms/${roomId}/inventory?${params}`)
   },
+  moveAssets: (payload: { source_room_id: number; target_room_id: number; asset_ids: string[] }, actor: string, role: Role) =>
+    requestJson<AssetMovementResult>('/api/asset-movements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Actor': actor, 'X-Role': role },
+      body: JSON.stringify(payload),
+    }),
   getQuotas: () => requestJson<QuotaSummary>('/api/quotas'),
   getOverview: () => requestJson<DashboardOverview>('/api/analytics/overview'),
   getWorkflows: () => requestJson<WorkflowOrder[]>('/api/workflows'),
