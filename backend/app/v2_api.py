@@ -181,4 +181,5 @@ def register_v2_routes(app, get_db, get_actor):
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "Duplicate room code or unknown department.") from exc
         capture_utilization(conn)
+        conn.commit()
         return {"imported": len(rooms)}

@@ -49,14 +49,23 @@ export interface RoomInventoryView {
 }
 
 export interface AssetMovementRoom {
-  id: number
+  id: number | null
   room_code: string
   room_name: string
+}
+
+export interface AssetMovementRecord {
+  id: number
+  asset_id: string
+  moved_at: string
+  source_room: AssetMovementRoom
+  target_room: AssetMovementRoom
+  actor: string
 }
 
 export interface AssetMovementResult {
   moved_at: string
   source_room: AssetMovementRoom
   target_room: AssetMovementRoom
-  assets: Array<{ asset_id: string; name: string }>
+  assets: Array<{ asset_id: string; name: string; asset_type: string; serial_number: string }>
 }

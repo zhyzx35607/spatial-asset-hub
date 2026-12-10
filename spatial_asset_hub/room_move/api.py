@@ -161,6 +161,7 @@ def register_room_move_routes(app, get_db, get_actor, auth) -> None:
                WHERE asset_id IN (""" + placeholders + ")",
             request.asset_ids,
         )
+        conn.commit()
         return {
             "moved_at": moved_at,
             "source_room": source_room,

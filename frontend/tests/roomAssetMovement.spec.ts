@@ -58,7 +58,7 @@ beforeEach(() => {
     moved_at: '2026-12-10T09:00:00Z',
     source_room: { id: 1, room_code: 'A101', room_name: '原实验室' },
     target_room: { id: 2, room_code: 'A102', room_name: '目标实验室' },
-    assets: [{ asset_id: 'EQ-101', name: '激光测距仪' }],
+    assets: [{ asset_id: 'EQ-101', name: '激光测距仪', asset_type: '测量仪器', serial_number: 'SN-101' }],
   })
 })
 

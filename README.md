@@ -111,6 +111,25 @@ npm run dev
 
 移动成功后，来源房间清单会刷新并移除已搬迁设备。切换到目标房间即可查看更新后的设备；资产详情 `/assets/{资产编号}` 会显示当前房间，以及最近一次位置变更的时间、原房间和目标房间。搬迁只更新设备的房间归属，已有借用和维护记录继续关联原设备。打开房间盘点并为目标房间创建新盘点时，可核对最新设备清单；已经创建的盘点仍保留创建时的预期清单快照。
 
+### 批量搬迁浏览器冒烟
+
+下面的验收会启动带生产构建前端的真实应用，使用临时 SQLite 数据库创建两个房间和三台示例设备，再通过管理员页面完成搬迁。它会核对确认页、来源和目标房间清单、三台资产详情中的统一搬迁时间及原/目标房间，并保存页面截图和 `verification.json`。先在仓库根目录运行：
+
+```bash
+export TMPDIR="$PWD/.tmp"
+mkdir -p "$TMPDIR"
+export PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/playwright-browsers"
+python3 -m venv "$TMPDIR/venv/asset-movements-smoke"
+source "$TMPDIR/venv/asset-movements-smoke/bin/activate"
+python3 -m pip install -r backend/requirements.txt playwright
+python3 -m playwright install chromium
+(cd frontend && npm ci && npm run build)
+python3 scripts/smoke_asset_movements_ui.py
+python3 scripts/smoke_asset_movements_ui.py --help
+```
+
+默认验收输出位于 `artifacts/asset-movements-ui`，可用 `--output-dir` 指定其他目录；如系统已安装 Chromium，也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定其可执行文件。验收脚本在 `.tmp` 下创建并清理隔离数据库，结束时会关闭应用进程。
+
 ## 按房间开展资产盘点
 
 管理员可从空间筛选或盘点页面选择房间并创建盘点。创建时会把当时属于该房间的资产资料保存为本次预期清单；之后资产目录发生调整，不会改变这份清单。打开未完成的记录即可继续上次进度。

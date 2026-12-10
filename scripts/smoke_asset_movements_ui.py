@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -21,6 +22,20 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class ChineseArgumentParser(argparse.ArgumentParser):
+    def format_usage(self) -> str:
+        return super().format_usage().replace("usage: ", "用法：")
+
+    def format_help(self) -> str:
+        return (
+            super()
+            .format_help()
+            .replace("usage: ", "用法：")
+            .replace("options:", "可选参数：")
+            .replace("optional arguments:", "可选参数：")
+        )
 
 
 @contextmanager
@@ -180,6 +195,10 @@ def verify(output_dir: Path) -> dict:
                         exported = page.request.get(
                             f"{base_url}/api/floors/{floor_id}/rooms/batch"
                         )
+                        with sqlite3.connect(database_path) as conn:
+                            persisted_rooms = conn.execute(
+                                "SELECT room_code, floor_id FROM rooms WHERE room_code LIKE 'SMK-%'"
+                            ).fetchall()
                         raise RuntimeError(
                             "新建房间未出现在房间列表："
                             f"missing={sorted(missing_rooms)}, "
@@ -187,7 +206,8 @@ def verify(output_dir: Path) -> dict:
                             f"import={imported.json()}, "
                             f"list={room_response.json()}, "
                             f"export_status={exported.status}, "
-                            f"export={exported.json()}"
+                            f"export={exported.json()}, "
+                            f"database={persisted_rooms}"
                         )
                     source_room["id"] = int(rooms_by_code[source_room["room_code"]]["id"])
                     target_room["id"] = int(rooms_by_code[target_room["room_code"]]["id"])
@@ -368,11 +388,13 @@ def verify(output_dir: Path) -> dict:
 
 
 def main() -> None:
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = ChineseArgumentParser(description=__doc__, add_help=False)
+    parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
     parser.add_argument(
-        "--output-dir", type=Path, default=ROOT / "artifacts/asset-movements-ui"
+        "--output-dir",
+        type=Path,
+        default=ROOT / "artifacts/asset-movements-ui",
+        help="截图和验收结果的保存目录",
     )
     args = parser.parse_args()
     result = verify(args.output_dir)
