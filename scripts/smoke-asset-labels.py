@@ -348,6 +348,16 @@ def verify_asset_detail(
                 f"Asset detail for {asset_id} does not show maintenance order {order['order_no']}."
             )
 
+    maintenance_summary = "、".join(
+        f"{order['order_no']} {status_labels.get(str(order['status']), '未知')}"
+        for order in asset_orders
+    ) or "暂无维修记录"
+    condition = condition_labels.get(str(record.get("condition_status")), "未知")
+    print(
+        f"DETAIL_OK: {asset_id} | 房间={location} | 借用人={holder or '无'} | "
+        f"设备状态={condition} | 维护={maintenance_summary}"
+    )
+
 
 def verify_downloaded_pdf(
     args: argparse.Namespace,
@@ -506,6 +516,9 @@ def run_smoke(
 
             if layout == "sheet" and paper_size == "a4":
                 a4_pdf = pdf_bytes
+                for page in decoded_pages:
+                    for barcode in page:
+                        print(f"QR_DECODED: {barcode.text}")
 
         if not saved_output:
             saved_output = temp_path / "asset-labels-a4.pdf"
