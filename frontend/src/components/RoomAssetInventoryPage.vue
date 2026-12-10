@@ -62,7 +62,8 @@ async function loadInventory() {
   }
   loading.value = true
   try {
-    inventory.value = await spatialApi.getRoomInventory(selectedRoomId.value, statusFilter.value)
+    const result = await spatialApi.getRoomInventory(selectedRoomId.value, statusFilter.value)
+    if (version === requestVersion) inventory.value = result
   } catch (err) {
     if (version === requestVersion) error.value = (err as Error).message || '无法加载房间设备清单。'
   } finally {
