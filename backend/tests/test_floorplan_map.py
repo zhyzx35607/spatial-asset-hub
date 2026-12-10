@@ -111,3 +111,6 @@ def test_room_floorplan_upload_pin_lifecycle_and_asset_link(
             "pin_id": pin["id"],
         }
         assert restarted.get(map_url).json()["pins"] == []
+        restarted.cookies.clear()
+        assert restarted.get(map_url).status_code == 401
+        assert restarted.get(room_map["image_url"]).status_code == 401

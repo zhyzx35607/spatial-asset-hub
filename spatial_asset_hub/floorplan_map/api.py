@@ -77,9 +77,16 @@ def _map_out(conn: sqlite3.Connection, row: sqlite3.Row, replaced: bool | None =
 
 def register_floorplan_map_routes(app: FastAPI, get_db) -> None:
     manage_floorplans = app.state.qr_auth.require_roles("admin", "manager")
+    read_floorplans = app.state.qr_auth.require_roles(
+        "admin", "manager", "requester", "auditor"
+    )
 
     @app.get("/api/rooms/{room_id}/floorplan-map", tags=["Room floor plans"])
-    def get_map(room_id: int, conn=Depends(get_db)) -> dict | None:
+    def get_map(
+        room_id: int,
+        _principal=Depends(read_floorplans),
+        conn=Depends(get_db),
+    ) -> dict | None:
         row = conn.execute(
             "SELECT * FROM room_floorplan_maps WHERE room_id = ?", (room_id,)
         ).fetchone()
@@ -126,7 +133,11 @@ def register_floorplan_map_routes(app: FastAPI, get_db) -> None:
         return _map_out(conn, row, replaced)
 
     @app.get("/api/floorplan-maps/{map_id}/image", tags=["Room floor plans"])
-    def get_image(map_id: int, conn=Depends(get_db)) -> Response:
+    def get_image(
+        map_id: int,
+        _principal=Depends(read_floorplans),
+        conn=Depends(get_db),
+    ) -> Response:
         row = conn.execute(
             "SELECT image_data, image_mime FROM room_floorplan_maps WHERE id = ?", (map_id,)
         ).fetchone()
