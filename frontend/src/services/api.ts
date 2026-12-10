@@ -25,6 +25,7 @@ import type {
   WorkflowOrder,
   WorkflowType,
 } from '../types/spatial'
+import type { RoomAssetStatus, RoomInventoryView } from '../types/roomAssets'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -112,6 +113,10 @@ export const spatialApi = {
   getDepartments: () => requestJson<Department[]>('/api/departments'),
   getRooms: (floorId?: number) =>
     requestJson<Room[]>(floorId ? `/api/rooms?floor_id=${floorId}` : '/api/rooms'),
+  getRoomInventory: (roomId: number, status: RoomAssetStatus = 'all') => {
+    const params = new URLSearchParams({ status })
+    return requestJson<RoomInventoryView>(`/api/rooms/${roomId}/inventory?${params}`)
+  },
   getQuotas: () => requestJson<QuotaSummary>('/api/quotas'),
   getOverview: () => requestJson<DashboardOverview>('/api/analytics/overview'),
   getWorkflows: () => requestJson<WorkflowOrder[]>('/api/workflows'),

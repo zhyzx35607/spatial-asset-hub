@@ -1,0 +1,49 @@
+export type RoomAssetStatus = 'all' | 'available' | 'checked_out' | 'maintenance' | 'overdue' | 'upcoming'
+
+export interface RoomInventoryAsset {
+  asset_id: string
+  name: string
+  asset_type: string
+  serial_number: string | null
+  condition_status: string
+  availability: 'available' | 'checked_out'
+  due_status: 'none' | 'overdue' | 'upcoming'
+  borrower: string | null
+  current_holder: string | null
+  checkout_due_date: string | null
+  maintenance_status: string | null
+  maintenance_due_date: string | null
+  maintenance_order_id: number | null
+  assigned_room_id: number
+  assigned_room_code: string | null
+  assigned_room_name: string | null
+  asset_url: string
+}
+
+export interface RoomInventoryCounts {
+  total: number
+  available: number
+  checked_out: number
+  overdue: number
+  upcoming: number
+  maintenance: number
+  unavailable: number
+}
+
+export interface RoomInventoryRoom {
+  id: number
+  room_code: string
+  room_name: string
+  room_type: string
+  usable_area_sqm: number
+  building_code: string
+  building_name: string
+  floor_label: string
+}
+
+export interface RoomInventoryView {
+  room: RoomInventoryRoom
+  counts: RoomInventoryCounts
+  status: RoomAssetStatus
+  assets: RoomInventoryAsset[]
+}

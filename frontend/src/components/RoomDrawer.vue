@@ -21,6 +21,7 @@ const emit = defineEmits<{
   (e: 'checkout-updated'): void
   (e: 'locate-floorplan', roomId: number): void
   (e: 'start-room-inventory', room: Room): void
+  (e: 'open-room-assets', room: Room): void
   (e: 'maintenance-room', roomId: number): void
   (e: 'print-label', room: Room): void
 }>()
@@ -173,6 +174,14 @@ function dateLabel(value: string | null | undefined): string {
             <span class="kv-label">CAD 图层 / 乐观锁版本</span>
             <strong>{{ room.layer_name }} · v{{ room.version }}</strong>
           </div>
+        </div>
+
+        <div class="drawer-section room-assets-action">
+          <div>
+            <strong>房间设备清单</strong>
+            <span>查看本房间全部设备、借用情况和待维护状态。</span>
+          </div>
+          <button class="btn btn-outline" type="button" data-testid="open-room-assets" :disabled="!live" @click="emit('open-room-assets', room)">查看设备清单</button>
         </div>
 
         <div class="drawer-section room-stocktake-action">

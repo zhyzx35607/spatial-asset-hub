@@ -11,11 +11,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from .dxf_parser import parse_dxf_floorplan
-from .schemas import OwnershipType, Role, RoomStatus, WorkflowCreateRequest, WorkflowTransitionRequest, WorkflowType
+from .schemas import (
+    OwnershipType,
+    Role,
+    RoomStatus,
+    WorkflowCreateRequest,
+    WorkflowTransitionRequest,
+    WorkflowType,
+)
 from .workflows import create_workflow_order, transition_workflow_order
 
 
@@ -283,6 +291,56 @@ def _seed_room_assets(conn: sqlite3.Connection) -> None:
         ],
     )
 
+    # Keep the stocktake room useful on first launch while preserving any later
+    # user-managed history. The reservation demo relies on asset 005 staying free.
+    now = datetime.now(UTC).replace(microsecond=0)
+    loan_asset_id = "EQ-STK-101-002"
+    if not conn.execute(
+        "SELECT 1 FROM equipment_loans WHERE asset_id = ? LIMIT 1", (loan_asset_id,)
+    ).fetchone():
+        conn.execute(
+            """
+            INSERT INTO equipment_loans (
+                asset_id, borrower, handled_by, checked_out_at, due_date, handoff_note
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                loan_asset_id,
+                "示例巡检组",
+                "园区设备管理员",
+                now.isoformat(),
+                (now.date() + timedelta(days=2)).isoformat(),
+                "房间盘点演示：热成像巡检仪外借检查",
+            ),
+        )
+
+    maintenance_asset_id = "EQ-STK-101-004"
+    if not conn.execute(
+        "SELECT 1 FROM maintenance_orders WHERE asset_id = ? LIMIT 1",
+        (maintenance_asset_id,),
+    ).fetchone():
+        timestamp = now.isoformat()
+        conn.execute(
+            """
+            INSERT INTO maintenance_orders (
+                order_no, asset_id, room_id, room_code, description, discovered_at,
+                assignee, status, created_by, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+            """,
+            (
+                "MO-STK-101-004-DEMO",
+                maintenance_asset_id,
+                rooms["STK-101"],
+                "STK-101",
+                "网络分析仪端口需要清洁并复测",
+                timestamp,
+                "园区维修组",
+                "系统演示数据",
+                timestamp,
+                timestamp,
+            ),
+        )
+
 
 def seed_demo_data(conn: sqlite3.Connection, sample_dir: Path | None = None) -> None:
     """Populate Nebula Tech Park synthetic ledger if database is empty."""
@@ -422,7 +480,7 @@ def seed_demo_data(conn: sqlite3.Connection, sample_dir: Path | None = None) -> 
     _seed_room_assets(conn)
 
     # Seed 5 representative lifecycle workflow orders across statuses
-    wf1 = create_workflow_order(
+    create_workflow_order(
         conn,
         WorkflowCreateRequest(
             workflow_type=WorkflowType.USAGE_ALLOCATION,

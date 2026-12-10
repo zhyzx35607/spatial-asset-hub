@@ -10,6 +10,7 @@ import MapShortlist from './components/MapShortlist.vue'
 import CheckoutCenter from './components/CheckoutCenter.vue'
 import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
+import RoomAssetInventoryPage from './components/RoomAssetInventoryPage.vue'
 import RoomFloorplanMap from './components/RoomFloorplanMap.vue'
 import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
@@ -48,7 +49,7 @@ import type {
 import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'room-assets' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
@@ -79,6 +80,7 @@ const selectedFloorId = ref<number>(2) // Default to A栋 2F 核心研发层
 const selectedRoom = ref<Room | null>(null)
 const maintenanceRoomId = ref<number | null>(null)
 const inventoryStartRequest = ref<{ roomId?: number; floorId?: number; nonce: number } | null>(null)
+const roomAssetsInitialRoomId = ref<number | null>(null)
 let inventoryRequestNonce = 0
 const labelPrinterOpen = ref(false)
 const labelSelectorOpen = ref(false)
@@ -253,6 +255,12 @@ function handleStartRoomInventory(room: Room) {
   selectedRoom.value = null
   inventoryStartRequest.value = { roomId: room.id, nonce: ++inventoryRequestNonce }
   activeTab.value = 'room-inventory'
+}
+
+function handleOpenRoomAssets(room: Room) {
+  roomAssetsInitialRoomId.value = room.id
+  selectedRoom.value = null
+  activeTab.value = 'room-assets'
 }
 
 function handleOpenRoomMaintenance(roomId: number) {
@@ -657,6 +665,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       <button v-if="canManageRepairRequests" type="button" class="tab-btn" data-testid="repair-requests-tab" :class="{ active: activeTab === 'repair-requests' }" @click="activeTab = 'repair-requests'">报修处理</button>
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
       <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="selectedRoom = null; activeTab = 'room-inventory'">房间盘点</button>
+      <button type="button" class="tab-btn" data-testid="room-assets-tab" :class="{ active: activeTab === 'room-assets' }" @click="roomAssetsInitialRoomId = null; activeTab = 'room-assets'">房间设备清单</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">楼层资产定位</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
@@ -762,6 +771,14 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @consume-scope="(nonce) => { if (inventoryStartRequest?.nonce === nonce) inventoryStartRequest = null }"
       />
 
+      <RoomAssetInventoryPage
+        v-else-if="activeTab === 'room-assets'"
+        :live="isLiveBackend"
+        :rooms="rooms"
+        :floors="floors"
+        :initial-room-id="roomAssetsInitialRoomId"
+      />
+
       <RoomFloorplanMap
         v-else-if="activeTab === 'floorplans'"
         :live="isLiveBackend"
@@ -792,6 +809,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       @checkout-updated="refreshRoomsAfterCheckout"
       @locate-floorplan="handleLocateOnFloorplan"
       @start-room-inventory="handleStartRoomInventory"
+      @open-room-assets="handleOpenRoomAssets"
       @maintenance-room="handleOpenRoomMaintenance"
       @print-label="handlePrintRoomLabels"
     />

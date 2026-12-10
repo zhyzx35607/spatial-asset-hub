@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field, model_validator
 
 
 InventoryStatus = Literal["pending", "found", "not_found", "location_mismatch"]
+RoomInventoryFilter = Literal[
+    "all", "available", "checked_out", "maintenance", "overdue", "upcoming"
+]
 
 
 def _now() -> str:
@@ -51,11 +54,13 @@ def _counts(conn: sqlite3.Connection, inventory_id: int) -> dict[str, int]:
         (inventory_id,),
     ).fetchall()
     expected = [row for row in rows if row["is_expected"]]
+    pending = sum(row["status"] == "pending" for row in expected)
     return {
         "expected": len(expected),
         "found": sum(row["status"] == "found" for row in expected),
         "not_found": sum(row["status"] == "not_found" for row in expected),
-        "pending": sum(row["status"] == "pending" for row in expected),
+        "pending": pending,
+        "unverified": pending,
         "location_mismatch": sum(row["status"] == "location_mismatch" for row in rows),
     }
 
@@ -478,3 +483,139 @@ def register_room_inventory_routes(app, get_db) -> None:
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="room-inventory-{inventory_id}.csv"'},
         )
+
+    _register_live_room_inventory_routes(app, get_db)
+
+
+def _room_assets(conn: sqlite3.Connection, room_id: int) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT a.asset_id, a.name, a.asset_type, a.serial_number,
+               a.condition_status, a.assigned_room_id,
+               l.id AS current_loan_id, l.borrower AS current_holder,
+               l.due_date AS checkout_due_date,
+               m.id AS maintenance_order_id, m.status AS maintenance_status,
+               r.room_code AS assigned_room_code, r.room_name AS assigned_room_name
+        FROM room_assets a
+        LEFT JOIN equipment_loans l
+          ON l.asset_id = a.asset_id AND l.returned_at IS NULL
+        LEFT JOIN maintenance_orders m ON m.id = (
+            SELECT mo.id FROM maintenance_orders mo
+            WHERE mo.asset_id = a.asset_id
+            ORDER BY CASE WHEN mo.status IN ('pending', 'in_progress') THEN 0 ELSE 1 END,
+                     mo.id DESC
+            LIMIT 1
+        )
+        LEFT JOIN rooms r ON r.id = a.assigned_room_id
+        WHERE a.assigned_room_id = ?
+        ORDER BY a.asset_id
+        """,
+        (room_id,),
+    ).fetchall()
+
+    assets = []
+    for row in rows:
+        due_date = row["checkout_due_date"]
+        due_status = "none"
+        if due_date:
+            due_day = date.fromisoformat(str(due_date)[:10])
+            today = datetime.now(UTC).date()
+            if due_day < today:
+                due_status = "overdue"
+            elif due_day <= today + timedelta(days=7):
+                due_status = "upcoming"
+        borrower = row["current_holder"]
+        assets.append(
+            {
+                "asset_id": str(row["asset_id"]),
+                "name": str(row["name"]),
+                "asset_type": str(row["asset_type"]),
+                "serial_number": str(row["serial_number"]),
+                "condition_status": str(row["condition_status"]),
+                "availability": "checked_out"
+                if row["current_loan_id"] is not None
+                else "available",
+                "due_status": due_status,
+                "borrower": borrower,
+                "current_holder": borrower,
+                "checkout_due_date": due_date,
+                "maintenance_status": row["maintenance_status"],
+                "maintenance_due_date": None,
+                "maintenance_order_id": int(row["maintenance_order_id"])
+                if row["maintenance_order_id"] is not None
+                else None,
+                "assigned_room_id": int(row["assigned_room_id"]),
+                "assigned_room_code": row["assigned_room_code"],
+                "assigned_room_name": row["assigned_room_name"],
+                "asset_url": f"/assets/{quote(str(row['asset_id']), safe='')}",
+            }
+        )
+    return assets
+
+
+def _live_counts(assets: list[dict]) -> dict[str, int]:
+    return {
+        "total": len(assets),
+        "available": sum(asset["availability"] == "available" for asset in assets),
+        "checked_out": sum(asset["availability"] == "checked_out" for asset in assets),
+        "overdue": sum(asset["due_status"] == "overdue" for asset in assets),
+        "upcoming": sum(asset["due_status"] == "upcoming" for asset in assets),
+        "maintenance": sum(
+            asset["maintenance_status"] in {"pending", "in_progress"}
+            or asset["condition_status"] != "normal"
+            for asset in assets
+        ),
+        "unavailable": sum(asset["condition_status"] == "unavailable" for asset in assets),
+    }
+
+
+def _register_live_room_inventory_routes(app, get_db) -> None:
+    @app.get("/api/rooms/{room_id}/inventory", tags=["房间设备清单"])
+    def get_room_inventory(
+        room_id: int,
+        status: RoomInventoryFilter = "all",
+        conn=Depends(get_db),
+    ) -> dict:
+        room = conn.execute(
+            """SELECT r.id, r.room_code, r.room_name, r.room_type, r.usable_area_sqm,
+                      f.floor_label, b.code AS building_code, b.name AS building_name
+               FROM rooms r JOIN floors f ON f.id = r.floor_id
+               JOIN buildings b ON b.id = f.building_id WHERE r.id = ?""",
+            (room_id,),
+        ).fetchone()
+        if room is None:
+            raise HTTPException(404, f"房间 {room_id} 不存在。")
+
+        assets = _room_assets(conn, room_id)
+        counts = _live_counts(assets)
+        if status == "available":
+            visible = [asset for asset in assets if asset["availability"] == "available"]
+        elif status == "checked_out":
+            visible = [asset for asset in assets if asset["availability"] == "checked_out"]
+        elif status == "maintenance":
+            visible = [
+                asset
+                for asset in assets
+                if asset["maintenance_status"] in {"pending", "in_progress"}
+                or asset["condition_status"] != "normal"
+            ]
+        elif status in {"overdue", "upcoming"}:
+            visible = [asset for asset in assets if asset["due_status"] == status]
+        else:
+            visible = assets
+
+        return {
+            "room": {
+                "id": int(room["id"]),
+                "room_code": str(room["room_code"]),
+                "room_name": str(room["room_name"]),
+                "room_type": str(room["room_type"]),
+                "usable_area_sqm": float(room["usable_area_sqm"]),
+                "building_code": str(room["building_code"]),
+                "building_name": str(room["building_name"]),
+                "floor_label": str(room["floor_label"]),
+            },
+            "counts": counts,
+            "status": status,
+            "assets": visible,
+        }

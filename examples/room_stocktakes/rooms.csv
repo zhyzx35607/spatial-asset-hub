@@ -1,0 +1,2 @@
+room_code,room_name,building_code,floor_label,space_type,gross_area_sqm,usable_area_sqm,workstation_capacity
+STK-101,房间盘点演示间,BLD-A,1F 创新展示与公共服务层,office,36,32,5

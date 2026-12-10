@@ -33,6 +33,7 @@ from .analytics import capture_utilization
 from spatial_asset_hub.asset_labels.api import register_asset_label_routes
 from spatial_asset_hub.floorplan_map.api import register_floorplan_map_routes
 from spatial_asset_hub.repair_requests.api import register_repair_request_routes
+from spatial_asset_hub.room_inventory.api import register_room_inventory_routes
 from spatial_asset_hub.room_stocktakes.api import register_room_stocktake_routes
 from .checkout import register_checkout_routes, room_out
 
@@ -750,6 +751,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_floorplan_map_routes(app, get_db)
     register_repair_request_routes(app, get_db, app.state.qr_auth)
     register_room_audit_routes(app, get_db, app.state.qr_auth)
+    register_room_inventory_routes(app, get_db)
     register_room_stocktake_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))
     if static_dir.is_dir():
