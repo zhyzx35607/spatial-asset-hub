@@ -11,12 +11,14 @@ import argparse
 import csv
 import io
 import json
+import os
 import sys
 from datetime import UTC, datetime, timedelta
+from http.cookiejar import CookieJar
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
-from urllib.request import Request, build_opener
+from urllib.request import HTTPCookieProcessor, Request, build_opener
 
 
 class ApiSession:
@@ -24,7 +26,30 @@ class ApiSession:
 
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
-        self.opener = build_opener()
+        self.opener = build_opener(HTTPCookieProcessor(CookieJar()))
+
+    def login(self) -> None:
+        username = os.environ.get("SPATIAL_HUB_SMOKE_USERNAME", "demo-admin")
+        password = os.environ.get(
+            "SPATIAL_HUB_SMOKE_PASSWORD", "demo-admin-pass-local-only"
+        )
+        data = urlencode({"username": username, "password": password}).encode("utf-8")
+        request = Request(
+            f"{self.base_url}/auth/login",
+            data=data,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            method="POST",
+        )
+        try:
+            with self.opener.open(request, timeout=15) as response:
+                require(200 <= response.status < 300, "演示账号登录失败")
+        except HTTPError as response:
+            raise AssertionError(f"演示账号登录失败，HTTP {response.code}") from response
+        status, body = self.json("GET", "/auth/me")
+        require(
+            status == 200 and isinstance(body, dict) and body.get("username") == username,
+            "登录会话未生效",
+        )
 
     def request(
         self, method: str, path: str, payload: dict | None = None
@@ -78,6 +103,8 @@ def checkout_phase(base_url: str, state_path: Path, asset_id: str) -> None:
     due_date = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
     checkout_session = ApiSession(base_url)
     observer_session = ApiSession(base_url)
+    checkout_session.login()
+    observer_session.login()
 
     available = checkout_session.ok_json(
         "GET", "/api/equipment-checkout/assets?availability=available"
@@ -272,6 +299,8 @@ def return_phase(base_url: str, state_path: Path) -> None:
     encoded_asset_id = quote(asset_id, safe="")
     observer_session = ApiSession(base_url)
     return_session = ApiSession(base_url)
+    observer_session.login()
+    return_session.login()
 
     detail = observer_session.ok_json(
         "GET", f"/api/equipment-checkout/assets/{encoded_asset_id}"

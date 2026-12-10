@@ -50,6 +50,9 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert "Jordan Kim" in asset_page
     assert "Camera body and spare battery" in asset_page
     assert f"/api/equipment-checkout/loans/{loan['id']}/receipt.html" in asset_page
+    assert f'id="equipment-return-form" data-loan-id="{loan["id"]}"' in asset_page
+    assert 'name="handled_by" value="admin.test"' in asset_page
+    assert '<form id="equipment-checkout-form"' not in asset_page
     overdue = client.get("/api/equipment-checkout/assets?availability=overdue").json()
     assert [asset["asset_id"] for asset in overdue] == [asset_id]
     assert asset_id in client.get("/api/equipment-checkout/loans.csv").text
@@ -77,6 +80,9 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert "Camera body and spare battery" in returned_asset_page
     assert loan["checked_out_at"] in returned_asset_page
     assert returned.json()["returned_at"] in returned_asset_page
+    assert 'id="equipment-checkout-form"' in returned_asset_page
+    assert 'name="due_date" type="date"' in returned_asset_page
+    assert '<form id="equipment-return-form"' not in returned_asset_page
 
 
 def test_equipment_loan_list_filters_and_filtered_csv(client):

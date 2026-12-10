@@ -384,6 +384,33 @@ def register_room_audit_routes(app, get_db, auth) -> None:
                 '<section class="loan-history"><h2>借还记录</h2>'
                 '<p>暂无借还记录。</p></section>'
             )
+        checkout_actions = ""
+        if _principal.role in {"admin", "manager", "requester"}:
+            today = datetime.now(UTC).date()
+            handler = html.escape(_principal.username, quote=True)
+            if current_loan is None:
+                default_due_date = (today + timedelta(days=7)).isoformat()
+                checkout_actions = f"""<section class="equipment-checkout-actions">
+<h2>登记借用</h2>
+<form id="equipment-checkout-form" data-asset-id="{values['asset_id']}">
+<label for="checkout-borrower">借用人</label><input id="checkout-borrower" name="borrower" maxlength="120" required>
+<label for="checkout-handler">借出经办人</label><input id="checkout-handler" name="handled_by" value="{handler}" maxlength="120" required>
+<label for="checkout-due-date">预计归还日期</label><input id="checkout-due-date" name="due_date" type="date" min="{today.isoformat()}" value="{default_due_date}" required>
+<label for="checkout-note">借出备注</label><textarea id="checkout-note" name="handoff_note" maxlength="1000"></textarea>
+<div class="actions"><button type="submit">确认借出</button></div>
+<p id="equipment-checkout-result" role="status" aria-live="polite"></p>
+</form>
+</section>"""
+            else:
+                checkout_actions = f"""<section class="equipment-checkout-actions">
+<h2>登记归还</h2>
+<form id="equipment-return-form" data-loan-id="{int(current_loan['id'])}">
+<label for="return-handler">归还经办人</label><input id="return-handler" name="handled_by" value="{handler}" maxlength="120" required>
+<label for="return-note">归还备注</label><textarea id="return-note" name="return_note" maxlength="1000"></textarea>
+<div class="actions"><button type="submit">确认归还</button></div>
+<p id="equipment-return-result" role="status" aria-live="polite"></p>
+</form>
+</section>"""
         room_options = conn.execute(
             "SELECT id, room_code, room_name FROM rooms ORDER BY room_code"
         ).fetchall()
@@ -459,6 +486,11 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .inventory h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .loan-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .loan-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.equipment-checkout-actions {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.equipment-checkout-actions h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.equipment-checkout-actions input, .equipment-checkout-actions textarea {{ width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
+.equipment-checkout-actions textarea {{ min-height: 80px; }}
+.equipment-checkout-actions p {{ min-height: 1.5em; margin-top: 8px; }}
 .maintenance-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .maintenance-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .repair-request, .repair-request-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
@@ -493,6 +525,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <a href="{maintenance_url}">打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 <a href="/?reservation_asset_id={quote(asset['asset_id'], safe='')}">查看预约日程</a>
+{checkout_actions}
 {loan_history_html}
 {repair_submission_form}
 <section id="repair-request-history" class="repair-request-history" data-asset-id="{values['asset_id']}" aria-live="polite">
@@ -509,6 +542,53 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const loading = document.getElementById("repair-request-loading");
   const recordList = document.getElementById("repair-request-list");
   const statusLabels = {{ pending: "待处理", in_progress: "处理中", completed: "已完成" }};
+  const checkoutForm = document.getElementById("equipment-checkout-form");
+  const returnForm = document.getElementById("equipment-return-form");
+
+  async function submitLoanAction(form, url, result) {{
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    result.textContent = "正在保存…";
+    try {{
+      const response = await fetch(url, {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify(Object.fromEntries(new FormData(form).entries())),
+      }});
+      if (!response.ok) {{
+        const body = await response.json().catch(() => null);
+        const detail = typeof body?.detail === "string" ? body.detail : body?.detail?.message;
+        throw new Error(detail || "登记失败，请稍后重试。");
+      }}
+      result.textContent = "登记成功，正在更新资产状态和借还记录…";
+      window.location.reload();
+    }} catch (error) {{
+      result.textContent = error.message || "登记失败，请稍后重试。";
+      button.disabled = false;
+    }}
+  }}
+
+  checkoutForm?.addEventListener("submit", (event) => {{
+    event.preventDefault();
+    const assetId = checkoutForm.dataset.assetId;
+    const result = document.getElementById("equipment-checkout-result");
+    void submitLoanAction(
+      checkoutForm,
+      `/api/equipment-checkout/assets/${{encodeURIComponent(assetId)}}/checkout`,
+      result,
+    );
+  }});
+
+  returnForm?.addEventListener("submit", (event) => {{
+    event.preventDefault();
+    const loanId = returnForm.dataset.loanId;
+    const result = document.getElementById("equipment-return-result");
+    void submitLoanAction(
+      returnForm,
+      `/api/equipment-checkout/loans/${{encodeURIComponent(loanId)}}/return`,
+      result,
+    );
+  }});
 
   function addText(parent, tagName, text, className) {{
     const element = document.createElement(tagName);
