@@ -39,9 +39,9 @@ class LabelRequest(BaseModel):
     def normalize_asset_ids(cls, asset_ids: list[str]) -> list[str]:
         normalized = [asset_id.strip() for asset_id in asset_ids]
         if any(not asset_id for asset_id in normalized):
-            raise ValueError("Asset identifiers cannot be blank.")
+            raise ValueError("资产编号不能为空。")
         if len(set(normalized)) != len(normalized):
-            raise ValueError("Each asset identifier may appear only once.")
+            raise ValueError("同一批标签中不能重复选择资产。")
         return normalized
 
 
@@ -51,7 +51,7 @@ def _asset_url(base_url: str, asset_id: str) -> str:
         host = parsed.hostname
         parsed.port
     except ValueError as exc:
-        raise HTTPException(422, "Application base URL is invalid.") from exc
+        raise HTTPException(422, "应用访问地址无效，请检查网址和端口。") from exc
     if (
         parsed.scheme not in {"http", "https"}
         or not host
@@ -59,7 +59,7 @@ def _asset_url(base_url: str, asset_id: str) -> str:
         or parsed.username
         or parsed.password
     ):
-        raise HTTPException(422, "Application base URL must be an http or https URL without credentials.")
+        raise HTTPException(422, "应用访问地址必须是有效的 HTTP 或 HTTPS 网址，且不能包含账号密码。")
     path = f"{parsed.path.rstrip('/')}/assets/{quote(str(asset_id), safe='')}"
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
 
@@ -81,7 +81,7 @@ def _load_labels(conn: sqlite3.Connection, req: LabelRequest) -> list[dict[str, 
     records = {str(row["asset_id"]): row for row in rows}
     missing = [asset_id for asset_id in req.asset_ids if asset_id not in records]
     if missing:
-        raise HTTPException(404, f"Asset records not found: {', '.join(missing)}.")
+        raise HTTPException(404, f"未找到以下资产：{', '.join(missing)}。")
 
     labels = []
     for asset_id in req.asset_ids:
@@ -125,12 +125,12 @@ def _layout(req: LabelRequest) -> dict[str, object]:
         label_width, label_height = req.label_width_mm or 66.675, req.label_height_mm or 25.4
         column_gap, row_gap = 3.175, 2.54
     if label_width > page_width or label_height > page_height:
-        raise HTTPException(422, "Label dimensions must fit on the selected paper size.")
+        raise HTTPException(422, "标签尺寸超出所选纸张范围。")
     columns = max(1, int((page_width + column_gap) // (label_width + column_gap)))
     rows = max(1, int((page_height + row_gap) // (label_height + row_gap)))
     labels_per_page = columns * rows
     if req.start_position > labels_per_page:
-        raise HTTPException(422, f"Start position must be from 1 to {labels_per_page} for {req.paper_size.upper()} sheets.")
+        raise HTTPException(422, f"起始位置须在 1 到 {labels_per_page} 之间。")
     grid_width = columns * label_width + (columns - 1) * column_gap
     grid_height = rows * label_height + (rows - 1) * row_gap
     return {
@@ -261,7 +261,7 @@ def _create_pdf(labels: list[dict[str, object]], req: LabelRequest, layout: dict
 def register_asset_label_routes(app: FastAPI, get_db, auth):
     manage_labels = auth.require_roles("admin", "manager")
 
-    @app.post("/api/asset-labels/preview", tags=["Asset labels"])
+    @app.post("/api/asset-labels/preview", tags=["资产标签"])
     def preview_asset_labels(
         req: LabelRequest,
         conn=Depends(get_db),
@@ -272,7 +272,7 @@ def register_asset_label_routes(app: FastAPI, get_db, auth):
         pages = len(labels) if req.layout == "small" else (req.start_position - 1 + len(labels) + layout["labels_per_page"] - 1) // layout["labels_per_page"]
         return {**layout, "pages": pages, "labels": labels}
 
-    @app.post("/api/asset-labels/pdf", tags=["Asset labels"], response_class=Response)
+    @app.post("/api/asset-labels/pdf", tags=["资产标签"], response_class=Response)
     def download_asset_labels(
         req: LabelRequest,
         conn=Depends(get_db),
@@ -281,9 +281,9 @@ def register_asset_label_routes(app: FastAPI, get_db, auth):
         labels = _load_labels(conn, req)
         layout = _layout(req)
         data = _create_pdf(labels, req, layout)
-        filename = f"asset-labels-{req.layout}-{req.paper_size}.pdf"
+        filename = quote(f"资产二维码标签-{req.paper_size}.pdf")
         return Response(
             content=data,
             media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
         )
