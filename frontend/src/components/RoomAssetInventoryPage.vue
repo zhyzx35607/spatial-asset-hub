@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
+import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, Role, Room } from '../types/spatial'
 
 const props = defineProps<{
@@ -58,8 +59,12 @@ const targetRooms = computed(() => props.rooms.filter((room) => room.id !== sele
 const selectedAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) => selectedAssetIds.value.includes(asset.asset_id)),
 )
+const selectedLabelAssetIds = computed(() => selectedLabelAssets.value.map((asset) => asset.asset_id))
 const allVisibleSelected = computed(() =>
   Boolean(inventory.value?.assets.length && inventory.value.assets.every((asset) => selectedAssetIds.value.includes(asset.asset_id))),
+)
+const allVisibleLabelsSelected = computed(() =>
+  Boolean(inventory.value?.assets.length && inventory.value.assets.every((asset) => selectedLabelAssetIds.value.includes(asset.asset_id))),
 )
 const targetRoom = computed(() => props.rooms.find((room) => room.id === targetRoomId.value) ?? null)
 const canMoveAssets = computed(() => props.currentRole === 'admin' || props.currentRole === 'manager')
@@ -124,6 +129,46 @@ function checkoutLabel(asset: RoomInventoryAsset) {
 
 function dateLabel(value: string | null) {
   return value ? value.slice(0, 10) : '—'
+}
+
+function toCatalogAsset(asset: RoomInventoryAsset): CatalogAsset {
+  return {
+    asset_id: asset.asset_id,
+    name: asset.name,
+    asset_type: asset.asset_type,
+    serial_number: asset.serial_number,
+    assigned_room_id: asset.assigned_room_id,
+    assigned_room_code: asset.assigned_room_code,
+    assigned_room_name: asset.assigned_room_name,
+    availability: asset.due_status === 'overdue' || asset.due_status === 'upcoming'
+      ? asset.due_status
+      : asset.availability,
+    current_holder: asset.borrower || asset.current_holder,
+    checkout_due_date: asset.checkout_due_date,
+    due_status: asset.due_status === 'none' ? null : asset.due_status,
+  }
+}
+
+function toggleSelectedAsset(asset: RoomInventoryAsset) {
+  const selected = selectedLabelAssets.value.slice()
+  const index = selected.findIndex((item) => item.asset_id === asset.asset_id)
+  if (index >= 0) selected.splice(index, 1)
+  else selected.push(toCatalogAsset(asset))
+  selectedLabelAssets.value = selected
+}
+
+function toggleVisibleLabels() {
+  if (!inventory.value) return
+  const visibleIds = new Set(inventory.value.assets.map((asset) => asset.asset_id))
+  if (allVisibleLabelsSelected.value) {
+    selectedLabelAssets.value = selectedLabelAssets.value.filter((asset) => !visibleIds.has(asset.asset_id))
+    return
+  }
+  const selectedIds = new Set(selectedLabelAssets.value.map((asset) => asset.asset_id))
+  selectedLabelAssets.value = [
+    ...selectedLabelAssets.value,
+    ...inventory.value.assets.filter((asset) => !selectedIds.has(asset.asset_id)).map(toCatalogAsset),
+  ]
 }
 
 function toggleAsset(assetId: string, checked: boolean) {
@@ -225,6 +270,12 @@ async function confirmMove() {
         </button>
       </div>
       <div class="toolbar-actions">
+        <span class="selection-count">已勾选 {{ selectedLabelAssets.length }} 台标签</span>
+        <button type="button" class="refresh-button" :disabled="!inventory?.assets.length" @click="toggleVisibleLabels">
+          {{ allVisibleLabelsSelected ? '取消标签全选' : '全选标签' }}
+        </button>
+        <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
+        <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
         <span v-if="canMoveAssets && selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
@@ -248,6 +299,7 @@ async function confirmMove() {
       <table class="asset-table">
         <thead>
           <tr>
+            <th><span class="sr-only">勾选打印标签</span></th>
             <th v-if="canMoveAssets" class="selection-cell">
               <input
                 type="checkbox"
@@ -265,20 +317,20 @@ async function confirmMove() {
         </thead>
         <tbody>
           <tr v-for="asset in inventory.assets" :key="asset.asset_id">
+            <td>
+              <input
+                type="checkbox"
+                :checked="selectedLabelAssetIds.includes(asset.asset_id)"
+                :aria-label="`勾选 ${asset.asset_id} 打印标签`"
+                @change="toggleSelectedAsset(asset)"
+              >
+            </td>
             <td v-if="canMoveAssets" class="selection-cell">
               <input
                 type="checkbox"
                 :aria-label="`选择设备 ${asset.name}（${asset.asset_id}）`"
                 :checked="selectedAssetIds.includes(asset.asset_id)"
                 @change="toggleAsset(asset.asset_id, ($event.target as HTMLInputElement).checked)"
-              >
-            </td>
-            <td>
-              <input
-                type="checkbox"
-                :checked="selectedAssetIds.includes(asset.asset_id)"
-                :aria-label="`勾选 ${asset.asset_id} 打印标签`"
-                @change="toggleSelectedAsset(asset)"
               >
             </td>
             <td>

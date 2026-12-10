@@ -46,12 +46,15 @@ describe('房间设备二维码标签', () => {
         live: true,
         rooms: [{ id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as never],
         floors: [],
+        currentRole: 'admin',
+        currentActor: 'admin.lin',
       },
     })
     await flushPromises()
 
     await wrapper.get('[aria-label="勾选 EQ-A101-001 打印标签"]').setValue(true)
     await wrapper.get('[aria-label="勾选 EQ-A101-002 打印标签"]').setValue(true)
+    expect((wrapper.get('button.move-button').element as HTMLButtonElement).disabled).toBe(true)
     await wrapper.get('[data-testid="print-room-asset-labels"]').trigger('click')
 
     expect(wrapper.emitted('print-labels')).toEqual([[[
