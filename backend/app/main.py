@@ -31,6 +31,7 @@ for source_root in Path(__file__).resolve().parents:
 
 from .analytics import capture_utilization
 from spatial_asset_hub.asset_labels.api import register_asset_label_routes
+from spatial_asset_hub.floorplan_map.api import register_floorplan_map_routes
 from spatial_asset_hub.repair_requests.api import register_repair_request_routes
 from spatial_asset_hub.room_stocktakes.api import register_room_stocktake_routes
 from .checkout import register_checkout_routes, room_out
@@ -746,6 +747,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_maintenance_order_routes(app, get_db)
     register_asset_label_routes(app, get_db, app.state.qr_auth)
     register_floorplan_routes(app, get_db)
+    register_floorplan_map_routes(app, get_db)
     register_repair_request_routes(app, get_db, app.state.qr_auth)
     register_room_audit_routes(app, get_db, app.state.qr_auth)
     register_room_stocktake_routes(app, get_db)

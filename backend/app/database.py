@@ -157,6 +157,23 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS room_floorplan_maps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    room_id INTEGER NOT NULL UNIQUE REFERENCES rooms(id) ON DELETE CASCADE,
+    image_name TEXT NOT NULL,
+    image_mime TEXT NOT NULL,
+    image_data BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS room_floorplan_map_pins (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    map_id INTEGER NOT NULL REFERENCES room_floorplan_maps(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    x REAL NOT NULL CHECK (x >= 0 AND x <= 1),
+    y REAL NOT NULL CHECK (y >= 0 AND y <= 1),
+    UNIQUE(map_id, asset_id)
+);
+
 CREATE TABLE IF NOT EXISTS equipment_loans (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,

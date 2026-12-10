@@ -7,11 +7,9 @@ import sqlite3
 from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit, urlunsplit
 
-import qrcode
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
-from qrcode.image.svg import SvgPathImage
 from reportlab.lib.colors import black, white
 from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.units import mm
@@ -65,6 +63,9 @@ def _asset_url(base_url: str, asset_id: str) -> str:
 
 
 def _qr_svg(payload: str) -> str:
+    import qrcode
+    from qrcode.image.svg import SvgPathImage
+
     code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=4, border=2)
     code.add_data(payload)
     code.make(fit=True)
@@ -161,6 +162,8 @@ def _draw_label(
     show_name: bool,
     show_code: bool,
 ) -> None:
+    import qrcode
+
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=1, border=2)
     qr.add_data(str(label["asset_url"]))
     qr.make(fit=True)

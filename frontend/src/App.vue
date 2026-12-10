@@ -10,7 +10,7 @@ import MapShortlist from './components/MapShortlist.vue'
 import CheckoutCenter from './components/CheckoutCenter.vue'
 import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
-import FloorplanLocator from './components/FloorplanLocator.vue'
+import RoomFloorplanMap from './components/RoomFloorplanMap.vue'
 import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
 import MaintenanceOrderCenter from './components/MaintenanceOrderCenter.vue'
@@ -88,6 +88,7 @@ const deepLinkAssetId = Number(pageQuery.get('asset_id'))
 let deepLinkHandled = false
 let deepLinkPrintHandled = false
 const floorplanTargetAssetId = ref<string | null>(null)
+const floorplanTargetRoomId = ref<number | null>(null)
 const colorMode = ref<ColorMode>('status')
 const dxfPreview = ref<DxfParseResult | null>(null)
 const dxfDiffPreview = ref<ReturnType<typeof compareDrawings> | null>(null)
@@ -265,21 +266,31 @@ function handleOpenReservation(assetId?: string | null) {
   activeTab.value = 'reservations'
 }
 
-function handleLocateOnFloorplan(assetId: number) {
-  const room = rooms.value.find((item) => item.id === assetId)
-  if (room) {
-    selectedBuildingId.value = room.building_id
-    selectedFloorId.value = room.floor_id
-  }
+function handleLocateOnFloorplan(roomId: number) {
+  floorplanTargetRoomId.value = roomId
   floorplanTargetAssetId.value = null
   selectedRoom.value = null
   activeTab.value = 'floorplans'
 }
 
-function handleLocateCatalogAsset(assetId: string) {
+async function handleLocateCatalogAsset(assetId: string) {
   floorplanTargetAssetId.value = assetId
+  floorplanTargetRoomId.value = null
   selectedRoom.value = null
   activeTab.value = 'floorplans'
+  if (!isLiveBackend.value) return
+  try {
+    const asset = await roomAuditApi.getAsset(assetId)
+    if (floorplanTargetAssetId.value === assetId && asset.assigned_room_id !== null) {
+      floorplanTargetRoomId.value = asset.assigned_room_id
+    }
+  } catch (error) {
+    notify((error as Error).message || `无法读取设备 ${assetId} 所属空间。`, 'error')
+  }
+}
+
+function handleSelectFloorplanRoom(roomId: number) {
+  floorplanTargetRoomId.value = roomId
 }
 
 function handleQuickWorkflow(room: Room, wfType: WorkflowType) {
@@ -751,14 +762,14 @@ async function handleInspectAudits(order: WorkflowOrder) {
         @consume-scope="(nonce) => { if (inventoryStartRequest?.nonce === nonce) inventoryStartRequest = null }"
       />
 
-      <FloorplanLocator
+      <RoomFloorplanMap
         v-else-if="activeTab === 'floorplans'"
         :live="isLiveBackend"
-        :floors="floors"
         :rooms="rooms"
-        :selected-floor-id="selectedFloorId"
+        :initial-room-id="floorplanTargetRoomId ?? selectedRoom?.id ?? rooms[0]?.id ?? null"
         :initial-asset-id="floorplanTargetAssetId"
-        @select-floor="handleSelectFloor"
+        :can-manage="canManageRepairRequests"
+        @select-room="handleSelectFloorplanRoom"
       />
 
       <OptimizerStudio v-else-if="activeTab === 'planning'" :rooms="rooms" :departments="departments" :live="isLiveBackend" :actor="currentActor" :role="currentRole" @created="(orders) => { workflows.unshift(...orders); refreshOfflineDerived(); activeTab = 'workflows' }" @notify="(message, error) => notify(message, error ? 'error' : 'info')" />

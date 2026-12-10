@@ -25,9 +25,9 @@ const selectedRoomId = ref<number | null>(props.initialRoomId ?? props.rooms[0]?
 const floorplan = ref<RoomFloorplanMap | null>(null)
 const allAssets = ref<CatalogAsset[]>([])
 const searchResults = ref<CatalogAsset[]>([])
-const search = ref('')
+const search = ref(props.initialAssetId ?? '')
 const selectedPinId = ref<number | null>(null)
-const placementAssetId = ref<string | null>(props.initialAssetId ?? null)
+const placementAssetId = ref<string | null>(null)
 const movingPinId = ref<number | null>(null)
 const zoom = ref(1)
 const panX = ref(0)
@@ -56,7 +56,6 @@ const pinnedAssetIds = computed(() => new Set(pins.value.map((pin) => pin.asset_
 const displayedAssets = computed(() => search.value.trim() ? searchResults.value : allAssets.value)
 const unmarkedAssets = computed(() => displayedAssets.value.filter((asset) => !pinnedAssetIds.value.has(asset.asset_id)))
 const activePin = computed(() => pins.value.find((pin) => pin.id === selectedPinId.value) ?? null)
-const activeAsset = computed(() => activePin.value?.asset ?? null)
 const selectedPlacementAsset = computed(() => allAssets.value.find((asset) => asset.asset_id === placementAssetId.value) ?? null)
 const imageUrl = computed(() => {
   if (!floorplan.value) return ''
@@ -74,10 +73,9 @@ watch(() => props.initialRoomId, (roomId) => {
 })
 
 watch(() => props.initialAssetId, (assetId) => {
-  if (assetId) {
-    search.value = assetId
-    placementAssetId.value = assetId
-  }
+  search.value = assetId ?? ''
+  placementAssetId.value = null
+  movingPinId.value = null
 })
 
 watch(() => props.rooms, (rooms) => {
@@ -94,10 +92,10 @@ watch(selectedRoomId, (roomId) => {
 
 watch(() => props.live, () => void loadRoom(selectedRoomId.value), { immediate: true })
 
-watch(search, (query) => {
+watch(() => [props.live, search.value, selectedRoomId.value] as const, ([live, query, roomId]) => {
   const sequence = ++searchSequence
   if (searchTimer) clearTimeout(searchTimer)
-  if (!props.live || !selectedRoomId.value) {
+  if (!live || !roomId) {
     searchResults.value = []
     return
   }
@@ -109,7 +107,7 @@ watch(search, (query) => {
   searching.value = true
   searchTimer = setTimeout(async () => {
     try {
-      const results = await roomAuditApi.searchAssets(query.trim(), false, selectedRoomId.value ?? undefined)
+      const results = await roomAuditApi.searchAssets(query.trim(), false, roomId)
       if (sequence === searchSequence) {
         searchResults.value = results
         const match = results.find((asset) => asset.asset_id.toLocaleLowerCase() === query.trim().toLocaleLowerCase())
@@ -124,7 +122,7 @@ watch(search, (query) => {
       if (sequence === searchSequence) searching.value = false
     }
   }, 180)
-})
+}, { immediate: true })
 
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
