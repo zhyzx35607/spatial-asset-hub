@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Literal
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -45,7 +46,9 @@ class MaintenanceHistoryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fault_description: str = Field(min_length=1, max_length=2000)
+    maintenance_type: Literal["repair", "inspection", "replacement"] = "repair"
     maintenance_date: date
+    handled_by: str = Field(default="", max_length=200)
     resolution: str = Field(min_length=1, max_length=4000)
     cost: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=12, decimal_places=2)
 
@@ -62,7 +65,9 @@ class MaintenanceHistoryPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fault_description: str | None = Field(default=None, min_length=1, max_length=2000)
+    maintenance_type: Literal["repair", "inspection", "replacement"] | None = None
     maintenance_date: date | None = None
+    handled_by: str | None = Field(default=None, min_length=1, max_length=200)
     resolution: str | None = Field(default=None, min_length=1, max_length=4000)
     cost: Decimal | None = Field(default=None, ge=0, max_digits=12, decimal_places=2)
 
@@ -71,7 +76,10 @@ class MaintenanceHistoryPatch(BaseModel):
     def accept_iso_datetime(cls, values: object) -> object:
         if isinstance(values, dict):
             values = dict(values)
-            for field_name in ("fault_description", "maintenance_date", "resolution", "cost"):
+            for field_name in (
+                "fault_description", "maintenance_type", "maintenance_date",
+                "handled_by", "resolution", "cost",
+            ):
                 if field_name in values and values[field_name] is None:
                     raise ValueError("更新字段不能为 null。")
             if "maintenance_date" in values:
@@ -110,7 +118,9 @@ def _history_dict(row: sqlite3.Row) -> dict:
         "asset_id": str(row["asset_id"]),
         "asset_name": str(row["asset_name"]),
         "fault_description": str(row["fault_description"]),
+        "maintenance_type": str(row["maintenance_type"]),
         "maintenance_date": str(row["maintenance_date"]),
+        "handled_by": str(row["handled_by"]),
         "resolution": str(row["resolution"]),
         "cost": cents / 100,
         "cost_cents": cents,
@@ -130,19 +140,35 @@ def register_maintenance_history_routes(app, get_db, auth) -> None:
     )
     def list_history(
         asset_id: str,
+        maintenance_type: Literal["repair", "inspection", "replacement"] | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
         conn: sqlite3.Connection = Depends(get_db),
         _principal: Principal = Depends(auth.require_roles(*READ_ROLES)),
     ) -> list[dict]:
         _asset(conn, asset_id)
+        if start_date and end_date and start_date > end_date:
+            raise HTTPException(status_code=422, detail="开始日期不能晚于结束日期。")
+        filters = ["h.asset_id = ?"]
+        values: list[object] = [asset_id]
+        if maintenance_type is not None:
+            filters.append("h.maintenance_type = ?")
+            values.append(maintenance_type)
+        if start_date is not None:
+            filters.append("h.maintenance_date >= ?")
+            values.append(start_date.isoformat())
+        if end_date is not None:
+            filters.append("h.maintenance_date <= ?")
+            values.append(end_date.isoformat())
         rows = conn.execute(
-            """
+            f"""
             SELECT h.*, a.name AS asset_name
             FROM maintenance_history h
             JOIN room_assets a ON a.asset_id = h.asset_id
-            WHERE h.asset_id = ?
+            WHERE {' AND '.join(filters)}
             ORDER BY h.maintenance_date DESC, h.id DESC
             """,
-            (asset_id,),
+            values,
         ).fetchall()
         return [_history_dict(row) for row in rows]
 
@@ -168,14 +194,17 @@ def register_maintenance_history_routes(app, get_db, auth) -> None:
         cursor = conn.execute(
             """
             INSERT INTO maintenance_history
-                (asset_id, fault_description, maintenance_date, resolution,
+                (asset_id, fault_description, maintenance_type, maintenance_date,
+                 handled_by, resolution,
                  cost_cents, created_by, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 asset_id,
                 fault,
+                request.maintenance_type,
                 request.maintenance_date.isoformat(),
+                request.handled_by.strip() or principal.username,
                 resolution,
                 _money_to_cents(request.cost),
                 principal.username,
@@ -211,6 +240,10 @@ def register_maintenance_history_routes(app, get_db, auth) -> None:
             changes["fault_description"] = changes["fault_description"].strip()
             if not changes["fault_description"]:
                 raise HTTPException(status_code=422, detail="请填写故障描述。")
+        if "handled_by" in changes:
+            changes["handled_by"] = changes["handled_by"].strip()
+            if not changes["handled_by"]:
+                raise HTTPException(status_code=422, detail="请填写处理人。")
         if "resolution" in changes:
             changes["resolution"] = changes["resolution"].strip()
             if not changes["resolution"]:

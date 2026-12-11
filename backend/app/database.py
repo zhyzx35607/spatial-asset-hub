@@ -377,7 +377,9 @@ CREATE TABLE IF NOT EXISTS maintenance_history (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     fault_description TEXT NOT NULL,
+    maintenance_type TEXT NOT NULL DEFAULT 'repair',
     maintenance_date TEXT NOT NULL,
+    handled_by TEXT NOT NULL DEFAULT '',
     resolution TEXT NOT NULL,
     cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (cost_cents >= 0),
     created_by TEXT NOT NULL,
@@ -436,6 +438,27 @@ def init_schema(conn: sqlite3.Connection) -> None:
     # Keep API readers available while a repair or other write transaction commits.
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
+    maintenance_history_columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(maintenance_history)")
+    }
+    if "maintenance_type" not in maintenance_history_columns:
+        conn.execute(
+            "ALTER TABLE maintenance_history ADD COLUMN maintenance_type "
+            "TEXT NOT NULL DEFAULT 'repair'"
+        )
+    if "handled_by" not in maintenance_history_columns:
+        conn.execute(
+            "ALTER TABLE maintenance_history ADD COLUMN handled_by "
+            "TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute(
+        "UPDATE maintenance_history SET handled_by = created_by WHERE handled_by = ''"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_maintenance_history_asset_type_date "
+        "ON maintenance_history(asset_id, maintenance_type, maintenance_date DESC, id DESC)"
+    )
     asset_columns = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(room_assets)")

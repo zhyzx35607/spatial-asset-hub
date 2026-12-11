@@ -86,7 +86,7 @@ def open_asset_detail(page, base_url: str) -> None:
     row = catalog.locator("tbody tr").filter(has_text=ASSET_ID)
     row.get_by_role("button", name="登记借还", exact=True).click()
     detail = page.locator(".checkout-center .equipment-detail")
-    detail.get_by_role("heading", name="维修历史", exact=True).wait_for()
+    detail.get_by_role("heading", name="维护历史", exact=True).wait_for()
 
 
 def verify() -> dict[str, object]:
@@ -105,8 +105,9 @@ def verify() -> dict[str, object]:
         port = listener.getsockname()[1]
 
     suffix = secrets.token_hex(3).upper()
-    fault = f"浏览器烟测故障 {suffix}：设备开机后无法完成自检"
+    fault = f"浏览器烟测事项 {suffix}：设备开机后无法完成自检"
     resolution = f"浏览器烟测处理 {suffix}：更换电源模块并完成连续运行测试"
+    handler = f"烟测处理人 {suffix}"
     repair_date = date.today().isoformat()
     cost = "268.50"
     checks: list[str] = []
@@ -132,17 +133,19 @@ def verify() -> dict[str, object]:
                     login_if_needed(page, base_url, user, password)
                     open_asset_detail(page, base_url)
                     form = page.locator(".maintenance-history-form")
-                    form.get_by_label("故障描述").fill(fault)
-                    form.get_by_label("维修日期").fill(repair_date)
-                    form.get_by_label("维修费用（元）").fill(cost)
+                    form.get_by_label("维护类型").select_option("replacement")
+                    form.get_by_label("维护事项").fill(fault)
+                    form.get_by_label("维护日期").fill(repair_date)
+                    form.get_by_label("费用（元）").fill(cost)
                     form.get_by_label("处理内容").fill(resolution)
+                    form.get_by_label("处理人").fill(handler)
                     with page.expect_response(
                         lambda response: response.request.method == "POST"
                         and response.url.endswith(
                             f"/api/assets/{ASSET_ID}/maintenance-history"
                         )
                     ) as response_info:
-                        form.get_by_role("button", name="保存维修记录", exact=True).click()
+                        form.get_by_role("button", name="保存维护记录", exact=True).click()
                     if response_info.value.status != 201:
                         raise AssertionError(
                             f"新增维修记录接口返回 HTTP {response_info.value.status}。"
@@ -151,7 +154,17 @@ def verify() -> dict[str, object]:
                     expect(page.locator(".maintenance-history-timeline li")).to_contain_text(resolution)
                     expect(page.locator(".maintenance-history-timeline li")).to_contain_text(repair_date)
                     expect(page.locator(".maintenance-history-timeline li")).to_contain_text("¥268.50")
-                    checks.append("通过设备详情表单新增维修记录，并显示故障、处理结果、日期和费用")
+                    expect(page.locator(".maintenance-history-timeline li")).to_contain_text("更换部件")
+                    expect(page.locator(".maintenance-history-timeline li")).to_contain_text(handler)
+
+                    filters = page.locator(".maintenance-history-filters")
+                    filters.get_by_label("维护类型").select_option("inspection")
+                    expect(page.get_by_text("暂无符合条件的维护记录。", exact=True)).to_be_visible()
+                    filters.get_by_label("维护类型").select_option("replacement")
+                    filters.get_by_label("开始日期").fill(repair_date)
+                    filters.get_by_label("结束日期").fill(repair_date)
+                    expect(page.locator(".maintenance-history-timeline li")).to_contain_text(handler)
+                    checks.append("通过设备详情表单新增更换部件记录，并按日期和类型筛选时间线")
 
                 # running_app 已停止第一个 uvicorn 进程；重用同一数据库、密钥和浏览器会话重新启动。
                 with running_app(port, env, work_dir / "app-restarted.log") as base_url:
@@ -162,7 +175,9 @@ def verify() -> dict[str, object]:
                     expect(record).to_contain_text(resolution)
                     expect(record).to_contain_text(repair_date)
                     expect(record).to_contain_text("¥268.50")
-                    checks.append("停止并重启 FastAPI 后，从设备列表重新打开详情，仍可查看完整维修历史")
+                    expect(record).to_contain_text("更换部件")
+                    expect(record).to_contain_text(handler)
+                    checks.append("停止并重启 FastAPI 后，从设备列表重新打开详情，仍可查看完整维护历史")
                 context.close()
             finally:
                 browser.close()
