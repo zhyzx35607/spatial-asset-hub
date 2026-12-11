@@ -68,12 +68,10 @@ def running_app(port: int, env: dict[str, str], log_path: Path):
 
 
 def login_if_needed(page, base_url: str, username: str, password: str) -> None:
-    page.goto(f"{base_url}/")
-    if "/auth/login" in page.url:
-        page.goto(f"{base_url}/auth/login?{urlencode({'next': '/'})}")
-        page.get_by_label("账号").fill(username)
-        page.get_by_label("密码").fill(password)
-        page.get_by_role("button", name="登录", exact=True).click()
+    page.goto(f"{base_url}/auth/login?{urlencode({'next': '/'})}")
+    page.get_by_label("账号").fill(username)
+    page.get_by_label("密码").fill(password)
+    page.get_by_role("button", name="登录", exact=True).click()
     page.wait_for_url(base_url + "/")
 
 
