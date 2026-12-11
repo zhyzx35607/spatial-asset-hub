@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { assetWarrantyApi } from '../services/assetWarrantyApi'
+import { assetQuickGuideApi } from '../services/assetQuickGuideApi'
+import type { AssetQuickGuideManual } from '../services/assetQuickGuideApi'
 import type { WarrantyAsset, WarrantyAssetPayload, WarrantyStatus } from '../types/assetWarranty'
 import type { Room } from '../types/spatial'
 
@@ -31,6 +33,14 @@ const editorOpen = ref(false)
 const saving = ref(false)
 const formError = ref('')
 const editingId = ref<string | null>(null)
+const guideInstructions = ref('')
+const guideManuals = ref<AssetQuickGuideManual[]>([])
+const guideTitleDraft = ref('')
+const guideUrlDraft = ref('')
+const guideLoading = ref(false)
+const guideError = ref('')
+const guideValidationError = ref('')
+let guideLoadVersion = 0
 let loadVersion = 0
 let detailVersion = 0
 
@@ -68,12 +78,20 @@ function clearForm() {
   form.warranty_vendor = ''
   form.warranty_start_date = ''
   form.warranty_expiry_date = ''
+  guideInstructions.value = ''
+  guideManuals.value = []
+  guideTitleDraft.value = ''
+  guideUrlDraft.value = ''
+  guideLoading.value = false
+  guideError.value = ''
+  guideValidationError.value = ''
 }
 
 function openCreate() {
   editingId.value = null
   clearForm()
   formError.value = ''
+  guideValidationError.value = ''
   editorOpen.value = true
 }
 
@@ -89,7 +107,54 @@ function openEdit(asset: WarrantyAsset) {
   form.warranty_start_date = dateLabel(asset.warranty_start_date) === '—' ? '' : dateLabel(asset.warranty_start_date)
   form.warranty_expiry_date = dateLabel(asset.warranty_expiry_date) === '—' ? '' : dateLabel(asset.warranty_expiry_date)
   formError.value = ''
+  guideValidationError.value = ''
   editorOpen.value = true
+  void loadQuickGuide(asset.asset_id)
+}
+
+async function loadQuickGuide(assetId: string) {
+  const version = ++guideLoadVersion
+  guideLoading.value = true
+  guideError.value = ''
+  guideInstructions.value = ''
+  guideManuals.value = []
+  try {
+    const guide = await assetQuickGuideApi.get(assetId)
+    if (version !== guideLoadVersion || editingId.value !== assetId) return
+    guideInstructions.value = guide.instructions
+    guideManuals.value = guide.manuals.map((manual) => ({ ...manual }))
+  } catch (err) {
+    if (version === guideLoadVersion && editingId.value === assetId) {
+      guideError.value = (err as Error).message || '无法加载设备使用说明。'
+    }
+  } finally {
+    if (version === guideLoadVersion) guideLoading.value = false
+  }
+}
+
+function addGuideManual() {
+  const title = guideTitleDraft.value.trim()
+  const url = guideUrlDraft.value.trim()
+  if (!title || !url) {
+    guideValidationError.value = '请填写手册标题和链接后再添加。'
+    return
+  }
+  guideManuals.value.push({ title, url })
+  guideTitleDraft.value = ''
+  guideUrlDraft.value = ''
+  guideValidationError.value = ''
+}
+
+function moveGuideManual(index: number, offset: -1 | 1) {
+  const destination = index + offset
+  if (destination < 0 || destination >= guideManuals.value.length) return
+  const manuals = [...guideManuals.value]
+  ;[manuals[index], manuals[destination]] = [manuals[destination], manuals[index]]
+  guideManuals.value = manuals
+}
+
+function removeGuideManual(index: number) {
+  guideManuals.value = guideManuals.value.filter((_, current) => current !== index)
 }
 
 async function loadAssets() {
@@ -132,7 +197,11 @@ watch(statusFilter, () => void loadAssets())
 onMounted(() => void loadAssets())
 
 async function saveAsset() {
-  if (saving.value) return
+  if (saving.value || guideLoading.value || guideError.value) return
+  if (guideTitleDraft.value.trim() || guideUrlDraft.value.trim()) {
+    guideValidationError.value = '请先添加当前填写的手册链接，或清空未完成的标题和链接。'
+    return
+  }
   const start = form.warranty_start_date.trim() || null
   const expiry = form.warranty_expiry_date.trim() || null
   if (start && expiry && expiry < start) {
@@ -157,15 +226,27 @@ async function saveAsset() {
 
   saving.value = true
   formError.value = ''
+  let assetSaved = false
   try {
     const saved = editingId.value
       ? await assetWarrantyApi.update(editingId.value, payload)
       : await assetWarrantyApi.create(payload)
+    assetSaved = true
+    // Keep a newly created asset in edit mode if its guide write fails, so a
+    // retry updates the asset instead of trying to create it a second time.
+    editingId.value = saved.asset_id
+    await assetQuickGuideApi.save(saved.asset_id, {
+      instructions: guideInstructions.value.trim(),
+      manuals: guideManuals.value.map((manual) => ({ title: manual.title.trim(), url: manual.url.trim() })),
+    })
     editorOpen.value = false
     await loadAssets()
     await selectAsset(saved)
   } catch (err) {
-    formError.value = (err as Error).message || '保存资产失败。'
+    const detail = (err as Error).message || '未知错误。'
+    formError.value = assetSaved
+      ? `资产已保存，但设备使用说明未能保存：${detail}`
+      : `保存资产失败：${detail}`
   } finally {
     saving.value = false
   }
@@ -260,10 +341,41 @@ async function saveAsset() {
           <label>保修开始日期<input v-model="form.warranty_start_date" data-testid="warranty-start-date-input" type="date"></label>
           <label class="full-span">保修到期日期<input v-model="form.warranty_expiry_date" data-testid="warranty-expiry-date-input" type="date"></label>
         </div>
+        <section class="quick-guide-editor" aria-labelledby="quick-guide-editor-title" data-testid="quick-guide-editor">
+          <div class="quick-guide-heading">
+            <div>
+              <h4 id="quick-guide-editor-title">设备使用说明</h4>
+              <p class="warranty-muted">保存简要操作说明，并按展示顺序维护设备手册链接。</p>
+            </div>
+            <button v-if="guideError && editingId" type="button" class="btn btn-outline btn-small" data-testid="quick-guide-reload" :disabled="guideLoading" @click="loadQuickGuide(editingId)">重新加载</button>
+          </div>
+          <p v-if="guideLoading" class="warranty-muted" role="status">正在加载设备使用说明…</p>
+          <p v-if="guideError" class="warranty-error" role="alert">{{ guideError }}</p>
+          <p v-if="guideValidationError" class="warranty-error" role="alert">{{ guideValidationError }}</p>
+          <label class="quick-guide-instructions-label">简要说明
+            <textarea v-model="guideInstructions" data-testid="quick-guide-instructions" :disabled="guideLoading" maxlength="12000" rows="4" placeholder="设备启动、日常使用和停机时的简要步骤"></textarea>
+          </label>
+          <div class="quick-guide-manual-entry">
+            <label>手册标题<input v-model="guideTitleDraft" data-testid="manual-title-input" :disabled="guideLoading" maxlength="120" placeholder="例如：快速操作手册"></label>
+            <label>手册链接<input v-model="guideUrlDraft" data-testid="manual-url-input" :disabled="guideLoading" maxlength="2048" placeholder="https://… 或 /sample-data/manual.pdf"></label>
+            <button type="button" class="btn btn-outline" data-testid="quick-guide-add-manual" :disabled="guideLoading" @click="addGuideManual">添加手册链接</button>
+          </div>
+          <p v-if="!guideManuals.length" class="warranty-muted quick-guide-empty">尚未添加手册链接。</p>
+          <ol v-else class="quick-guide-manuals" data-testid="quick-guide-manual-list">
+            <li v-for="(manual, index) in guideManuals" :key="`${index}-${manual.title}-${manual.url}`" :data-manual-index="index">
+              <div><strong>{{ manual.title }}</strong><code>{{ manual.url }}</code></div>
+              <div class="quick-guide-manual-actions">
+                <button type="button" class="btn btn-outline btn-small" :data-testid="`manual-move-up-${index}`" :disabled="guideLoading || index === 0" @click="moveGuideManual(index, -1)">上移</button>
+                <button type="button" class="btn btn-outline btn-small" :data-testid="`manual-move-down-${index}`" :disabled="guideLoading || index === guideManuals.length - 1" @click="moveGuideManual(index, 1)">下移</button>
+                <button type="button" class="btn btn-outline btn-small" :data-testid="`manual-remove-${index}`" :disabled="guideLoading" @click="removeGuideManual(index)">移除</button>
+              </div>
+            </li>
+          </ol>
+        </section>
         <p v-if="formError" class="warranty-error" role="alert">{{ formError }}</p>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" :disabled="saving" @click="editorOpen = false">取消</button>
-          <button type="submit" class="btn btn-primary" data-testid="asset-save-button" :disabled="saving">{{ saving ? '保存中…' : '保存' }}</button>
+          <button type="submit" class="btn btn-primary" data-testid="asset-save-button" :disabled="saving || guideLoading || Boolean(guideError)">{{ saving ? '保存中…' : '保存' }}</button>
         </div>
       </form>
     </div>
@@ -305,6 +417,20 @@ async function saveAsset() {
 .warranty-muted { color: var(--muted); font-size: 12px; }
 .warranty-editor { width: min(680px, 94vw); max-height: 90vh; overflow: auto; }
 .warranty-editor h3 { margin: 0; }
+.quick-guide-editor { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+.quick-guide-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.quick-guide-heading h4 { margin: 0; font-size: 14px; }
+.quick-guide-heading p { margin: 4px 0 0; }
+.quick-guide-instructions-label, .quick-guide-manual-entry label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; }
+.quick-guide-instructions-label textarea, .quick-guide-manual-entry input { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); font: inherit; font-weight: 400; }
+.quick-guide-instructions-label textarea { resize: vertical; }
+.quick-guide-manual-entry { display: grid; grid-template-columns: minmax(130px, .75fr) minmax(200px, 1.25fr) auto; gap: 8px; align-items: end; }
+.quick-guide-empty { margin: 0; }
+.quick-guide-manuals { display: flex; flex-direction: column; gap: 7px; margin: 0; padding-left: 27px; }
+.quick-guide-manuals li { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.quick-guide-manuals li > div:first-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.quick-guide-manuals code { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.quick-guide-manual-actions { display: flex; gap: 5px; margin-top: 7px; }
 @media (max-width: 920px) { .warranty-layout { grid-template-columns: 1fr; } }
-@media (max-width: 620px) { .warranty-heading { align-items: flex-start; } .warranty-search { width: 100%; align-items: stretch; flex-wrap: wrap; } .warranty-search label { flex: 1 1 100%; } .warranty-search input { width: 100%; } .warranty-toolbar { align-items: stretch; } .warranty-details { grid-template-columns: 1fr 1fr; } .warranty-editor .form-grid { grid-template-columns: 1fr; } .warranty-editor .form-grid .full-span { grid-column: auto; } }
+@media (max-width: 620px) { .warranty-heading { align-items: flex-start; } .warranty-search { width: 100%; align-items: stretch; flex-wrap: wrap; } .warranty-search label { flex: 1 1 100%; } .warranty-search input { width: 100%; } .warranty-toolbar { align-items: stretch; } .warranty-details { grid-template-columns: 1fr 1fr; } .warranty-editor .form-grid { grid-template-columns: 1fr; } .warranty-editor .form-grid .full-span { grid-column: auto; } .quick-guide-manual-entry { grid-template-columns: 1fr; } .quick-guide-manual-entry button { justify-self: start; } }
 </style>

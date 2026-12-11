@@ -6,7 +6,7 @@ import io
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
@@ -16,6 +16,26 @@ from spatial_asset_hub.asset_warranty.api import warranty_status
 
 def _now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
+
+
+def _safe_manual_href(value: str) -> str | None:
+    """Return an escaped href for quick-guide URLs accepted by the API."""
+    if not value or "\\" in value or any(ord(char) < 32 for char in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    external = parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
+    local = (
+        not parsed.scheme
+        and not parsed.netloc
+        and parsed.path.startswith("/")
+        and not parsed.path.startswith("//")
+    )
+    if (not external and not local) or parsed.username or parsed.password:
+        return None
+    return html.escape(value, quote=True)
 
 
 class CreateAuditRequest(BaseModel):
@@ -602,6 +622,39 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             if active_inventories
             else '<section class="inventory"><h2>加入当前盘点</h2><p>当前没有进行中的盘点，请先从空间详情创建盘点。</p></section>'
         )
+        guide_row = conn.execute(
+            "SELECT instructions FROM asset_quick_guides WHERE asset_id = ?",
+            (asset_id,),
+        ).fetchone()
+        guide_instructions = str(guide_row["instructions"] or "").strip() if guide_row else ""
+        guide_manual_rows = conn.execute(
+            """SELECT title, url FROM asset_quick_guide_manuals
+               WHERE asset_id = ? ORDER BY position ASC""",
+            (asset_id,),
+        ).fetchall()
+        manual_items = []
+        for manual in guide_manual_rows:
+            href = _safe_manual_href(str(manual["url"]))
+            if href is not None:
+                title = html.escape(str(manual["title"]))
+                manual_items.append(
+                    f'<li><a href="{href}" target="_blank" rel="noopener noreferrer">{title}</a></li>'
+                )
+        guide_content = []
+        if guide_instructions:
+            guide_content.append(
+                f'<p class="quick-guide-instructions">{html.escape(guide_instructions)}</p>'
+            )
+        if manual_items:
+            guide_content.append(f'<ul class="quick-guide-manuals">{"".join(manual_items)}</ul>')
+        if not guide_content:
+            guide_content.append('<p class="quick-guide-empty">暂无设备使用说明。</p>')
+        quick_guide_section = (
+            '<section class="quick-guide" aria-labelledby="quick-guide-title">'
+            '<h2 id="quick-guide-title">设备使用说明</h2>'
+            + "".join(guide_content)
+            + "</section>"
+        )
         page = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>资产详情 · {values['asset_id']}</title><link rel="icon" href="data:,">
@@ -659,6 +712,12 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .repair-record ul {{ padding-left: 20px; }}
 .repair-record li {{ margin-top: 8px; }}
 .maintenance-link {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #0f766e; text-decoration: none; font-weight: 600; }}
+.quick-guide {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.quick-guide h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.quick-guide-instructions {{ color: #334155; white-space: pre-wrap; overflow-wrap: anywhere; }}
+.quick-guide-empty {{ color: #64748b; }}
+.quick-guide-manuals {{ margin: 10px 0 0; padding-left: 22px; }}
+.quick-guide-manuals li {{ margin-top: 6px; overflow-wrap: anywhere; }}
 </style></head><body><main>
 <a href="/">空间资产中枢</a><p>设备台账详情</p>
 <h1>{values['name']}</h1>
@@ -672,6 +731,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>保修到期日期</dt><dd>{values['warranty_expiry_date'] or '—'}</dd>
 <dt>保修状态</dt><dd>{warranty_label}</dd>
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
+{quick_guide_section}
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
 {repair_submit_link}
 <a href="{maintenance_url}">打开维修看板</a>

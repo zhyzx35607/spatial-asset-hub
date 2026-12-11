@@ -39,3 +39,27 @@ def test_admin_edits_guide_and_requester_reads_updated_guide(client: TestClient,
 
     assert client.delete(guide_url).status_code == 204
     assert client.get(guide_url).json() == {"asset_id": "EQ-QG-001", "instructions": "", "manuals": []}
+
+
+def test_qr_asset_detail_renders_guide_in_order_and_escapes_content(client: TestClient) -> None:
+    asset_id = "EQ-QG-002"
+    assert client.post(
+        "/api/assets", json={"asset_id": asset_id, "name": "说明书展示设备", "asset_type": "仪器"}
+    ).status_code == 201
+    guide = {
+        "instructions": "步骤 & <strong>1</strong>\n保持干燥。",
+        "manuals": [
+            {"title": "本地 <em>快速手册</em>", "url": "/manuals/quick.pdf?lang=zh&edition=1"},
+            {"title": "厂商说明书", "url": "https://example.com/manual.pdf"},
+        ],
+    }
+    assert client.put(f"/api/assets/{asset_id}/quick-guide", json=guide).status_code == 200
+
+    page = client.get(f"/assets/{asset_id}")
+    assert page.status_code == 200
+    body = page.text
+    assert "设备使用说明" in body
+    assert "步骤 &amp; &lt;strong&gt;1&lt;/strong&gt;" in body
+    assert "&lt;em&gt;快速手册&lt;/em&gt;" in body
+    assert 'href="/manuals/quick.pdf?lang=zh&amp;edition=1"' in body
+    assert body.index("快速手册") < body.index("厂商说明书")
