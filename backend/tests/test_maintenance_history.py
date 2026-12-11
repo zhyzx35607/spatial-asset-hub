@@ -62,3 +62,12 @@ def test_asset_maintenance_history_create_order_edit_permissions_and_room_summar
         assert requester.get(history_url).status_code == 200
         assert requester.post(history_url, json=first).status_code == 403
         assert requester.patch(f"{history_url}/{first_id}", json={"cost": 1}).status_code == 403
+
+    restarted_app = create_app(db_path=db_path, seed=False)
+    with authenticated_client_factory(restarted_app) as admin:
+        persisted = admin.get(history_url)
+        assert persisted.status_code == 200
+        persisted_by_id = {row["id"]: row for row in persisted.json()}
+        assert persisted_by_id[first_id]["resolution"] == "更换风扇并连续运行测试"
+        assert persisted_by_id[first_id]["cost"] == 150.25
+        assert persisted_by_id[second_id]["handled_by"] == "李师傅"
