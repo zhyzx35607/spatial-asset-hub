@@ -494,6 +494,10 @@ def _room_assets(conn: sqlite3.Connection, room_id: int) -> list[dict]:
                a.condition_status, a.assigned_room_id,
                l.id AS current_loan_id, l.borrower AS current_holder,
                l.due_date AS checkout_due_date,
+               (SELECT COUNT(*) FROM maintenance_history mh
+                WHERE mh.asset_id = a.asset_id) AS repair_record_count,
+               (SELECT MAX(mh.maintenance_date) FROM maintenance_history mh
+                WHERE mh.asset_id = a.asset_id) AS latest_repair_date,
                m.id AS maintenance_order_id, m.status AS maintenance_status,
                r.room_code AS assigned_room_code, r.room_name AS assigned_room_name
         FROM room_assets a
@@ -539,6 +543,8 @@ def _room_assets(conn: sqlite3.Connection, room_id: int) -> list[dict]:
                 "borrower": borrower,
                 "current_holder": borrower,
                 "checkout_due_date": due_date,
+                "repair_record_count": int(row["repair_record_count"]),
+                "latest_repair_date": row["latest_repair_date"],
                 "maintenance_status": row["maintenance_status"],
                 "maintenance_due_date": None,
                 "maintenance_order_id": int(row["maintenance_order_id"])

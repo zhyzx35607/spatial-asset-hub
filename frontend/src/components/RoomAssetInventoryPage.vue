@@ -351,6 +351,10 @@ async function confirmMove() {
                 {{ maintenanceLabel(asset) }}
               </span>
               <span v-if="asset.maintenance_due_date" class="detail-line">计划：{{ dateLabel(asset.maintenance_due_date) }}</span>
+              <span class="repair-history-line" :class="{ recorded: asset.repair_record_count > 0 }">
+                {{ asset.repair_record_count > 0 ? `维修历史 ${asset.repair_record_count} 条` : '暂无维修历史' }}
+              </span>
+              <span v-if="asset.latest_repair_date" class="detail-line">最近维修：{{ dateLabel(asset.latest_repair_date) }}</span>
             </td>
             <td>{{ conditionLabel(asset.condition_status) }}</td>
             <td><a class="detail-link" :href="asset.asset_url || `/assets/${encodeURIComponent(asset.asset_id)}`" target="_blank" rel="noopener">打开详情 ↗</a></td>
@@ -462,6 +466,8 @@ h2 { margin: 0; font-size: 22px; }
 .status-pill.danger { background: #fff0ee; color: #ab483e; }
 .maintenance-label { color: #557164; }
 .maintenance-label.pending { color: #a25a24; font-weight: 600; }
+.repair-history-line { display: block; margin-top: 5px; color: #829088; font-size: 11px; }
+.repair-history-line.recorded { color: #426f5c; }
 .detail-link { color: #34775a; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .detail-link:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

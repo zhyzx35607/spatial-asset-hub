@@ -29,13 +29,15 @@ describe('房间设备二维码标签', () => {
         {
           asset_id: 'EQ-A101-001', name: '投影仪', asset_type: '投影设备', serial_number: 'SN-001',
           condition_status: 'normal', availability: 'available', due_status: 'none', borrower: null, current_holder: null,
-          checkout_due_date: null, maintenance_status: null, maintenance_due_date: null, maintenance_order_id: null,
+          checkout_due_date: null, repair_record_count: 0, latest_repair_date: null,
+          maintenance_status: null, maintenance_due_date: null, maintenance_order_id: null,
           assigned_room_id: 1, assigned_room_code: 'A101', assigned_room_name: '设备间', asset_url: '/assets/EQ-A101-001',
         },
         {
           asset_id: 'EQ-A101-002', name: '相机', asset_type: '摄像设备', serial_number: 'SN-002',
           condition_status: 'normal', availability: 'checked_out', due_status: 'overdue', borrower: '李明', current_holder: null,
-          checkout_due_date: '2026-12-09', maintenance_status: 'in_progress', maintenance_due_date: '2026-12-12', maintenance_order_id: 4,
+          checkout_due_date: '2026-12-09', repair_record_count: 0, latest_repair_date: null,
+          maintenance_status: 'in_progress', maintenance_due_date: '2026-12-12', maintenance_order_id: 4,
           assigned_room_id: 1, assigned_room_code: 'A101', assigned_room_name: '设备间', asset_url: '/assets/EQ-A101-002',
         },
       ],

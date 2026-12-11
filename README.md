@@ -197,6 +197,35 @@ PYTHONPATH=backend python3 scripts/smoke_floorplan_map.py
 
 本轮实测结果和手机实机扫码限制见 [`docs/asset-label-validation.md`](docs/asset-label-validation.md)。
 
+## 设备维修历史
+
+设备详情页新增“维修记录”区域，管理者可直接记录一次维修的故障描述、维修日期、处理内容和费用（元），也可以打开已有记录进行编辑。记录按维修日期倒序显示为时间线，设备使用者无需进入维修看板即可快速了解故障及处理结果。
+
+资产列表会显示维修状态提示和最近维修日期；打开设备名称即可进入真实详情页查看完整历史。新增或编辑后数据立即保存到应用的 SQLite 数据库，重启后重新打开同一设备详情仍可查看全部记录。
+
+### 使用步骤
+
+1. 启动应用并登录管理员账号，在资产列表搜索设备或打开 `/assets/{资产编号}`。
+2. 在“维修历史”区域点击“新增维修记录”，填写故障描述、维修日期、处理内容和费用后保存。
+3. 在时间线中核对新记录；需要更正时点击该记录的“编辑”，保存后列表和时间线会同步更新。
+4. 使用者登录后打开同一设备详情即可查看时间线和维修结果；返回资产列表可通过维修状态提示识别有历史记录的设备。
+
+维修记录与借还、预约、保养计划互相独立，不会改变设备房间归属或当前借用状态。记录以设备资产编号关联，应用重启或浏览器重新打开页面后仍从数据库读取。
+
+### 维修历史真实浏览器烟测
+
+以下烟测会构建前端，通过 Chromium 打开真实应用，为演示设备新增维修记录，停止并重启应用后重新打开设备详情核对记录仍可查看。它使用 `.tmp` 下的隔离数据库和演示账号，结束后自动清理临时数据。首次运行需安装 Python 与前端依赖及 Chromium：
+
+```bash
+export TMPDIR="$PWD/.tmp"
+mkdir -p "$TMPDIR"
+python3 -m venv "$TMPDIR/venv"
+"$TMPDIR/venv/bin/python" -m pip install -r backend/requirements.txt playwright
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/ms-playwright" "$TMPDIR/venv/bin/python" -m playwright install chromium
+(cd frontend && npm ci && npm run build)
+PLAYWRIGHT_BROWSERS_PATH="$TMPDIR/ms-playwright" "$TMPDIR/venv/bin/python" scripts/smoke_maintenance_history_ui.py
+```
+
 ## 设备报修与维修记录
 
 ### 从资产详情提交报修

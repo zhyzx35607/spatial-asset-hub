@@ -77,6 +77,7 @@ from spatial_asset_hub.maintenance_orders.api import register_maintenance_order_
 from spatial_asset_hub.maintenance_calendar.api import register_maintenance_calendar_routes
 from spatial_asset_hub.asset_warranty.api import register_asset_warranty_routes
 from spatial_asset_hub.asset_quick_guides.api import register_asset_quick_guide_routes
+from spatial_asset_hub.maintenance_history.api import register_maintenance_history_routes
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_ROOT / "spatial_asset_hub.db"
@@ -752,6 +753,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_maintenance_order_routes(app, get_db)
     register_maintenance_calendar_routes(app, get_db, app.state.qr_auth)
     register_asset_label_routes(app, get_db, app.state.qr_auth)
+    register_maintenance_history_routes(app, get_db, app.state.qr_auth)
     register_floorplan_routes(app, get_db)
     register_floorplan_map_routes(app, get_db)
     register_repair_request_routes(app, get_db, app.state.qr_auth)

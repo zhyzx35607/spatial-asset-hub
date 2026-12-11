@@ -11,6 +11,8 @@ export interface RoomInventoryAsset {
   borrower: string | null
   current_holder: string | null
   checkout_due_date: string | null
+  repair_record_count: number
+  latest_repair_date: string | null
   maintenance_status: string | null
   maintenance_due_date: string | null
   maintenance_order_id: number | null

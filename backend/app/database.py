@@ -371,6 +371,22 @@ CREATE TABLE IF NOT EXISTS maintenance_order_records (
     created_at TEXT NOT NULL
 );
 
+-- 面向设备详情页的维修历史。维修工单用于跟踪处理中任务，历史表保存
+-- 已完成的故障、处理结果和费用，便于按设备形成长期时间线。
+CREATE TABLE IF NOT EXISTS maintenance_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    fault_description TEXT NOT NULL,
+    maintenance_date TEXT NOT NULL,
+    resolution TEXT NOT NULL,
+    cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (cost_cents >= 0),
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_maintenance_history_asset_date
+    ON maintenance_history(asset_id, maintenance_date DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS repair_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,

@@ -725,6 +725,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         v-else-if="activeTab === 'checkout'"
         :live="isLiveBackend"
         :can-submit-repair="canSubmitRepair"
+        :session-role="reservationUser?.role ?? null"
         :rooms="rooms"
         :selected-room-id="selectedRoom?.id ?? null"
         :initial-asset-id="deepLinkEquipmentAssetId"

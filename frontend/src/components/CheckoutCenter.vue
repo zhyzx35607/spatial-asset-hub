@@ -14,10 +14,12 @@ import type {
 import type { CatalogAsset } from '../types/roomAudit'
 import { repairRequestsApi } from '../services/repairRequestsApi'
 import type { RepairRequest, RepairRequestStatus } from '../types/repairRequests'
+import MaintenanceHistoryPanel from './MaintenanceHistoryPanel.vue'
 
 const props = defineProps<{
   live: boolean
   canSubmitRepair?: boolean
+  sessionRole?: string | null
   rooms: Room[]
   selectedRoomId: number | null
   initialAssetId?: string | null
@@ -610,6 +612,12 @@ async function refreshDashboard() {
                       </li>
                     </ul>
                   </section>
+
+                  <MaintenanceHistoryPanel
+                    :asset-id="asset.asset_id"
+                    :live="live"
+                    :can-manage="sessionRole === 'admin' || sessionRole === 'manager'"
+                  />
                 </template>
               </div>
             </td>
