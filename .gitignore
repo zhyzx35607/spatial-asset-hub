@@ -23,6 +23,7 @@ build/
 
 # Node / Frontend
 node_modules/
+frontend/.npm-cache/
 frontend/dist/
 frontend/coverage/
 .vite/
