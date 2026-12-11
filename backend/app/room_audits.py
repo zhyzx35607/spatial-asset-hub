@@ -11,6 +11,7 @@ from urllib.parse import quote, urlencode
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+from spatial_asset_hub.asset_warranty.api import warranty_status
 
 
 def _now() -> str:
@@ -62,6 +63,10 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "asset_type": str(row["asset_type"]),
         "serial_number": str(row["serial_number"]),
         "condition_status": str(row["condition_status"]),
+        "warranty_vendor": str(row["warranty_vendor"] or ""),
+        "warranty_start_date": row["warranty_start_date"],
+        "warranty_expiry_date": row["warranty_expiry_date"],
+        "warranty_status": warranty_status(row["warranty_expiry_date"]),
         "assigned_room_id": int(row["assigned_room_id"])
         if row["assigned_room_id"] is not None
         else None,
@@ -218,6 +223,10 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         q: Annotated[str, Query(max_length=120)] = "",
         asset_id: Annotated[str | None, Query(alias="id", max_length=100)] = None,
         room_id: Annotated[int | None, Query(gt=0)] = None,
+        warranty_filter: Annotated[
+            Literal["none", "active", "upcoming", "expired"] | None,
+            Query(alias="warranty_status"),
+        ] = None,
     ) -> list[dict]:
         clauses: list[str] = []
         params: list[object] = []
@@ -231,6 +240,18 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         if room_id is not None:
             clauses.append("a.assigned_room_id = ?")
             params.append(room_id)
+        today = datetime.now(UTC).date()
+        if warranty_filter == "none":
+            clauses.append("(a.warranty_expiry_date IS NULL OR a.warranty_expiry_date = '')")
+        elif warranty_filter == "expired":
+            clauses.append("a.warranty_expiry_date < ?")
+            params.append(today.isoformat())
+        elif warranty_filter == "upcoming":
+            clauses.append("a.warranty_expiry_date BETWEEN ? AND ?")
+            params.extend([today.isoformat(), (today + timedelta(days=30)).isoformat()])
+        elif warranty_filter == "active":
+            clauses.append("a.warranty_expiry_date > ?")
+            params.append((today + timedelta(days=30)).isoformat())
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = conn.execute(_asset_select() + f" {where} ORDER BY a.asset_id LIMIT 500", params).fetchall()
         return [_asset_dict(row) for row in rows]
@@ -261,6 +282,12 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         asset = _asset_dict(row)
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
+        warranty_label = {
+            "none": "未登记",
+            "active": "正常",
+            "upcoming": "即将到期",
+            "expired": "已过期",
+        }.get(str(asset["warranty_status"]), "未知")
         can_submit_repair = _principal.role in {"admin", "manager", "requester"}
         loan_columns = {
             str(column["name"])
@@ -640,6 +667,10 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>序列号</dt><dd>{values['serial_number'] or '—'}</dd>
 <dt>当前归属</dt><dd>{values['location']}</dd>
 <dt>设备状态</dt><dd>{values['condition_status']}</dd>
+<dt>保修厂商</dt><dd>{values['warranty_vendor'] or '—'}</dd>
+<dt>保修开始日期</dt><dd>{values['warranty_start_date'] or '—'}</dd>
+<dt>保修到期日期</dt><dd>{values['warranty_expiry_date'] or '—'}</dd>
+<dt>保修状态</dt><dd>{warranty_label}</dd>
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
 {repair_submit_link}

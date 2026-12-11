@@ -1,0 +1,174 @@
+"""Warranty fields and write routes for the equipment asset catalog."""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+def warranty_status(expiry_date: str | date | None, today: date | None = None) -> str:
+    """Classify an asset warranty using a 30-day upcoming window."""
+    if expiry_date is None or expiry_date == "":
+        return "none"
+    expiry = expiry_date if isinstance(expiry_date, date) else date.fromisoformat(expiry_date)
+    current_day = today or datetime.now(UTC).date()
+    if expiry < current_day:
+        return "expired"
+    if expiry <= current_day + timedelta(days=30):
+        return "upcoming"
+    return "active"
+
+
+def _validate_period(start_date: date | None, expiry_date: date | None) -> None:
+    if start_date and expiry_date and expiry_date < start_date:
+        raise HTTPException(status_code=422, detail="保修到期日期不能早于开始日期。")
+
+
+class AssetFields(BaseModel):
+    asset_id: str = Field(min_length=1, max_length=100)
+    name: str = Field(min_length=1, max_length=200)
+    asset_type: str = Field(min_length=1, max_length=100)
+    serial_number: str | None = Field(default="", max_length=200)
+    assigned_room_id: int | None = Field(default=None, gt=0)
+    condition_status: str = Field(default="normal", max_length=40)
+    warranty_vendor: str | None = Field(default="", max_length=200)
+    warranty_start_date: date | None = None
+    warranty_expiry_date: date | None = None
+
+    @model_validator(mode="after")
+    def valid_period(self) -> AssetFields:
+        if self.warranty_start_date and self.warranty_expiry_date:
+            if self.warranty_expiry_date < self.warranty_start_date:
+                raise ValueError("保修到期日期不能早于开始日期。")
+        return self
+
+
+class AssetPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    asset_type: str | None = Field(default=None, min_length=1, max_length=100)
+    serial_number: str | None = Field(default=None, max_length=200)
+    assigned_room_id: int | None = Field(default=None, gt=0)
+    condition_status: str | None = Field(default=None, min_length=1, max_length=40)
+    warranty_vendor: str | None = Field(default=None, max_length=200)
+    warranty_start_date: date | None = None
+    warranty_expiry_date: date | None = None
+
+
+def _asset_out(row: sqlite3.Row) -> dict:
+    expiry = row["warranty_expiry_date"]
+    return {
+        "asset_id": str(row["asset_id"]),
+        "name": str(row["name"]),
+        "asset_type": str(row["asset_type"]),
+        "serial_number": str(row["serial_number"] or ""),
+        "assigned_room_id": int(row["assigned_room_id"])
+        if row["assigned_room_id"] is not None
+        else None,
+        "assigned_room_code": row["assigned_room_code"],
+        "assigned_room_name": row["assigned_room_name"],
+        "condition_status": str(row["condition_status"]),
+        "warranty_vendor": str(row["warranty_vendor"] or ""),
+        "warranty_start_date": row["warranty_start_date"],
+        "warranty_expiry_date": expiry,
+        "warranty_status": warranty_status(expiry),
+    }
+
+
+def _asset_by_id(conn: sqlite3.Connection, asset_id: str) -> sqlite3.Row:
+    return conn.execute(
+        """SELECT a.*, r.room_code AS assigned_room_code, r.room_name AS assigned_room_name
+           FROM room_assets a LEFT JOIN rooms r ON r.id = a.assigned_room_id
+           WHERE a.asset_id = ?""",
+        (asset_id,),
+    ).fetchone()
+
+
+def register_asset_warranty_routes(app, get_db, auth) -> None:
+    DbConn = Annotated[sqlite3.Connection, Depends(get_db)]
+
+    @app.post("/api/assets", tags=["Assets"], status_code=201)
+    def create_asset(
+        request: AssetFields,
+        response: Response,
+        conn: DbConn,
+        _principal=Depends(auth.require_roles("admin", "manager")),
+    ) -> dict:
+        asset_id = request.asset_id.strip()
+        if not asset_id:
+            raise HTTPException(status_code=422, detail="资产编号不能为空。")
+        if conn.execute("SELECT 1 FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone():
+            raise HTTPException(status_code=409, detail=f"资产编号 {asset_id} 已存在。")
+        if request.assigned_room_id is not None and not conn.execute(
+            "SELECT 1 FROM rooms WHERE id = ?", (request.assigned_room_id,)
+        ).fetchone():
+            raise HTTPException(status_code=422, detail="所选房间不存在。")
+        _validate_period(request.warranty_start_date, request.warranty_expiry_date)
+        conn.execute(
+            """INSERT INTO room_assets
+               (asset_id, name, asset_type, serial_number, assigned_room_id,
+                condition_status, warranty_vendor, warranty_start_date, warranty_expiry_date)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                asset_id,
+                request.name.strip(),
+                request.asset_type.strip(),
+                (request.serial_number or "").strip(),
+                request.assigned_room_id,
+                request.condition_status.strip(),
+                (request.warranty_vendor or "").strip(),
+                request.warranty_start_date.isoformat() if request.warranty_start_date else None,
+                request.warranty_expiry_date.isoformat() if request.warranty_expiry_date else None,
+            ),
+        )
+        response.status_code = 201
+        return _asset_out(
+            _asset_by_id(conn, asset_id)
+        )
+
+    @app.patch("/api/assets/{asset_id:path}", tags=["Assets"])
+    def update_asset(
+        asset_id: str,
+        request: AssetPatch,
+        conn: DbConn,
+        _principal=Depends(auth.require_roles("admin", "manager")),
+    ) -> dict:
+        asset = conn.execute("SELECT * FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone()
+        if asset is None:
+            raise HTTPException(status_code=404, detail=f"资产 {asset_id} 不存在。")
+        changes = request.model_dump(exclude_unset=True)
+        if not changes:
+            raise HTTPException(status_code=422, detail="请至少填写一项要更新的内容。")
+        if "assigned_room_id" in changes and changes["assigned_room_id"] is not None:
+            if not conn.execute(
+                "SELECT 1 FROM rooms WHERE id = ?", (changes["assigned_room_id"],)
+            ).fetchone():
+                raise HTTPException(status_code=422, detail="所选房间不存在。")
+
+        start_date = changes.get("warranty_start_date", asset["warranty_start_date"])
+        expiry_date = changes.get("warranty_expiry_date", asset["warranty_expiry_date"])
+        start_value = date.fromisoformat(start_date) if isinstance(start_date, str) and start_date else start_date
+        expiry_value = date.fromisoformat(expiry_date) if isinstance(expiry_date, str) and expiry_date else expiry_date
+        _validate_period(start_value, expiry_value)
+
+        for key in ("serial_number", "warranty_vendor"):
+            if key in changes:
+                changes[key] = (changes[key] or "").strip()
+        for key in ("name", "asset_type", "condition_status"):
+            if key in changes and changes[key] is not None:
+                changes[key] = changes[key].strip()
+        for key in ("warranty_start_date", "warranty_expiry_date"):
+            if key in changes and changes[key] is not None:
+                changes[key] = changes[key].isoformat()
+        assignments = ", ".join(f"{key} = ?" for key in changes)
+        conn.execute(
+            f"UPDATE room_assets SET {assignments} WHERE asset_id = ?",
+            [*changes.values(), asset_id],
+        )
+        updated = _asset_by_id(conn, asset_id)
+        return _asset_out(updated)

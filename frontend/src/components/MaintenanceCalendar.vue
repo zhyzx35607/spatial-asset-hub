@@ -47,7 +47,6 @@ const minNextDueDate = computed(() => {
   const afterCurrentPlan = addDays(datePart(completingPlan.value.due_date), 1)
   return afterCurrentPlan > today ? afterCurrentPlan : today
 })
-const selectedAsset = computed(() => assets.value.find((asset) => asset.asset_id === assetId.value) ?? null)
 const visiblePlans = computed(() => [...plans.value].sort((a, b) =>
   a.due_date.localeCompare(b.due_date) || a.id - b.id,
 ))

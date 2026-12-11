@@ -75,6 +75,7 @@ from spatial_asset_hub.equipment_checkout.api import register_equipment_checkout
 from spatial_asset_hub.equipment_reservations.api import register_equipment_reservation_routes
 from spatial_asset_hub.maintenance_orders.api import register_maintenance_order_routes
 from spatial_asset_hub.maintenance_calendar.api import register_maintenance_calendar_routes
+from spatial_asset_hub.asset_warranty.api import register_asset_warranty_routes
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_ROOT / "spatial_asset_hub.db"
@@ -755,6 +756,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_repair_request_routes(app, get_db, app.state.qr_auth)
     register_room_move_routes(app, get_db, get_actor_context, app.state.qr_auth)
     register_room_audit_routes(app, get_db, app.state.qr_auth)
+    register_asset_warranty_routes(app, get_db, app.state.qr_auth)
     register_room_inventory_routes(app, get_db)
     register_room_stocktake_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))

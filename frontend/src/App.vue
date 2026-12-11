@@ -11,6 +11,7 @@ import CheckoutCenter from './components/CheckoutCenter.vue'
 import RoomAuditCenter from './components/RoomAuditCenter.vue'
 import RoomInventoryCenter from './components/RoomInventoryCenter.vue'
 import RoomAssetInventoryPage from './components/RoomAssetInventoryPage.vue'
+import AssetWarrantyPage from './components/AssetWarrantyPage.vue'
 import RoomFloorplanMap from './components/RoomFloorplanMap.vue'
 import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
@@ -50,7 +51,7 @@ import type {
 import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'maintenance-calendar' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'room-assets' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'maintenance-calendar' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'room-assets' | 'asset-warranty' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
@@ -670,6 +671,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
       <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="selectedRoom = null; activeTab = 'room-inventory'">房间盘点</button>
       <button type="button" class="tab-btn" data-testid="room-assets-tab" :class="{ active: activeTab === 'room-assets' }" @click="roomAssetsInitialRoomId = null; activeTab = 'room-assets'">房间设备清单</button>
+      <button type="button" class="tab-btn" data-testid="asset-warranty-tab" :class="{ active: activeTab === 'asset-warranty' }" @click="activeTab = 'asset-warranty'">资产保修管理</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'floorplans' }" @click="activeTab = 'floorplans'">楼层资产定位</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'quotas' }" @click="activeTab = 'quotas'">部门面积定额核算与报表导出</button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'planning' }" @click="activeTab = 'planning'">智能空间规划</button>
@@ -792,6 +794,13 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :initial-room-id="roomAssetsInitialRoomId"
         :current-role="currentRole"
         :current-actor="currentActor"
+      />
+
+      <AssetWarrantyPage
+        v-else-if="activeTab === 'asset-warranty'"
+        :live="isLiveBackend"
+        :can-manage="canManageRepairRequests"
+        :rooms="rooms"
       />
 
       <RoomFloorplanMap

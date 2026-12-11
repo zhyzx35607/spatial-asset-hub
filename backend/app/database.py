@@ -152,7 +152,10 @@ CREATE TABLE IF NOT EXISTS room_assets (
     asset_type TEXT NOT NULL,
     serial_number TEXT NOT NULL DEFAULT '',
     assigned_room_id INTEGER REFERENCES rooms(id) ON DELETE SET NULL,
-    condition_status TEXT NOT NULL DEFAULT 'normal'
+    condition_status TEXT NOT NULL DEFAULT 'normal',
+    warranty_vendor TEXT NOT NULL DEFAULT '',
+    warranty_start_date TEXT,
+    warranty_expiry_date TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
@@ -403,6 +406,21 @@ def init_schema(conn: sqlite3.Connection) -> None:
     # Keep API readers available while a repair or other write transaction commits.
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
+    asset_columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(room_assets)")
+    }
+    for column, declaration in (
+        ("warranty_vendor", "TEXT NOT NULL DEFAULT ''"),
+        ("warranty_start_date", "TEXT"),
+        ("warranty_expiry_date", "TEXT"),
+    ):
+        if column not in asset_columns:
+            conn.execute(f"ALTER TABLE room_assets ADD COLUMN {column} {declaration}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_room_assets_warranty_expiry "
+        "ON room_assets(warranty_expiry_date)"
+    )
     inventory_entry_columns = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(room_inventory_entries)")
