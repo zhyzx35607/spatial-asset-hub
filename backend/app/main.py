@@ -37,6 +37,7 @@ from spatial_asset_hub.room_inventory.api import register_room_inventory_routes
 from spatial_asset_hub.room_stocktakes.api import register_room_stocktake_routes
 from spatial_asset_hub.room_move.api import register_room_move_routes
 from .checkout import register_checkout_routes, room_out
+from .asset_depreciation import register_asset_depreciation_routes
 
 from .database import db_session, init_schema, row_to_room_dict
 from .dxf_parser import parse_dxf_floorplan
@@ -761,6 +762,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_asset_quick_guide_routes(app, get_db, app.state.qr_auth)
     register_room_audit_routes(app, get_db, app.state.qr_auth)
     register_asset_warranty_routes(app, get_db, app.state.qr_auth)
+    register_asset_depreciation_routes(app, get_db, app.state.qr_auth)
     register_room_inventory_routes(app, get_db)
     register_room_stocktake_routes(app, get_db)
     static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", BACKEND_ROOT.parent / "frontend" / "dist"))

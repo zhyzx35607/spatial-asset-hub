@@ -11,6 +11,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
+from .depreciation import straight_line_value
 from spatial_asset_hub.asset_warranty.api import warranty_status
 
 
@@ -77,6 +78,18 @@ def _asset_dict(row: sqlite3.Row) -> dict:
             "target_room_code": str(row["latest_target_room_code"]),
             "target_room_name": str(row["latest_target_room_name"]),
         }
+    purchase_date = row["purchase_date"]
+    original_value = row["asset_original_value"]
+    useful_life_years = row["useful_life_years"]
+    if purchase_date is not None and original_value is not None and useful_life_years is not None:
+        accumulated_depreciation, current_value = straight_line_value(
+            original_value, int(useful_life_years), str(purchase_date), date.today()
+        )
+        accumulated_depreciation = float(accumulated_depreciation)
+        current_value = float(current_value)
+    else:
+        accumulated_depreciation = None
+        current_value = None
     return {
         "asset_id": str(row["asset_id"]),
         "name": str(row["name"]),
@@ -87,6 +100,11 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "warranty_start_date": row["warranty_start_date"],
         "warranty_expiry_date": row["warranty_expiry_date"],
         "warranty_status": warranty_status(row["warranty_expiry_date"]),
+        "purchase_date": purchase_date,
+        "asset_original_value": float(original_value) if original_value is not None else None,
+        "useful_life_years": int(useful_life_years) if useful_life_years is not None else None,
+        "accumulated_depreciation": accumulated_depreciation,
+        "current_value": current_value,
         "assigned_room_id": int(row["assigned_room_id"])
         if row["assigned_room_id"] is not None
         else None,
@@ -302,6 +320,13 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         asset = _asset_dict(row)
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
+        values["purchase_date"] = html.escape(str(asset["purchase_date"] or "—"))
+        values["useful_life_years"] = (
+            f"{asset['useful_life_years']} 年" if asset["useful_life_years"] is not None else "—"
+        )
+        for field in ("asset_original_value", "accumulated_depreciation", "current_value"):
+            amount = asset[field]
+            values[field] = f"{amount:,.2f}" if amount is not None else "—"
         warranty_label = {
             "none": "未登记",
             "active": "正常",
@@ -730,6 +755,11 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>保修开始日期</dt><dd>{values['warranty_start_date'] or '—'}</dd>
 <dt>保修到期日期</dt><dd>{values['warranty_expiry_date'] or '—'}</dd>
 <dt>保修状态</dt><dd>{warranty_label}</dd>
+<dt>购置日期</dt><dd>{values['purchase_date']}</dd>
+<dt>资产原值</dt><dd>{values['asset_original_value']} 元</dd>
+<dt>使用年限</dt><dd>{values['useful_life_years']}</dd>
+<dt>累计折旧</dt><dd>{values['accumulated_depreciation']} 元</dd>
+<dt>当前估值</dt><dd>{values['current_value']} 元</dd>
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
 {quick_guide_section}
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>

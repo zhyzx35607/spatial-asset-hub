@@ -6,6 +6,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from backend.app.depreciation import straight_line_value
 
 
 def warranty_status(expiry_date: str | date | None, today: date | None = None) -> str:
@@ -36,12 +37,18 @@ class AssetFields(BaseModel):
     warranty_vendor: str | None = Field(default="", max_length=200)
     warranty_start_date: date | None = None
     warranty_expiry_date: date | None = None
+    purchase_date: date | None = None
+    asset_original_value: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    useful_life_years: int | None = Field(default=None, ge=1, le=100)
 
     @model_validator(mode="after")
     def valid_period(self) -> AssetFields:
         if self.warranty_start_date and self.warranty_expiry_date:
             if self.warranty_expiry_date < self.warranty_start_date:
                 raise ValueError("保修到期日期不能早于开始日期。")
+        _validate_depreciation_fields(
+            self.purchase_date, self.asset_original_value, self.useful_life_years
+        )
         return self
 
 
@@ -56,10 +63,37 @@ class AssetPatch(BaseModel):
     warranty_vendor: str | None = Field(default=None, max_length=200)
     warranty_start_date: date | None = None
     warranty_expiry_date: date | None = None
+    purchase_date: date | None = None
+    asset_original_value: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    useful_life_years: int | None = Field(default=None, ge=1, le=100)
+
+
+def _validate_depreciation_fields(
+    purchase_date: date | None,
+    asset_original_value: float | None,
+    useful_life_years: int | None,
+) -> None:
+    supplied = (purchase_date, asset_original_value, useful_life_years)
+    if any(value is not None for value in supplied) and not all(
+        value is not None for value in supplied
+    ):
+        raise ValueError("购置日期、资产原值和使用年限需同时填写。")
 
 
 def _asset_out(row: sqlite3.Row) -> dict:
     expiry = row["warranty_expiry_date"]
+    purchase_date = row["purchase_date"]
+    original_value = row["asset_original_value"]
+    useful_life_years = row["useful_life_years"]
+    if purchase_date is not None and original_value is not None and useful_life_years is not None:
+        accumulated, current_value = straight_line_value(
+            original_value, int(useful_life_years), str(purchase_date), date.today()
+        )
+        accumulated_value = float(accumulated)
+        current_value_amount = float(current_value)
+    else:
+        accumulated_value = None
+        current_value_amount = None
     return {
         "asset_id": str(row["asset_id"]),
         "name": str(row["name"]),
@@ -75,6 +109,11 @@ def _asset_out(row: sqlite3.Row) -> dict:
         "warranty_start_date": row["warranty_start_date"],
         "warranty_expiry_date": expiry,
         "warranty_status": warranty_status(expiry),
+        "purchase_date": purchase_date,
+        "asset_original_value": float(original_value) if original_value is not None else None,
+        "useful_life_years": int(useful_life_years) if useful_life_years is not None else None,
+        "accumulated_depreciation": accumulated_value,
+        "current_value": current_value_amount,
     }
 
 
@@ -108,8 +147,9 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
         conn.execute(
             """INSERT INTO room_assets
                (asset_id, name, asset_type, serial_number, assigned_room_id,
-                condition_status, warranty_vendor, warranty_start_date, warranty_expiry_date)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                condition_status, warranty_vendor, warranty_start_date, warranty_expiry_date,
+                purchase_date, asset_original_value, useful_life_years)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 asset_id,
                 request.name.strip(),
@@ -120,6 +160,9 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
                 (request.warranty_vendor or "").strip(),
                 request.warranty_start_date.isoformat() if request.warranty_start_date else None,
                 request.warranty_expiry_date.isoformat() if request.warranty_expiry_date else None,
+                request.purchase_date.isoformat() if request.purchase_date else None,
+                request.asset_original_value,
+                request.useful_life_years,
             ),
         )
         response.status_code = 201
@@ -152,6 +195,22 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
         expiry_value = date.fromisoformat(expiry_date) if isinstance(expiry_date, str) and expiry_date else expiry_date
         _validate_period(start_value, expiry_value)
 
+        depreciation_values = {
+            "purchase_date": changes.get("purchase_date", asset["purchase_date"]),
+            "asset_original_value": changes.get(
+                "asset_original_value", asset["asset_original_value"]
+            ),
+            "useful_life_years": changes.get("useful_life_years", asset["useful_life_years"]),
+        }
+        if isinstance(depreciation_values["purchase_date"], str):
+            depreciation_values["purchase_date"] = date.fromisoformat(
+                depreciation_values["purchase_date"]
+            )
+        try:
+            _validate_depreciation_fields(**depreciation_values)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
         for key in ("serial_number", "warranty_vendor"):
             if key in changes:
                 changes[key] = (changes[key] or "").strip()
@@ -161,6 +220,8 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
         for key in ("warranty_start_date", "warranty_expiry_date"):
             if key in changes and changes[key] is not None:
                 changes[key] = changes[key].isoformat()
+        if "purchase_date" in changes and changes["purchase_date"] is not None:
+            changes["purchase_date"] = changes["purchase_date"].isoformat()
         assignments = ", ".join(f"{key} = ?" for key in changes)
         conn.execute(
             f"UPDATE room_assets SET {assignments} WHERE asset_id = ?",

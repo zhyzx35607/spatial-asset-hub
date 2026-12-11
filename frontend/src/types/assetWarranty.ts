@@ -13,6 +13,11 @@ export interface WarrantyAsset {
   warranty_start_date: string | null
   warranty_expiry_date: string | null
   warranty_status: WarrantyStatus
+  purchase_date?: string | null
+  asset_original_value?: number | null
+  useful_life_years?: number | null
+  current_value?: number | null
+  accumulated_depreciation?: number | null
 }
 
 export interface WarrantyAssetPayload {
@@ -25,4 +30,7 @@ export interface WarrantyAssetPayload {
   warranty_vendor?: string | null
   warranty_start_date?: string | null
   warranty_expiry_date?: string | null
+  purchase_date?: string | null
+  asset_original_value?: number | null
+  useful_life_years?: number | null
 }

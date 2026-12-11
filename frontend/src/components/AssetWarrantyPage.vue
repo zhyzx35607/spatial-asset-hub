@@ -54,6 +54,9 @@ const form = reactive({
   warranty_vendor: '',
   warranty_start_date: '',
   warranty_expiry_date: '',
+  purchase_date: '',
+  asset_original_value: '',
+  useful_life_years: '',
 })
 
 const pageTitle = computed(() => statusFilter.value === 'all'
@@ -62,6 +65,15 @@ const pageTitle = computed(() => statusFilter.value === 'all'
 
 function dateLabel(value: string | null | undefined) {
   return value ? value.slice(0, 10) : '—'
+}
+
+function moneyLabel(value: number | null | undefined) {
+  if (value === null || value === undefined) return '—'
+  return new Intl.NumberFormat('zh-CN', {
+    style: 'currency',
+    currency: 'CNY',
+    maximumFractionDigits: 2,
+  }).format(value)
 }
 
 function statusClass(status: WarrantyStatus) {
@@ -78,6 +90,9 @@ function clearForm() {
   form.warranty_vendor = ''
   form.warranty_start_date = ''
   form.warranty_expiry_date = ''
+  form.purchase_date = ''
+  form.asset_original_value = ''
+  form.useful_life_years = ''
   guideInstructions.value = ''
   guideManuals.value = []
   guideTitleDraft.value = ''
@@ -106,6 +121,9 @@ function openEdit(asset: WarrantyAsset) {
   form.warranty_vendor = asset.warranty_vendor ?? ''
   form.warranty_start_date = dateLabel(asset.warranty_start_date) === '—' ? '' : dateLabel(asset.warranty_start_date)
   form.warranty_expiry_date = dateLabel(asset.warranty_expiry_date) === '—' ? '' : dateLabel(asset.warranty_expiry_date)
+  form.purchase_date = dateLabel(asset.purchase_date) === '—' ? '' : dateLabel(asset.purchase_date)
+  form.asset_original_value = asset.asset_original_value == null ? '' : String(asset.asset_original_value)
+  form.useful_life_years = asset.useful_life_years == null ? '' : String(asset.useful_life_years)
   formError.value = ''
   guideValidationError.value = ''
   editorOpen.value = true
@@ -208,6 +226,22 @@ async function saveAsset() {
     formError.value = '保修到期日期不能早于开始日期。'
     return
   }
+  const depreciationFields = [form.purchase_date, form.asset_original_value.trim(), form.useful_life_years.trim()]
+  const depreciationFieldCount = depreciationFields.filter(Boolean).length
+  if (depreciationFieldCount > 0 && depreciationFieldCount < depreciationFields.length) {
+    formError.value = '请同时填写购置日期、资产原值和使用年限，或将三项全部留空。'
+    return
+  }
+  const originalValue = form.asset_original_value.trim() ? Number(form.asset_original_value) : null
+  const usefulLifeYears = form.useful_life_years.trim() ? Number(form.useful_life_years) : null
+  if (originalValue !== null && (!Number.isFinite(originalValue) || originalValue <= 0)) {
+    formError.value = '资产原值必须是大于 0 的有效金额。'
+    return
+  }
+  if (usefulLifeYears !== null && (!Number.isInteger(usefulLifeYears) || usefulLifeYears < 1 || usefulLifeYears > 100)) {
+    formError.value = '使用年限须为 1 至 100 之间的整数。'
+    return
+  }
   if (!editingId.value && (!form.asset_id.trim() || !form.name.trim() || !form.asset_type.trim())) {
     formError.value = '请填写资产编号、名称和类型。'
     return
@@ -221,6 +255,9 @@ async function saveAsset() {
     warranty_vendor: form.warranty_vendor.trim() || null,
     warranty_start_date: start,
     warranty_expiry_date: expiry,
+    purchase_date: form.purchase_date || null,
+    asset_original_value: originalValue,
+    useful_life_years: usefulLifeYears,
   }
   if (!editingId.value) payload.asset_id = form.asset_id.trim()
 
@@ -321,6 +358,11 @@ async function saveAsset() {
             <div><dt>保修开始</dt><dd>{{ dateLabel(selectedAsset.warranty_start_date) }}</dd></div>
             <div><dt>保修到期</dt><dd>{{ dateLabel(selectedAsset.warranty_expiry_date) }}</dd></div>
             <div><dt>保修状态</dt><dd><span class="warranty-status" :class="statusClass(selectedAsset.warranty_status)">{{ statusLabels[selectedAsset.warranty_status] }}</span></dd></div>
+            <div><dt>购置日期</dt><dd>{{ dateLabel(selectedAsset.purchase_date) }}</dd></div>
+            <div><dt>资产原值</dt><dd>{{ moneyLabel(selectedAsset.asset_original_value) }}</dd></div>
+            <div><dt>使用年限</dt><dd>{{ selectedAsset.useful_life_years == null ? '—' : `${selectedAsset.useful_life_years} 年` }}</dd></div>
+            <div><dt>当前估值</dt><dd>{{ moneyLabel(selectedAsset.current_value) }}</dd></div>
+            <div><dt>累计折旧</dt><dd>{{ moneyLabel(selectedAsset.accumulated_depreciation) }}</dd></div>
           </dl>
         </aside>
       </div>
@@ -340,6 +382,9 @@ async function saveAsset() {
           <label>保修厂商<input v-model="form.warranty_vendor" data-testid="warranty-vendor-input" maxlength="200" placeholder="例如：设备原厂"></label>
           <label>保修开始日期<input v-model="form.warranty_start_date" data-testid="warranty-start-date-input" type="date"></label>
           <label class="full-span">保修到期日期<input v-model="form.warranty_expiry_date" data-testid="warranty-expiry-date-input" type="date"></label>
+          <label>购置日期<input v-model="form.purchase_date" data-testid="asset-purchase-date-input" type="date"></label>
+          <label>资产原值（元）<input v-model="form.asset_original_value" data-testid="asset-original-value-input" type="text" inputmode="decimal" placeholder="例如：12000"></label>
+          <label>使用年限（年）<input v-model="form.useful_life_years" data-testid="asset-useful-life-input" type="text" inputmode="numeric" placeholder="例如：5"></label>
         </div>
         <section class="quick-guide-editor" aria-labelledby="quick-guide-editor-title" data-testid="quick-guide-editor">
           <div class="quick-guide-heading">

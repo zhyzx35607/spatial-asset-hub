@@ -155,7 +155,10 @@ CREATE TABLE IF NOT EXISTS room_assets (
     condition_status TEXT NOT NULL DEFAULT 'normal',
     warranty_vendor TEXT NOT NULL DEFAULT '',
     warranty_start_date TEXT,
-    warranty_expiry_date TEXT
+    warranty_expiry_date TEXT,
+    purchase_date TEXT,
+    asset_original_value REAL,
+    useful_life_years INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
@@ -467,6 +470,9 @@ def init_schema(conn: sqlite3.Connection) -> None:
         ("warranty_vendor", "TEXT NOT NULL DEFAULT ''"),
         ("warranty_start_date", "TEXT"),
         ("warranty_expiry_date", "TEXT"),
+        ("purchase_date", "TEXT"),
+        ("asset_original_value", "REAL"),
+        ("useful_life_years", "INTEGER"),
     ):
         if column not in asset_columns:
             conn.execute(f"ALTER TABLE room_assets ADD COLUMN {column} {declaration}")
