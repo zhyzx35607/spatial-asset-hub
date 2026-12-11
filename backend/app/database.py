@@ -160,6 +160,20 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS asset_quick_guides (
+    asset_id TEXT PRIMARY KEY REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    instructions TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS asset_quick_guide_manuals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES asset_quick_guides(asset_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    UNIQUE(asset_id, position)
+);
+
 CREATE TABLE IF NOT EXISTS maintenance_schedules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
