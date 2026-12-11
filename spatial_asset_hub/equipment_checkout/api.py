@@ -13,7 +13,10 @@ from fastapi import Depends, HTTPException
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
+from backend.app.qr_auth import Principal
+
 UPCOMING_DAYS = 7
+CHECKOUT_ROLES = ("admin", "manager", "requester")
 
 
 class CheckoutRequest(BaseModel):
@@ -181,7 +184,7 @@ def _conflict(conn: sqlite3.Connection, asset_id: str) -> HTTPException:
     )
 
 
-def register_equipment_checkout_routes(app, get_db) -> None:
+def register_equipment_checkout_routes(app, get_db, auth) -> None:
     @app.get("/api/equipment-checkout/assets", tags=["设备借用"])
     def list_assets(
         availability: Literal[
@@ -247,7 +250,10 @@ def register_equipment_checkout_routes(app, get_db) -> None:
         status_code=201,
     )
     def checkout_asset(
-        asset_id: str, request: CheckoutRequest, conn=Depends(get_db)
+        asset_id: str,
+        request: CheckoutRequest,
+        principal: Principal = Depends(auth.require_roles(*CHECKOUT_ROLES)),
+        conn=Depends(get_db),
     ) -> dict:
         conn.execute("BEGIN IMMEDIATE")
         if not conn.execute(
@@ -267,7 +273,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
                 (
                     asset_id,
                     request.borrower.strip(),
-                    request.handled_by.strip(),
+                    principal.username,
                     _now().isoformat(),
                     request.due_date.isoformat(),
                     request.handoff_note,
@@ -285,7 +291,10 @@ def register_equipment_checkout_routes(app, get_db) -> None:
         "/api/equipment-checkout/loans/{loan_id}/return", tags=["设备借用"]
     )
     def return_asset(
-        loan_id: int, request: ReturnRequest, conn=Depends(get_db)
+        loan_id: int,
+        request: ReturnRequest,
+        principal: Principal = Depends(auth.require_roles(*CHECKOUT_ROLES)),
+        conn=Depends(get_db),
     ) -> dict:
         conn.execute("BEGIN IMMEDIATE")
         loan = conn.execute(
@@ -302,7 +311,7 @@ def register_equipment_checkout_routes(app, get_db) -> None:
             (
                 _now().isoformat(),
                 request.return_note,
-                request.handled_by.strip(),
+                principal.username,
                 loan_id,
             ),
         )

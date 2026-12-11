@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Annotated
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -125,15 +124,13 @@ def _history_dict(row: sqlite3.Row) -> dict:
 def register_maintenance_history_routes(app, get_db, auth) -> None:
     """Register the authenticated asset repair timeline endpoints."""
 
-    DbConn = Annotated[sqlite3.Connection, Depends(get_db)]
-
     @app.get(
         "/api/assets/{asset_id:path}/maintenance-history",
         tags=["设备维修历史"],
     )
     def list_history(
         asset_id: str,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal: Principal = Depends(auth.require_roles(*READ_ROLES)),
     ) -> list[dict]:
         _asset(conn, asset_id)
@@ -157,7 +154,7 @@ def register_maintenance_history_routes(app, get_db, auth) -> None:
     def create_history(
         asset_id: str,
         request: MaintenanceHistoryCreate,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         principal: Principal = Depends(auth.require_roles(*WRITE_ROLES)),
     ) -> dict:
         _asset(conn, asset_id)
@@ -202,7 +199,7 @@ def register_maintenance_history_routes(app, get_db, auth) -> None:
         asset_id: str,
         record_id: int,
         request: MaintenanceHistoryPatch,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal: Principal = Depends(auth.require_roles(*WRITE_ROLES)),
     ) -> dict:
         _asset(conn, asset_id)

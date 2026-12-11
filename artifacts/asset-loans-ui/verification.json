@@ -1,12 +1,94 @@
 {
-  "verified_at": "2026-12-10T07:01:28.527864+00:00",
+  "verified_at": "2026-12-11T16:04:49.290089+00:00",
   "application": "FastAPI with production-built Vue frontend",
   "asset_id": "EQ-A105-002",
   "checks": [
     "页面登记借出，并显示当前借用人、预计归还日和借出备注",
     "页面按“借出中”筛选后显示该设备和当前借用人",
-    "页面登记归还后清除当前借用，并在历史记录中保留借用人、归还经办人和备注",
+    "页面登记归还后清除当前借用，历史记录保留借用人、会话归还经办人和备注",
     "页面“已归还”历史筛选可查到记录，设备状态恢复为“可借用”"
+  ],
+  "api_responses": [
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/loans",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets/EQ-A105-002",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/equipment-checkout/assets/EQ-A105-002/checkout",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/loans",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets/EQ-A105-002",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/equipment-checkout/loans/2/return",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/loans",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets/EQ-A105-002",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/loans",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "/api/equipment-checkout/assets",
+      "status": 200
+    }
   ],
   "screenshots": [
     "01-checkout-registered.png",

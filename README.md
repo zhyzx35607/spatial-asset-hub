@@ -64,7 +64,24 @@ npm run dev -- --host 0.0.0.0
 
 扫描资产已有二维码会打开原有 `/assets/{资产编号}` 详情页，可查看当前借用人、归还日期和借用记录入口。二维码链接格式保持不变。借用看板支持按借用人搜索，并按到期日和状态查看清单；可导出当前借用 CSV 留档。
 
-本地端到端冒烟步骤见 [`docs/asset-loans-smoke.md`](docs/asset-loans-smoke.md)。
+运行浏览器端到端冒烟验证时，先构建前端，再在临时 Python 环境安装后端依赖与 Playwright Chromium：
+
+```bash
+cd frontend
+npm ci
+npm run build
+cd ..
+export TMPDIR="$PWD/.tmp"
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/frontend/.pw-browsers"
+mkdir -p "$TMPDIR/venv"
+python3 -m venv "$TMPDIR/venv/asset-checkout-smoke"
+source "$TMPDIR/venv/asset-checkout-smoke/bin/activate"
+pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
+python3 scripts/smoke_equipment_checkout_ui.py
+```
+
+脚本会使用隔离 SQLite 启动真实 FastAPI 应用和生产构建前端，通过浏览器完成借用登记、借出状态筛选、归还及历史记录查看；验证截图和 JSON 结果默认写入 `artifacts/asset-loans-ui/`。本地 HTTP 服务和临时数据库会在脚本结束时关闭和清理。既有手动接口流程见 [`docs/asset-loans-smoke.md`](docs/asset-loans-smoke.md)。
 
 ## 设备保修与到期筛选
 
@@ -74,7 +91,7 @@ npm run dev -- --host 0.0.0.0
 
 在“资产保修管理”中搜索并选中已有设备，点击列表或详情中的“编辑”即可在现有资产编辑表单的“简要说明”中维护使用说明；无需创建新资产。管理员或主管可以添加带标题和网址的手册链接，并使用“上移”“下移”调整顺序、“移除”删除链接。链接可使用 `https://`、`http://` 或应用内绝对路径。保存后，扫码设备标签上的二维码仍进入原有 `/assets/{资产编号}` 详情页，详情中直接显示对应设备的说明和手册入口。查看说明需要登录；编辑需要管理员或主管权限。
 
-验证时使用测试设备，在既有编辑表单写入设备操作说明，并添加标题为“离心机快速操作手册（本地示例）”、链接为 `/sample-data/centrifuge-quick-guide.html` 的本地手册；保存后用该设备二维码打开同一资产详情，核对说明文字和手册标题、顺序及链接。可执行的本地浏览器验证步骤、测试数据和结果见 [`docs/asset-quick-guides-validation.md`](docs/asset-quick-guides-validation.md)。
+验证时使用测试设备，在既有编辑表单写入设备操作说明，并添加标题为“离心机快速操作手册（本地示例）”、链接为 `/sample-data/centrifuge-quick-guide.html` 的本地手册；保存后用该设备二维码打开同一资产详情，核对说明文字和手册标题、顺序及链接。浏览器端到端验证脚本为 [`scripts/smoke_asset_quick_guides_ui.py`](scripts/smoke_asset_quick_guides_ui.py)，运行前需构建前端并安装 Playwright Chromium。
 
 ## 设备保养计划与到期清单
 

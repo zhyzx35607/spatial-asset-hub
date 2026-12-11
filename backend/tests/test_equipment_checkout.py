@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
 
 def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     asset_id = "EQ-A105-002"
@@ -36,7 +40,7 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert detail_response["asset"]["current_holder"] == "Morgan Lee"
     assert detail_response["asset"]["due_status"] == "overdue"
     assert detail_response["current_loan"]["id"] == loan["id"]
-    assert detail_response["current_loan"]["handled_by"] == "Jordan Kim"
+    assert detail_response["current_loan"]["handled_by"] == "admin.test"
     assert (
         detail_response["history"][0]["handoff_note"] == "Camera body and spare battery"
     )
@@ -47,7 +51,7 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert "Morgan Lee" in asset_page
     assert "逾期" in asset_page
     assert due_date in asset_page
-    assert "Jordan Kim" in asset_page
+    assert "admin.test" in asset_page
     assert "Camera body and spare battery" in asset_page
     assert f"/api/equipment-checkout/loans/{loan['id']}/receipt.html" in asset_page
     assert f'id="equipment-return-form" data-loan-id="{loan["id"]}"' in asset_page
@@ -68,14 +72,14 @@ def test_equipment_checkout_conflict_overdue_history_csv_and_return(client):
     assert after_return["current_loan"] is None
     assert after_return["asset"]["availability"] == "available"
     assert after_return["history"][0]["return_note"] == "Battery and case returned"
-    assert after_return["history"][0]["return_handled_by"] == "Taylor Wu"
+    assert after_return["history"][0]["return_handled_by"] == "admin.test"
     returned_asset_page = client.get(f"/assets/{asset_id}").text
     assert "可借用" in returned_asset_page
     assert "当前借用人" not in returned_asset_page
     assert "借还记录" in returned_asset_page
     assert "Morgan Lee" in returned_asset_page
-    assert "Jordan Kim" in returned_asset_page
-    assert "Taylor Wu" in returned_asset_page
+    assert "admin.test" in returned_asset_page
+    assert "Taylor Wu" not in returned_asset_page
     assert "Battery and case returned" in returned_asset_page
     assert "Camera body and spare battery" in returned_asset_page
     assert loan["checked_out_at"] in returned_asset_page
@@ -116,7 +120,7 @@ def test_equipment_loan_list_filters_and_filtered_csv(client):
     )
     assert filtered.status_code == 200
     assert [loan["id"] for loan in filtered.json()] == [overdue.json()["id"]]
-    assert filtered.json()[0]["handled_by"] == "陈管理员"
+    assert filtered.json()[0]["handled_by"] == "admin.test"
 
     csv_response = client.get(
         "/api/equipment-checkout/loans.csv",
@@ -133,7 +137,7 @@ def test_equipment_loan_list_filters_and_filtered_csv(client):
         json={"handled_by": "王管理员"},
     )
     assert returned.status_code == 200
-    assert returned.json()["return_handled_by"] == "王管理员"
+    assert returned.json()["return_handled_by"] == "admin.test"
     returned_rows = client.get(
         "/api/equipment-checkout/loans", params={"status": "returned"}
     ).json()
@@ -171,3 +175,42 @@ def test_equipment_due_date_window_boundaries(client):
     assert assets["EQ-A105-001"]["due_status"] == "upcoming"
     assert assets["EQ-A102-001"]["due_status"] == "upcoming"
     assert assets["EQ-A105-002"]["due_status"] is None
+
+
+def test_checkout_writes_require_an_allowed_session_and_ignore_forged_handlers(
+    tmp_path, authenticated_client_factory
+):
+    app = create_app(db_path=tmp_path / "checkout-auth.db", seed=True)
+    payload = {
+        "borrower": "Morgan Lee",
+        "due_date": (date.today() + timedelta(days=3)).isoformat(),
+        "handled_by": "spoofed operator",
+    }
+
+    with TestClient(app) as anonymous:
+        response = anonymous.post(
+            "/api/equipment-checkout/assets/EQ-A105-002/checkout", json=payload
+        )
+    assert response.status_code == 401
+
+    with authenticated_client_factory(
+        app, "auditor.test", "synthetic-auditor-pass"
+    ) as auditor:
+        response = auditor.post(
+            "/api/equipment-checkout/assets/EQ-A105-002/checkout", json=payload
+        )
+        assert response.status_code == 403
+
+    with authenticated_client_factory(app) as admin:
+        checked_out = admin.post(
+            "/api/equipment-checkout/assets/EQ-A105-002/checkout", json=payload
+        )
+        assert checked_out.status_code == 201
+        assert checked_out.json()["handled_by"] == "admin.test"
+
+        returned = admin.post(
+            f"/api/equipment-checkout/loans/{checked_out.json()['id']}/return",
+            json={"handled_by": "spoofed return operator"},
+        )
+        assert returned.status_code == 200
+        assert returned.json()["return_handled_by"] == "admin.test"

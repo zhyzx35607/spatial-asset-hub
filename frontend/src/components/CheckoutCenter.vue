@@ -19,6 +19,7 @@ import MaintenanceHistoryPanel from './MaintenanceHistoryPanel.vue'
 const props = defineProps<{
   live: boolean
   canSubmitRepair?: boolean
+  sessionUser?: string | null
   sessionRole?: string | null
   rooms: Room[]
   selectedRoomId: number | null
@@ -74,13 +75,12 @@ const detailLoading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const borrower = ref('')
-const handledBy = ref('')
 const dueDate = ref(defaultDueDate())
 const handoffNote = ref('')
-const returnHandledBy = ref('')
 const returnNote = ref('')
 
 const roomOptions = computed(() => props.rooms)
+const canManageEquipmentLoans = computed(() => ['admin', 'manager', 'requester'].includes(props.sessionRole ?? ''))
 const visibleAssets = computed(() => {
   const query = assetSearch.value.trim().toLocaleLowerCase()
   return assets.value.filter((asset) => {
@@ -185,10 +185,8 @@ async function openAsset(assetId: string) {
   repairRequestNotice.value = ''
   error.value = ''
   borrower.value = ''
-  handledBy.value = ''
   dueDate.value = defaultDueDate()
   handoffNote.value = ''
-  returnHandledBy.value = ''
   returnNote.value = ''
   detailLoading.value = true
   void loadRepairRequests(assetId)
@@ -328,18 +326,16 @@ function toggleVisibleAssets() {
 }
 
 async function submitCheckout() {
-  if (!selectedAsset.value || !borrower.value.trim() || !handledBy.value.trim()) return
+  if (!selectedAsset.value || !borrower.value.trim()) return
   error.value = ''
   saving.value = true
   try {
     await spatialApi.checkoutEquipmentAsset(selectedAsset.value.asset_id, {
       borrower: borrower.value.trim(),
-      handled_by: handledBy.value.trim(),
       due_date: dueDate.value,
       handoff_note: handoffNote.value.trim(),
     })
     borrower.value = ''
-    handledBy.value = ''
     handoffNote.value = ''
     await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
   } catch (err) {
@@ -358,15 +354,13 @@ async function submitCheckout() {
 }
 
 async function submitReturn(loan: EquipmentCheckoutLoan) {
-  if (!selectedAsset.value || !returnHandledBy.value.trim()) return
+  if (!selectedAsset.value) return
   error.value = ''
   saving.value = true
   try {
     await spatialApi.returnEquipmentCheckout(loan.id, {
-      handled_by: returnHandledBy.value.trim(),
       return_note: returnNote.value.trim(),
     })
-    returnHandledBy.value = ''
     returnNote.value = ''
     await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
   } catch (err) {
@@ -544,19 +538,21 @@ async function refreshDashboard() {
                   </div>
                   <p v-else class="muted-text">当前没有未归还借用记录。</p>
 
-                  <form v-if="live && !selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitCheckout">
+                  <form v-if="live && canManageEquipmentLoans && !selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitCheckout">
                     <label>借用人<input v-model="borrower" class="input-text" autocomplete="name" required maxlength="120"></label>
-                    <label>借出经办人<input v-model="handledBy" class="input-text" required maxlength="120"></label>
                     <label>预计归还日<input v-model="dueDate" class="input-text" type="date" :min="todayDate()" required></label>
                     <label class="checkout-full-width">借出备注<textarea v-model="handoffNote" class="input-text" rows="2" maxlength="1000"></textarea></label>
-                    <button class="btn btn-primary" type="submit" :disabled="saving || !borrower.trim() || !handledBy.trim()">登记借出</button>
+                    <p class="muted-text checkout-full-width">经办人将记录为 {{ sessionUser || '当前登录用户' }}。</p>
+                    <button class="btn btn-primary" type="submit" :disabled="saving || !borrower.trim()">登记借出</button>
                   </form>
 
-                  <form v-if="live && selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitReturn(selectedDetail.current_loan)">
-                    <label>归还经办人<input v-model="returnHandledBy" class="input-text" required maxlength="120"></label>
+                  <form v-if="live && canManageEquipmentLoans && selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitReturn(selectedDetail.current_loan)">
                     <label class="checkout-full-width">归还备注<textarea v-model="returnNote" class="input-text" rows="2" maxlength="1000"></textarea></label>
-                    <button class="btn btn-primary" type="submit" :disabled="saving || !returnHandledBy.trim()">登记归还</button>
+                    <p class="muted-text checkout-full-width">归还经办人将记录为 {{ sessionUser || '当前登录用户' }}。</p>
+                    <button class="btn btn-primary" type="submit" :disabled="saving">登记归还</button>
                   </form>
+
+                  <p v-if="live && !canManageEquipmentLoans" class="muted-text">请使用具备设备借还权限的账号登记借出或归还。</p>
 
                   <div v-if="selectedDetail.history.length" class="checkout-history">
                     <h5>历史借用记录</h5>

@@ -1,31 +1,34 @@
-# 资产借还冒烟流程
+# 资产借还浏览器冒烟流程
 
-此流程通过本地运行的真实应用检查借出、二维码详情、逾期清单、CSV 导出和归还。应用使用仓库中的演示资产，冒烟脚本会自动选择 `EQ-A105-002` 并创建一条昨日到期的记录。
+此流程通过 Chromium 操作实际运行的 FastAPI 与生产构建版 Vue 页面，验证资产借出登记、按借出状态筛选、实际归还和历史记录。脚本使用隔离的临时数据库和管理员账号，默认选择演示资产 `EQ-A105-002`，结束后自动停止应用并清理临时数据。
 
-## 启动与登记
+## 环境准备
 
-1. 在仓库根目录运行 `docker compose up --build`，等待服务就绪后打开 <http://localhost:8000>。
-2. 在仓库根目录运行下列命令。脚本通过真实 HTTP 接口为已有资产登记借用，预计归还日设为昨日，以便检查逾期筛选。
+从仓库根目录执行以下命令。Python 虚拟环境放在 `$TMPDIR/venv` 下，前端构建产物由 Vite 写入 `frontend/dist`。
 
-   ```bash
-   python3 scripts/smoke-equipment-checkout.py --phase 借出
-   ```
+```bash
+python_temp_dir="${TMPDIR:-/tmp}"
+python3 -m venv "$python_temp_dir/venv/asset-checkout"
+source "$python_temp_dir/venv/asset-checkout/bin/activate"
+python3 -m pip install -r backend/requirements.txt playwright
+python3 -m playwright install chromium
+(cd frontend && npm ci && npm run build)
+```
 
-3. 在应用中打开“资产借还与到期”，搜索并选择 `EQ-A105-002`。刷新页面后确认资产详情和看板显示脚本登记的借用人、经办人、借出时间及预计归还日。已借出的资产应显示当前借用，且不能重复登记下一次借用。
+如果 Linux 缺少 Chromium 系统依赖，可改用 `python3 -m playwright install --with-deps chromium` 安装浏览器及其系统依赖。脚本默认使用 Playwright 安装的 Chromium；若需指定已安装的 Chromium，可设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`。
 
-## 二维码、逾期筛选与 CSV
+## 运行真实应用 smoke
 
-1. 扫描资产原有二维码，或直接打开 <http://localhost:8000/assets/EQ-A105-002>。详情页应显示当前借用人、预计归还日期及借还历史。此链接沿用现有二维码格式。
-2. 返回“资产借还与到期”，按借用人搜索，再选择“已逾期”状态。确认该设备出现在清单中，且到期日与登记值一致。
-3. 导出当前借用 CSV，检查文件包含该资产编号、借用人及预计归还日期。
+```bash
+python3 scripts/smoke_equipment_checkout_ui.py
+```
 
-## 归还与历史
+脚本会启动真实应用进程并登录隔离管理员账号，在资产借还看板中找到 `EQ-A105-002`，填写借用人、预计归还日期和借出备注并登记借出。预计归还日设在 30 天后，以便设备稳定出现在“借出中”筛选结果中。随后脚本通过页面筛选出借出设备，确认当前借用人和当前登录会话的经办人，再登记实际归还。
 
-1. 在仓库根目录运行下列命令，脚本会登记归还并再次读取资产详情、二维码页面、筛选结果和 CSV。
+验证会确认归还后的资产当前状态恢复为“可借用”，借出详情中的当前借用记录被清除，历史中保留借用人、会话归还经办人和归还备注；同时检查借用记录“已归还”筛选。完成后会在 `artifacts/asset-loans-ui/` 保存三个阶段的页面截图和 `verification.json`，记录实际接口响应与验证项。
 
-   ```bash
-   python3 scripts/smoke-equipment-checkout.py --phase 归还
-   ```
+演示资产编号可通过 `--asset-id` 指定，产物目录可通过 `--output-dir` 指定。查看命令帮助可运行：
 
-2. 刷新资产详情与借用看板，确认当前借用人和预计归还日期已清空，状态恢复为可借用，借用历史仍保留。
-3. 测试结束后停止 Compose 服务并清理本地测试数据卷，运行 `docker compose down --remove-orphans -v`。
+```bash
+python3 scripts/smoke_equipment_checkout_ui.py --help
+```

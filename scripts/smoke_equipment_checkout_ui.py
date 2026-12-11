@@ -112,6 +112,11 @@ def verify(output_dir: Path, asset_id: str) -> dict:
                     page.get_by_label("密码").fill(demo_password)
                     page.get_by_role("button", name="登录", exact=True).click()
                     expect(page).to_have_url(base_url + "/")
+                    session_user = page.evaluate(
+                        "async () => await (await fetch('/auth/me')).json()"
+                    )
+                    if session_user != {"username": "ui-smoke-admin", "role": "admin"}:
+                        raise AssertionError(f"登录会话身份异常：{session_user}")
                     page.get_by_role("button", name="资产借还与到期", exact=True).click()
                     expect(page.get_by_role("heading", name="资产借还看板")).to_be_visible()
 
@@ -123,15 +128,12 @@ def verify(output_dir: Path, asset_id: str) -> dict:
                     expect(detail).to_be_visible()
 
                     borrower = "页面验证借用人"
-                    checkout_handler = "页面验证借出经办人"
-                    return_handler = "页面验证归还经办人"
                     handoff_note = "页面登记借出备注"
                     return_note = "页面登记归还备注"
                     # Keep the loan outside the seven-day "upcoming" window so the
                     # catalog's "checked out" filter includes it during this check.
                     due_date = (date.today() + timedelta(days=30)).isoformat()
                     detail.get_by_label("借用人").fill(borrower)
-                    detail.get_by_label("借出经办人").fill(checkout_handler)
                     detail.get_by_label("预计归还日").fill(due_date)
                     detail.get_by_label("借出备注").fill(handoff_note)
                     with page.expect_response(
@@ -144,7 +146,14 @@ def verify(output_dir: Path, asset_id: str) -> dict:
                         raise AssertionError(
                             f"借出接口返回 HTTP {checkout_response_info.value.status}。"
                         )
+                    checkout_result = checkout_response_info.value.json()
+                    if checkout_result.get("handled_by") != session_user["username"]:
+                        raise AssertionError(
+                            "借出经办人应取自当前登录会话，"
+                            f"实际为 {checkout_result.get('handled_by')!r}。"
+                        )
                     expect(detail).to_contain_text(f"当前借用：{borrower}")
+                    expect(detail).to_contain_text(f"经办人：{session_user['username']}")
                     expect(detail).to_contain_text(due_date)
                     expect(detail).to_contain_text(handoff_note)
                     page.screenshot(path=str(output_dir / screenshots[0]), full_page=True)
@@ -163,7 +172,6 @@ def verify(output_dir: Path, asset_id: str) -> dict:
                     checks.append("页面按“借出中”筛选后显示该设备和当前借用人")
 
                     filters.get_by_role("button", name="全部设备", exact=True).click()
-                    detail.get_by_label("归还经办人").fill(return_handler)
                     detail.get_by_label("归还备注").fill(return_note)
                     with page.expect_response(
                         lambda response: response.request.method == "POST"
@@ -176,11 +184,17 @@ def verify(output_dir: Path, asset_id: str) -> dict:
                         )
                     if not return_response_info.value.json().get("returned_at"):
                         raise AssertionError("归还接口成功响应中没有实际归还时间。")
+                    return_result = return_response_info.value.json()
+                    if return_result.get("return_handled_by") != session_user["username"]:
+                        raise AssertionError(
+                            "归还经办人应取自当前登录会话，"
+                            f"实际为 {return_result.get('return_handled_by')!r}。"
+                        )
                     expect(detail).to_contain_text("当前没有未归还借用记录")
                     expect(detail.get_by_role("heading", name="历史借用记录")).to_be_visible()
                     expect(detail).to_contain_text("已归还")
                     expect(detail).to_contain_text(borrower)
-                    expect(detail).to_contain_text(return_handler)
+                    expect(detail).to_contain_text(session_user["username"])
                     expect(detail).to_contain_text(return_note)
 
                     page.get_by_label("按状态筛选借用记录").select_option("returned")
@@ -193,7 +207,7 @@ def verify(output_dir: Path, asset_id: str) -> dict:
                     )
                     expect(catalog.locator("tbody tr").filter(has_text=asset_id)).to_contain_text("可借用")
                     page.screenshot(path=str(output_dir / screenshots[2]), full_page=True)
-                    checks.append("页面登记归还后清除当前借用，并在历史记录中保留借用人、归还经办人和备注")
+                    checks.append("页面登记归还后清除当前借用，历史记录保留借用人、会话归还经办人和备注")
                     checks.append("页面“已归还”历史筛选可查到记录，设备状态恢复为“可借用”")
                 context.close()
             finally:

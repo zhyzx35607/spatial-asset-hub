@@ -748,7 +748,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
 
     register_v2_routes(app, get_db, get_actor_context)
     register_checkout_routes(app, get_db)
-    register_equipment_checkout_routes(app, get_db)
+    register_equipment_checkout_routes(app, get_db, app.state.qr_auth)
     register_equipment_reservation_routes(app, get_db, app.state.qr_auth)
     register_maintenance_order_routes(app, get_db)
     register_maintenance_calendar_routes(app, get_db, app.state.qr_auth)

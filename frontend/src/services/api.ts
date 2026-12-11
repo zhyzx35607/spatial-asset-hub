@@ -145,14 +145,14 @@ export const spatialApi = {
     requestJson<EquipmentCheckoutDetail>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}`),
   checkoutEquipmentAsset: (
     assetId: string,
-    payload: { borrower: string; handled_by: string; due_date: string; handoff_note: string },
+    payload: { borrower: string; due_date: string; handoff_note: string },
   ) =>
     requestJson<EquipmentCheckoutLoan>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}/checkout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
-  returnEquipmentCheckout: (loanId: number, payload: { handled_by: string; return_note: string }) =>
+  returnEquipmentCheckout: (loanId: number, payload: { return_note: string }) =>
     requestJson<EquipmentCheckoutLoan>(`/api/equipment-checkout/loans/${loanId}/return`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

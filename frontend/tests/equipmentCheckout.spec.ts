@@ -64,13 +64,12 @@ it('显示并发借出时的当前借用人及资产和借用记录链接', asyn
   vi.mocked(spatialApi.checkoutEquipmentAsset).mockRejectedValue(conflict)
 
   const wrapper = mount(CheckoutCenter, {
-    props: { live: true, rooms: [], selectedRoomId: null },
+    props: { live: true, sessionRole: 'admin', rooms: [], selectedRoomId: null },
   })
   await flushPromises()
   await wrapper.get('.checkout-row-actions .btn-primary').trigger('click')
   await flushPromises()
   await wrapper.get('input[autocomplete="name"]').setValue('张借用人')
-  await wrapper.get('.checkout-form label:nth-child(2) input').setValue('李经办')
   await wrapper.get('.checkout-form').trigger('submit')
   await flushPromises()
 
