@@ -314,10 +314,6 @@ def verify(output_dir: Path) -> dict:
                     expect(inventory.locator(".move-message")).to_contain_text(
                         f"已将 3 台设备移动到 {target_room['room_code']} · {target_room['room_name']}"
                     )
-                    expect(inventory.locator(".summary-card.total strong")).to_have_text("0")
-                    checks.append("从清单确认批量移动，应用返回统一搬迁时间且来源清单立即变为空")
-
-                    room_picker.select_option(value=str(target_room["id"]))
                     expect(inventory.locator(".selected-room-line")).to_contain_text(
                         f"{target_room['room_code']} · {target_room['room_name']}"
                     )
@@ -340,7 +336,7 @@ def verify(output_dir: Path) -> dict:
                     screenshot = "03-target-room-inventory-updated.png"
                     page.screenshot(path=str(output_dir / screenshot), full_page=True)
                     screenshots.append(screenshot)
-                    checks.append("切换到目标房间后，搬迁设备立即出现在新房间的实时清单及汇总中")
+                    checks.append("确认批量移动后页面自动切换到目标房间，三台设备立即出现在实时清单及汇总中")
 
                     for index, asset_id in enumerate(asset_ids, start=1):
                         asset_row = inventory.locator(".asset-table tbody tr").filter(

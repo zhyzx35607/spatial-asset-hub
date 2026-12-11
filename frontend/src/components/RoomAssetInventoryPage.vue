@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
@@ -203,6 +203,7 @@ function movementTimeLabel(value: string) {
 
 async function confirmMove() {
   if (!canMoveAssets.value || !selectedRoom.value || !targetRoom.value || !selectedAssets.value.length || moving.value) return
+  const destinationRoomId = targetRoom.value.id
   moving.value = true
   moveError.value = ''
   try {
@@ -211,10 +212,12 @@ async function confirmMove() {
       target_room_id: targetRoom.value.id,
       asset_ids: selectedAssets.value.map((asset) => asset.asset_id),
     }, props.currentActor, props.currentRole)
-    moveMessage.value = `已将 ${result.assets.length} 台设备移动到 ${result.target_room.room_code} · ${result.target_room.room_name}，时间：${movementTimeLabel(result.moved_at)}。`
+    const successMessage = `已将 ${result.assets.length} 台设备移动到 ${result.target_room.room_code} · ${result.target_room.room_name}，时间：${movementTimeLabel(result.moved_at)}。`
     moveDialogOpen.value = false
     selectedAssetIds.value = []
-    await loadInventory()
+    selectedRoomId.value = destinationRoomId
+    await nextTick()
+    moveMessage.value = successMessage
   } catch (err) {
     moveError.value = (err as Error).message || '无法移动所选设备。'
   } finally {

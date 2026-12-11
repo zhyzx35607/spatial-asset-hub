@@ -58,6 +58,12 @@ export interface AssetMovementRecord {
   id: number
   asset_id: string
   moved_at: string
+  source_room_id: number | null
+  source_room_code: string
+  source_room_name: string
+  target_room_id: number | null
+  target_room_code: string
+  target_room_name: string
   source_room: AssetMovementRoom
   target_room: AssetMovementRoom
   actor: string
