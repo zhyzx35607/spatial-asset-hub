@@ -24,7 +24,9 @@ def test_admin_edits_guide_and_requester_reads_updated_guide(client: TestClient,
     assert saved.status_code == 200
     assert saved.json() == {"asset_id": "EQ-QG-001", **initial}
 
-    with authenticated_client_factory(client.app, "requester.test") as requester:
+    with authenticated_client_factory(
+        client.app, "requester.test", "synthetic-requester-pass"
+    ) as requester:
         assert requester.get(guide_url).json() == saved.json()
         assert requester.put(guide_url, json=initial).status_code == 403
 
@@ -34,7 +36,9 @@ def test_admin_edits_guide_and_requester_reads_updated_guide(client: TestClient,
     }
     assert client.put(guide_url, json=updated).json() == {"asset_id": "EQ-QG-001", **updated}
 
-    with authenticated_client_factory(client.app, "requester.test") as requester:
+    with authenticated_client_factory(
+        client.app, "requester.test", "synthetic-requester-pass"
+    ) as requester:
         assert requester.get(guide_url).json() == {"asset_id": "EQ-QG-001", **updated}
 
     assert client.delete(guide_url).status_code == 204

@@ -91,7 +91,7 @@ def verify(output_dir: Path) -> dict:
 
     checks: list[str] = []
     manuals = [
-        {"title": "离心机快速操作指南", "url": SAMPLE_MANUAL},
+        {"title": "离心机快速操作手册（本地示例）", "url": SAMPLE_MANUAL},
         {"title": "待移除手册", "url": "https://example.test/remove-this-manual"},
         {"title": "日常维护检查表", "url": "https://example.test/maintenance-checklist"},
         {"title": "安全注意事项", "url": "https://example.test/safety-notes"},
@@ -162,7 +162,9 @@ def verify(output_dir: Path) -> dict:
                     form.get_by_test_id("manual-remove-1").click()
                     expect(manual_list).not_to_contain_text("待移除手册")
                     form.get_by_test_id("manual-move-up-2").click()
-                    expect(manual_list.locator("li").nth(0)).to_contain_text("离心机快速操作指南")
+                    expect(manual_list.locator("li").nth(0)).to_contain_text(
+                        "离心机快速操作手册（本地示例）"
+                    )
                     expect(manual_list.locator("li").nth(1)).to_contain_text("安全注意事项")
                     expect(manual_list.locator("li").nth(2)).to_contain_text("日常维护检查表")
                     with page.expect_response(
@@ -227,8 +229,14 @@ def verify(output_dir: Path) -> dict:
                         qr_manuals.nth(0).click()
                     manual_page = manual_page_info.value
                     expect(manual_page).to_have_url(base_url + SAMPLE_MANUAL)
-                    expect(manual_page.get_by_role("heading", name="离心机快速操作指南")).to_be_visible()
-                    expect(manual_page).to_contain_text("每次使用前确认离心管配平")
+                    expect(
+                        manual_page.get_by_role(
+                            "heading", name="离心机快速操作手册（本地示例）"
+                        )
+                    ).to_be_visible()
+                    expect(manual_page).to_contain_text(
+                        "每次使用前确认离心管配平，并检查转子和适配器；运行结束后等待转子完全停止再开盖。"
+                    )
                     checks.append("从扫码详情打开本地示例手册，确认真实静态文件内容可读")
                     manual_page.close()
                     context.close()

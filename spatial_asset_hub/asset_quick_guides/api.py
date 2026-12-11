@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Response
@@ -68,12 +67,10 @@ def _guide_out(conn: sqlite3.Connection, asset_id: str) -> dict:
 
 
 def register_asset_quick_guide_routes(app, get_db, auth) -> None:
-    DbConn = Annotated[sqlite3.Connection, Depends(get_db)]
-
     @app.get("/api/assets/{asset_id:path}/quick-guide", tags=["Assets"])
     def get_quick_guide(
         asset_id: str,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
     ) -> dict:
         if conn.execute("SELECT 1 FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone() is None:
@@ -84,7 +81,7 @@ def register_asset_quick_guide_routes(app, get_db, auth) -> None:
     def save_quick_guide(
         asset_id: str,
         request: QuickGuideUpdate,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal=Depends(auth.require_roles("admin", "manager")),
     ) -> dict:
         if conn.execute("SELECT 1 FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone() is None:
@@ -112,7 +109,7 @@ def register_asset_quick_guide_routes(app, get_db, auth) -> None:
     )
     def delete_quick_guide(
         asset_id: str,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal=Depends(auth.require_roles("admin", "manager")),
     ) -> Response:
         if conn.execute("SELECT 1 FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone() is None:

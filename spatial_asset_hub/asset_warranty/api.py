@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated
-
 from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -90,13 +88,11 @@ def _asset_by_id(conn: sqlite3.Connection, asset_id: str) -> sqlite3.Row:
 
 
 def register_asset_warranty_routes(app, get_db, auth) -> None:
-    DbConn = Annotated[sqlite3.Connection, Depends(get_db)]
-
     @app.post("/api/assets", tags=["Assets"], status_code=201)
     def create_asset(
         request: AssetFields,
         response: Response,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal=Depends(auth.require_roles("admin", "manager")),
     ) -> dict:
         asset_id = request.asset_id.strip()
@@ -135,7 +131,7 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
     def update_asset(
         asset_id: str,
         request: AssetPatch,
-        conn: DbConn,
+        conn: sqlite3.Connection = Depends(get_db),
         _principal=Depends(auth.require_roles("admin", "manager")),
     ) -> dict:
         asset = conn.execute("SELECT * FROM room_assets WHERE asset_id = ?", (asset_id,)).fetchone()
