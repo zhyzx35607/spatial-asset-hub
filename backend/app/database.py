@@ -157,6 +157,24 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS maintenance_schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    due_date TEXT NOT NULL,
+    task TEXT NOT NULL,
+    assignee TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed')),
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT,
+    completed_by TEXT,
+    next_schedule_id INTEGER REFERENCES maintenance_schedules(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_maintenance_schedules_status_date
+    ON maintenance_schedules(status, due_date, id);
+CREATE INDEX IF NOT EXISTS idx_maintenance_schedules_asset
+    ON maintenance_schedules(asset_id, due_date, id);
+
 CREATE TABLE IF NOT EXISTS asset_movements (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,

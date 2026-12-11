@@ -15,6 +15,7 @@ import RoomFloorplanMap from './components/RoomFloorplanMap.vue'
 import RoomAssetLabelSelector from './components/RoomAssetLabelSelector.vue'
 import AssetLabelPrinter from './components/AssetLabelPrinter.vue'
 import MaintenanceOrderCenter from './components/MaintenanceOrderCenter.vue'
+import MaintenanceCalendar from './components/MaintenanceCalendar.vue'
 import RepairRequestCenter from './components/RepairRequestCenter.vue'
 import EquipmentReservations from './components/EquipmentReservations.vue'
 import { roomAuditApi } from './services/roomAuditApi'
@@ -49,14 +50,15 @@ import type {
 import type { CatalogAsset } from './types/roomAudit'
 import { parseDxfClientFallback } from './utils/dxfClientFallback'
 
-type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'room-assets' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
+type TabKey = 'twin' | 'assets' | 'checkout' | 'reservations' | 'maintenance' | 'maintenance-calendar' | 'repair-requests' | 'room-audit' | 'room-inventory' | 'room-assets' | 'floorplans' | 'workflows' | 'quotas' | 'planning' | 'analytics'
 
 const pageQuery = new URLSearchParams(window.location.search)
 const deepLinkEquipmentAssetId = pageQuery.get('equipment_asset_id')?.trim() || null
 const deepLinkReservationAssetId = pageQuery.get('reservation_asset_id')?.trim() || null
 const deepLinkPrintAssetId = pageQuery.get('print_asset')?.trim() || null
 const deepLinkMaintenanceAssetId = pageQuery.get('maintenance_asset_id')?.trim() || null
-const activeTab = ref<TabKey>(deepLinkReservationAssetId ? 'reservations' : deepLinkMaintenanceAssetId ? 'maintenance' : deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
+const deepLinkMaintenanceCalendarAssetId = pageQuery.get('maintenance_calendar_asset_id')?.trim() || null
+const activeTab = ref<TabKey>(deepLinkMaintenanceCalendarAssetId ? 'maintenance-calendar' : deepLinkReservationAssetId ? 'reservations' : deepLinkMaintenanceAssetId ? 'maintenance' : deepLinkEquipmentAssetId || deepLinkPrintAssetId ? 'checkout' : 'twin')
 const isLiveBackend = ref(false)
 const reservationUser = ref<{ username: string; role: string } | null>(null)
 const reservationAssets = ref<EquipmentCheckoutAsset[]>([])
@@ -114,6 +116,7 @@ const canManageRepairRequests = computed(() =>
 const canSubmitRepair = computed(() =>
   ['admin', 'manager', 'requester'].includes(reservationUser.value?.role ?? ''),
 )
+const canManageMaintenanceCalendar = computed(() => canSubmitRepair.value)
 
 function notify(msg: string, tone: 'info' | 'error' = 'info') {
   toastMessage.value = msg
@@ -662,6 +665,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'checkout' }" @click="activeTab = 'checkout'">资产借还与到期</button>
       <button type="button" class="tab-btn" data-testid="equipment-reservations-tab" :class="{ active: activeTab === 'reservations' }" @click="activeTab = 'reservations'">设备预约</button>
       <button type="button" class="tab-btn" data-testid="maintenance-orders-tab" :class="{ active: activeTab === 'maintenance' }" @click="activeTab = 'maintenance'">设备报修与维修记录</button>
+      <button type="button" class="tab-btn" data-testid="maintenance-calendar-tab" :class="{ active: activeTab === 'maintenance-calendar' }" @click="activeTab = 'maintenance-calendar'">保养计划与到期清单</button>
       <button v-if="canManageRepairRequests" type="button" class="tab-btn" data-testid="repair-requests-tab" :class="{ active: activeTab === 'repair-requests' }" @click="activeTab = 'repair-requests'">报修处理</button>
       <button type="button" class="tab-btn" data-testid="room-audit-tab" :class="{ active: activeTab === 'room-audit' }" @click="activeTab = 'room-audit'">现场资产核查</button>
       <button type="button" class="tab-btn" data-testid="room-inventory-tab" :class="{ active: activeTab === 'room-inventory' }" @click="selectedRoom = null; activeTab = 'room-inventory'">房间盘点</button>
@@ -746,6 +750,15 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :role="currentRole"
         :initial-asset-id="deepLinkMaintenanceAssetId"
         :initial-room-id="maintenanceRoomId"
+      />
+
+      <MaintenanceCalendar
+        v-else-if="activeTab === 'maintenance-calendar'"
+        :live="isLiveBackend"
+        :rooms="rooms"
+        :initial-asset-id="deepLinkMaintenanceCalendarAssetId"
+        :initial-room-id="maintenanceRoomId"
+        :can-manage="canManageMaintenanceCalendar"
       />
 
       <RepairRequestCenter

@@ -74,6 +74,7 @@ from .workflows import (
 from spatial_asset_hub.equipment_checkout.api import register_equipment_checkout_routes
 from spatial_asset_hub.equipment_reservations.api import register_equipment_reservation_routes
 from spatial_asset_hub.maintenance_orders.api import register_maintenance_order_routes
+from spatial_asset_hub.maintenance_calendar.api import register_maintenance_calendar_routes
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_ROOT / "spatial_asset_hub.db"
@@ -747,6 +748,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_equipment_checkout_routes(app, get_db)
     register_equipment_reservation_routes(app, get_db, app.state.qr_auth)
     register_maintenance_order_routes(app, get_db)
+    register_maintenance_calendar_routes(app, get_db, app.state.qr_auth)
     register_asset_label_routes(app, get_db, app.state.qr_auth)
     register_floorplan_routes(app, get_db)
     register_floorplan_map_routes(app, get_db)

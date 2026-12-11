@@ -306,6 +306,57 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             "SELECT * FROM maintenance_orders WHERE asset_id = ? ORDER BY id DESC",
             (asset_id,),
         ).fetchall()
+        maintenance_schedules = conn.execute(
+            "SELECT * FROM maintenance_schedules WHERE asset_id = ? ORDER BY due_date DESC, id DESC",
+            (asset_id,),
+        ).fetchall()
+        schedule_status_labels = {"scheduled": "待保养", "completed": "已完成"}
+        schedule_cards = []
+        for schedule in maintenance_schedules:
+            schedule_id = int(schedule["id"])
+            schedule_status = str(schedule["status"])
+            schedule_fields = (
+                f"<dt>计划日期</dt><dd>{html.escape(str(schedule['due_date']))}</dd>"
+                f"<dt>保养事项</dt><dd>{html.escape(str(schedule['task']))}</dd>"
+                f"<dt>负责人</dt><dd>{html.escape(str(schedule['assignee']))}</dd>"
+                f"<dt>状态</dt><dd>{schedule_status_labels.get(schedule_status, '未知')}</dd>"
+            )
+            actions = ""
+            if can_submit_repair and schedule_status == "scheduled":
+                actions = f"""<form class="maintenance-schedule-edit" data-schedule-id="{schedule_id}">
+<label>计划日期<input name="due_date" type="date" value="{html.escape(str(schedule['due_date']), quote=True)}" required></label>
+<label>保养事项<input name="task" maxlength="200" value="{html.escape(str(schedule['task']), quote=True)}" required></label>
+<label>负责人<input name="assignee" maxlength="120" value="{html.escape(str(schedule['assignee']), quote=True)}" required></label>
+<button type="submit" class="secondary">保存修改</button><p class="maintenance-schedule-result" role="status" aria-live="polite"></p>
+</form>
+<form class="maintenance-schedule-complete" data-schedule-id="{schedule_id}" data-due-date="{html.escape(str(schedule['due_date']), quote=True)}">
+<p>完成后可填写下一次安排；留空则只登记本次完成。</p>
+<label>下一次日期（可选）<input name="next_due_date" type="date"></label>
+<label>下一次事项<input name="next_task" maxlength="200" placeholder="沿用本次事项"></label>
+<label>下一次负责人<input name="next_assignee" maxlength="120" placeholder="沿用本次负责人"></label>
+<button type="submit">标记保养完成</button><p class="maintenance-schedule-result" role="status" aria-live="polite"></p>
+</form>"""
+            completed_details = ""
+            if schedule_status == "completed":
+                completed_details = (
+                    f"<p>完成时间 {html.escape(str(schedule['completed_at'] or '—'))}"
+                    f" · 经办人 {html.escape(str(schedule['completed_by'] or '—'))}</p>"
+                )
+            schedule_cards.append(
+                f'<article class="maintenance-schedule-card" data-schedule-id="{schedule_id}">'
+                f"<dl>{schedule_fields}</dl>{completed_details}{actions}</article>"
+            )
+        maintenance_schedule_history = "".join(schedule_cards) or '<p>暂无保养安排。</p>'
+        maintenance_schedule_form = (
+            f"""<form id="maintenance-schedule-create" data-asset-id="{values['asset_id']}">
+<label for="maintenance-due-date">下次保养日期</label><input id="maintenance-due-date" name="due_date" type="date" required>
+<label for="maintenance-task">保养事项</label><input id="maintenance-task" name="task" maxlength="200" required placeholder="例如：清洁滤网并检查运行状态">
+<label for="maintenance-assignee">负责人</label><input id="maintenance-assignee" name="assignee" maxlength="120" value="{html.escape(_principal.username, quote=True)}" required>
+<button type="submit">新增保养安排</button><p id="maintenance-schedule-create-result" role="status" aria-live="polite"></p>
+</form>"""
+            if can_submit_repair
+            else '<p>当前身份仅可查看保养安排。</p>'
+        )
         repair_status_labels = {
             "pending": "待处理",
             "in_progress": "处理中",
@@ -395,6 +446,7 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             else ""
         )
         maintenance_url = f"/?maintenance_asset_id={quote(asset_id, safe='')}"
+        maintenance_calendar_url = f"/?maintenance_calendar_asset_id={quote(asset_id, safe='')}"
         print_label_url = html.escape(f"/?{urlencode({'print_asset': asset['asset_id']})}", quote=True)
         if asset["current_holder"]:
             if asset["due_status"] == "overdue":
@@ -553,6 +605,15 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .equipment-checkout-actions p {{ min-height: 1.5em; margin-top: 8px; }}
 .maintenance-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .maintenance-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.maintenance-schedule {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.maintenance-schedule h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.maintenance-schedule input {{ width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
+.maintenance-schedule p[role="status"] {{ min-height: 1.5em; margin-top: 8px; }}
+.maintenance-schedule-card {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
+.maintenance-schedule-card dl {{ margin: 0; grid-template-columns: 7rem 1fr; gap: 8px 12px; }}
+.maintenance-schedule-card form {{ margin-top: 14px; padding-top: 10px; border-top: 1px solid #e2e8f0; }}
+.maintenance-schedule-card label {{ margin: 8px 0 4px; }}
+.maintenance-schedule-complete > p:first-child {{ margin-top: 0; }}
 .repair-request, .repair-request-history {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .repair-request h2, .repair-request-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .repair-request textarea {{ width: 100%; min-height: 110px; box-sizing: border-box; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
@@ -585,6 +646,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <a href="{maintenance_url}">打开维修看板</a>
 <a href="/?equipment_asset_id={quote(asset['asset_id'], safe='')}">管理设备借还</a>
 <a href="/?reservation_asset_id={quote(asset['asset_id'], safe='')}">查看预约日程</a>
+<a class="maintenance-link" href="{html.escape(maintenance_calendar_url, quote=True)}">打开保养到期清单</a>
 {movement_history}
 {checkout_actions}
 {loan_history_html}
@@ -595,6 +657,11 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <div id="repair-request-list"></div>
 </section>
 <section class="maintenance-history"><h2>维修记录</h2>{repair_history}</section>
+<section class="maintenance-schedule" id="maintenance-schedule-section" data-asset-id="{values['asset_id']}">
+<h2>设备保养安排</h2><p>计划保养独立于故障报修；完成时可顺手登记下一次安排。</p>
+{maintenance_schedule_form}
+<div id="maintenance-schedule-list" aria-live="polite">{maintenance_schedule_history}</div>
+</section>
 {inventory_action}
 </main><script>
 (() => {{
@@ -605,6 +672,86 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const statusLabels = {{ pending: "待处理", in_progress: "处理中", completed: "已完成" }};
   const checkoutForm = document.getElementById("equipment-checkout-form");
   const returnForm = document.getElementById("equipment-return-form");
+  const maintenanceCreateForm = document.getElementById("maintenance-schedule-create");
+
+  async function submitMaintenanceForm(form, url, method, result, payload) {{
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    result.textContent = "正在保存…";
+    try {{
+      const response = await fetch(url, {{
+        method,
+        credentials: "same-origin",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify(payload),
+      }});
+      if (!response.ok) {{
+        const body = await response.json().catch(() => null);
+        const detail = typeof body?.detail === "string" ? body.detail : body?.detail?.message;
+        throw new Error(detail || "保存保养安排失败，请检查填写内容后重试。");
+      }}
+      result.textContent = "已保存，正在更新保养安排…";
+      window.location.reload();
+    }} catch (error) {{
+      result.textContent = error.message || "保存失败，请稍后重试。";
+      button.disabled = false;
+    }}
+  }}
+
+  if (maintenanceCreateForm) {{
+    const dueDate = maintenanceCreateForm.elements.namedItem("due_date");
+    const today = new Date().toISOString().slice(0, 10);
+    dueDate.min = today;
+    if (!dueDate.value) {{
+      const defaultDate = new Date();
+      defaultDate.setDate(defaultDate.getDate() + 30);
+      dueDate.value = defaultDate.toISOString().slice(0, 10);
+    }}
+    maintenanceCreateForm.addEventListener("submit", (event) => {{
+      event.preventDefault();
+      const assetId = maintenanceCreateForm.dataset.assetId;
+      const result = document.getElementById("maintenance-schedule-create-result");
+      const data = Object.fromEntries(new FormData(maintenanceCreateForm).entries());
+      void submitMaintenanceForm(maintenanceCreateForm, "/api/maintenance-calendar", "POST", result, {{
+        asset_id: assetId,
+        due_date: data.due_date,
+        task: data.task,
+        assignee: data.assignee,
+      }});
+    }});
+  }}
+
+  document.querySelectorAll(".maintenance-schedule-edit").forEach((form) => {{
+    form.addEventListener("submit", (event) => {{
+      event.preventDefault();
+      const result = form.querySelector(".maintenance-schedule-result") || document.createElement("p");
+      const scheduleId = form.dataset.scheduleId;
+      const data = Object.fromEntries(new FormData(form).entries());
+      void submitMaintenanceForm(form, `/api/maintenance-calendar/${{scheduleId}}`, "PUT", result, data);
+    }});
+  }});
+
+  document.querySelectorAll(".maintenance-schedule-complete").forEach((form) => {{
+    const today = new Date().toISOString().slice(0, 10);
+    const [year, month, day] = form.dataset.dueDate.split("-").map(Number);
+    const afterCurrentPlan = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+    form.elements.namedItem("next_due_date").min = afterCurrentPlan > today ? afterCurrentPlan : today;
+    form.addEventListener("submit", (event) => {{
+      event.preventDefault();
+      const result = form.querySelector(".maintenance-schedule-result");
+      const scheduleId = form.dataset.scheduleId;
+      const data = Object.fromEntries(new FormData(form).entries());
+      const payload = {{}};
+      if (data.next_due_date) {{
+        payload.next_schedule = {{
+          due_date: data.next_due_date,
+          task: data.next_task || form.closest(".maintenance-schedule-card").querySelector("dd:nth-of-type(2)").textContent,
+          assignee: data.next_assignee || form.closest(".maintenance-schedule-card").querySelector("dd:nth-of-type(3)").textContent,
+        }};
+      }}
+      void submitMaintenanceForm(form, `/api/maintenance-calendar/${{scheduleId}}/complete`, "POST", result, payload);
+    }});
+  }});
 
   async function submitLoanAction(form, url, result) {{
     const button = form.querySelector('button[type="submit"]');
