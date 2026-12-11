@@ -11,7 +11,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
-from .depreciation import straight_line_value
+from .depreciation import money, straight_line_value
 from spatial_asset_hub.asset_warranty.api import warranty_status
 
 
@@ -101,7 +101,7 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "warranty_expiry_date": row["warranty_expiry_date"],
         "warranty_status": warranty_status(row["warranty_expiry_date"]),
         "purchase_date": purchase_date,
-        "asset_original_value": float(original_value) if original_value is not None else None,
+        "asset_original_value": float(money(original_value)) if original_value is not None else None,
         "useful_life_years": int(useful_life_years) if useful_life_years is not None else None,
         "accumulated_depreciation": accumulated_depreciation,
         "current_value": current_value,

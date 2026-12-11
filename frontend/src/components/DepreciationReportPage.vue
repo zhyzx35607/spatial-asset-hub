@@ -40,6 +40,8 @@ const roomId = ref('')
 const assetType = ref('')
 const year = ref(String(new Date().getFullYear()))
 const report = ref<DepreciationReport | null>(null)
+const reportYear = ref(year.value)
+const exportPath = ref('')
 const loading = ref(false)
 const error = ref('')
 let requestVersion = 0
@@ -100,9 +102,15 @@ async function loadReport() {
     return
   }
   loading.value = true
+  const requestedYear = year.value
+  const requestedExportPath = reportPath('csv')
   try {
     const result = await requestJson<DepreciationReport>(reportPath('json'))
-    if (version === requestVersion) report.value = result
+    if (version === requestVersion) {
+      report.value = result
+      reportYear.value = requestedYear
+      exportPath.value = requestedExportPath
+    }
   } catch (err) {
     if (version === requestVersion) {
       error.value = (err as Error).message || '无法加载设备折旧报告。'
@@ -119,14 +127,14 @@ async function loadReport() {
     <header class="report-header">
       <div>
         <h2 id="depreciation-report-title">设备折旧年度报告</h2>
-        <p v-if="report">报告年度 {{ year }} · 数据截至 {{ dateLabel(report.as_of_date) }}</p>
+        <p v-if="report">报告年度 {{ reportYear }} · 数据截至 {{ dateLabel(report.as_of_date) }}</p>
       </div>
       <a
         class="export-button"
-        :href="`${apiBase}${reportPath('csv')}`"
-        :aria-disabled="!live"
-        :class="{ disabled: !live }"
-        @click="!live && $event.preventDefault()"
+        :href="report ? `${apiBase}${exportPath}` : undefined"
+        :aria-disabled="!live || loading || !report"
+        :class="{ disabled: !live || loading || !report }"
+        @click="(!live || loading || !report) && $event.preventDefault()"
       >
         导出筛选结果 CSV
       </a>

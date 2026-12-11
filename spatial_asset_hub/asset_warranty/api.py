@@ -5,8 +5,8 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from fastapi import Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-from backend.app.depreciation import straight_line_value
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from backend.app.depreciation import money, straight_line_value
 
 
 def warranty_status(expiry_date: str | date | None, today: date | None = None) -> str:
@@ -41,6 +41,13 @@ class AssetFields(BaseModel):
     asset_original_value: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     useful_life_years: int | None = Field(default=None, ge=1, le=100)
 
+    @field_validator("asset_original_value")
+    @classmethod
+    def positive_money(cls, value: float | None) -> float | None:
+        if value is not None and money(value) <= 0:
+            raise ValueError("资产原值按分取整后需大于0。")
+        return value
+
     @model_validator(mode="after")
     def valid_period(self) -> AssetFields:
         if self.warranty_start_date and self.warranty_expiry_date:
@@ -66,6 +73,13 @@ class AssetPatch(BaseModel):
     purchase_date: date | None = None
     asset_original_value: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     useful_life_years: int | None = Field(default=None, ge=1, le=100)
+
+    @field_validator("asset_original_value")
+    @classmethod
+    def positive_money(cls, value: float | None) -> float | None:
+        if value is not None and money(value) <= 0:
+            raise ValueError("资产原值按分取整后需大于0。")
+        return value
 
 
 def _validate_depreciation_fields(
@@ -110,7 +124,7 @@ def _asset_out(row: sqlite3.Row) -> dict:
         "warranty_expiry_date": expiry,
         "warranty_status": warranty_status(expiry),
         "purchase_date": purchase_date,
-        "asset_original_value": float(original_value) if original_value is not None else None,
+        "asset_original_value": float(money(original_value)) if original_value is not None else None,
         "useful_life_years": int(useful_life_years) if useful_life_years is not None else None,
         "accumulated_depreciation": accumulated_value,
         "current_value": current_value_amount,
@@ -161,7 +175,9 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
                 request.warranty_start_date.isoformat() if request.warranty_start_date else None,
                 request.warranty_expiry_date.isoformat() if request.warranty_expiry_date else None,
                 request.purchase_date.isoformat() if request.purchase_date else None,
-                request.asset_original_value,
+                float(money(request.asset_original_value))
+                if request.asset_original_value is not None
+                else None,
                 request.useful_life_years,
             ),
         )
@@ -222,6 +238,8 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
                 changes[key] = changes[key].isoformat()
         if "purchase_date" in changes and changes["purchase_date"] is not None:
             changes["purchase_date"] = changes["purchase_date"].isoformat()
+        if "asset_original_value" in changes and changes["asset_original_value"] is not None:
+            changes["asset_original_value"] = float(money(changes["asset_original_value"]))
         assignments = ", ".join(f"{key} = ?" for key in changes)
         conn.execute(
             f"UPDATE room_assets SET {assignments} WHERE asset_id = ?",

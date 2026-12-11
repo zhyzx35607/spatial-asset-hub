@@ -6,12 +6,13 @@ import csv
 import io
 import sqlite3
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import Depends, Query
 from fastapi.responses import Response
 
-from .depreciation import straight_line_value
+from .depreciation import money, straight_line_value
 
 
 def _report_rows(
@@ -59,7 +60,7 @@ def _report_rows(
     grouped: dict[tuple, dict] = {}
     for asset in filtered_assets:
         purchase_date = date.fromisoformat(str(asset["purchase_date"]))
-        original_value = float(asset["asset_original_value"])
+        original_value = money(asset["asset_original_value"])
         useful_life_years = int(asset["useful_life_years"])
         for year in report_years:
             if purchase_date.year > year:
@@ -89,37 +90,42 @@ def _report_rows(
                     "room_name": str(asset["room_name"]) if asset["room_name"] is not None else None,
                     "asset_type": key[4],
                     "asset_count": 0,
-                    "original_value": 0.0,
-                    "annual_depreciation": 0.0,
-                    "accumulated_depreciation": 0.0,
-                    "net_book_value": 0.0,
+                    "original_value": Decimal("0.00"),
+                    "annual_depreciation": Decimal("0.00"),
+                    "accumulated_depreciation": Decimal("0.00"),
+                    "net_book_value": Decimal("0.00"),
                 },
             )
             row["asset_count"] += 1
             row["original_value"] += original_value
-            row["annual_depreciation"] += float(accumulated - previous_accumulated)
-            row["accumulated_depreciation"] += float(accumulated)
-            row["net_book_value"] += float(current_value)
+            row["annual_depreciation"] += accumulated - previous_accumulated
+            row["accumulated_depreciation"] += accumulated
+            row["net_book_value"] += current_value
 
     rows = sorted(grouped.values(), key=lambda row: (row["year"], row["room_code"] or "", row["asset_type"]))
-    for row in rows:
-        for field in ("original_value", "annual_depreciation", "accumulated_depreciation", "net_book_value"):
-            row[field] = round(row[field], 2)
-
     totals_year = selected_year if selected_year is not None else current_year
     totals = {
         "asset_count": 0,
-        "original_value": 0.0,
-        "annual_depreciation": 0.0,
-        "accumulated_depreciation": 0.0,
-        "net_book_value": 0.0,
+        "original_value": Decimal("0.00"),
+        "annual_depreciation": Decimal("0.00"),
+        "accumulated_depreciation": Decimal("0.00"),
+        "net_book_value": Decimal("0.00"),
     }
     for row in rows:
         if row["year"] == totals_year:
             for field in totals:
                 totals[field] += row[field]
-    for field in ("original_value", "annual_depreciation", "accumulated_depreciation", "net_book_value"):
-        totals[field] = round(totals[field], 2)
+    monetary_fields = (
+        "original_value",
+        "annual_depreciation",
+        "accumulated_depreciation",
+        "net_book_value",
+    )
+    for row in rows:
+        for field in monetary_fields:
+            row[field] = float(row[field])
+    for field in monetary_fields:
+        totals[field] = float(totals[field])
     return rows, totals, years, spaces, asset_types
 
 
