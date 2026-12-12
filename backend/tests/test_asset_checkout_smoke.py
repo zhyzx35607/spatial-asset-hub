@@ -34,7 +34,7 @@ def test_asset_checkout_smoke_and_restart(client, authenticated_client_factory):
         f"/api/equipment-checkout/assets/{asset_id}/checkout",
         json={
             "borrower": "冒烟测试用户",
-            "contact_note": "smoke@example.invalid",
+            "contact_note": "办公室分机：未登记",
             "due_date": due_date,
             "handoff_note": "相机、电池和收纳包",
         },
@@ -44,7 +44,7 @@ def test_asset_checkout_smoke_and_restart(client, authenticated_client_factory):
     loan_id = loan.get("loan_id", loan["id"])
     assert loan["borrower"] == "冒烟测试用户"
     assert loan["due_date"] == due_date
-    assert loan["contact_note"] == "smoke@example.invalid"
+    assert loan["contact_note"] == "办公室分机：未登记"
 
     checked_out_assets = client.get(
         "/api/equipment-checkout/assets", params={"availability": "checked_out"}
@@ -99,5 +99,6 @@ def test_asset_checkout_smoke_and_restart(client, authenticated_client_factory):
         assert restored_body["asset"]["assigned_room_name"] == room_snapshot["room_name"]
         assert restored_body["current_loan"] is None
         assert restored_body["history"][0]["borrower"] == "冒烟测试用户"
-        assert restored_body["history"][0]["status"] == "returned"
+        assert restored_body["history"][0]["returned_at"]
+        assert restored_body["history"][0]["return_note"] == "设备、电池和收纳包均已归还"
 
