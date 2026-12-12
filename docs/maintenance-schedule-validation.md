@@ -1,0 +1,47 @@
+# 保养计划验收记录
+
+验证日期：2026-12-12
+
+## HTTP 端到端烟测
+
+在隔离 SQLite 数据库上启动真实 FastAPI HTTP 服务，并使用仓库种子目录中的既有演示资产 `EQ-STK-101-005`（空间 `STK-101`，设备类别“投影仪”）执行 `scripts/smoke_maintenance_schedule.py`。种子资产是虚构演示数据，并非生产或客户资产；烟测不访问、不修改生产数据。
+
+烟测通过登录和 Cookie 校验后，创建逾期及未来保养计划，分别按空间、设备类别和到期状态筛选；完成逾期计划并检查完成历史和周期续排；最后验证筛选后的 CSV 导出包含目标资产和计划。隔离数据库为 `/tmp/maintenance-schedule-smoke-round2-final.sqlite`，计划备注和完成说明包含唯一标识 `maintenance-calendar-smoke-19af08b212`，可用于定位本次记录。2026-12-12 本地运行输出：
+
+```text
+维护日历 HTTP 冒烟验证通过：登录、已有资产、逾期/未来筛选、维护完成与历史、周期续排及 CSV 导出均已核验。
+资产：EQ-STK-101-005 （STK-101，投影仪）。
+烟测标识：maintenance-calendar-smoke-19af08b212。
+计划：逾期 #1 (2026-12-11)；未来 #2 (2027-01-11)；续排 #3 (2026-12-29)；筛选导出 2 行。
+```
+
+复跑前先按 `README.md` 的本地开发说明启动带演示种子数据的后端，并配置仅用于本地演示的登录账号；烟测账号通过环境变量提供，不应写入记录或提交：
+
+```sh
+export BASE_URL=http://127.0.0.1:8000
+read -r -p '烟测账号: ' SPATIAL_HUB_SMOKE_USERNAME
+read -s -p '烟测密码: ' SPATIAL_HUB_SMOKE_PASSWORD; echo
+export SPATIAL_HUB_SMOKE_USERNAME SPATIAL_HUB_SMOKE_PASSWORD
+python3 scripts/smoke_maintenance_schedule.py --base-url "$BASE_URL"
+unset SPATIAL_HUB_SMOKE_USERNAME SPATIAL_HUB_SMOKE_PASSWORD
+```
+
+## 网页帮助
+
+`frontend/src/components/MaintenanceCalendar.vue` 已增加可展开的简体中文帮助，说明新建计划、组合筛选、完成与周期续排、导出清单。`frontend/tests/maintenanceCalendar.spec.ts` 覆盖帮助文案和 CSV 导出入口。
+
+## CI 核验
+
+工作流 `.github/workflows/ci.yml` 对推送到 `main` 和目标分支为 `main` 的 `pull_request` 启动后端、前端及 Triangle BVH 三个检查任务；Pages 部署仅在启用仓库变量后的 `main` 推送运行。按该工作流列出的命令在本地逐项执行，三组任务均通过，记录到的总耗时均少于 6 分钟：
+
+| 工作流任务 | 本地结果 | 耗时 |
+| --- | --- | ---: |
+| Backend FastAPI & DXF Engine Tests：pytest、资产标签测试及 PDF/QR 冒烟、Ruff、DXF benchmark | 通过；主后端套件 170 项通过，资产标签测试 3 项通过 | 213 秒 |
+| Frontend Vue 3 Typecheck, Vitest & Build：`npm ci`、`npm run test`、`npm run build` | 通过；Vitest 51 项通过，生产构建成功 | 167 秒 |
+| Triangle BVH Query Backend：compileall、unittest、指定 verify 命令 | 通过；行为测试、20,000 三角形/2,000 查询验证成功 | 54 秒 |
+
+以上是本地工作流命令的结果，不代表 GitHub 远端 PR 检查状态。远端运行需对目标分支创建 PR；若当前环境没有 GitHub API 凭据或 PR，不能据此宣称远端 CI 已完成或全绿。
+
+## 脱敏与密钥检查
+
+仓库验收文档引用的脱敏脚本 `$GOAL_CARDS_DIR/scripts/desensitize_check.py` 在当前环境不可运行：`GOAL_CARDS_DIR` 未设置，且在可访问的 `/data`、`/root` 路径下未找到该脚本。提交前另用 Gitleaks 扫描提交内容；该检查不能替代缺失的项目脱敏脚本。

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import io
 import json
@@ -88,7 +89,7 @@ class ApiClient:
                 f"{method} {path} 返回非 JSON 响应：{body[:300]}"
             ) from error
 
-    def login(self) -> str:
+    def login(self) -> None:
         username = os.environ.get("SPATIAL_HUB_SMOKE_USERNAME")
         password = os.environ.get("SPATIAL_HUB_SMOKE_PASSWORD")
         require(
@@ -107,7 +108,6 @@ class ApiClient:
             and current_user.get("username") == username,
             f"登录 Cookie 未生效：{body[:300]}",
         )
-        return username
 
 
 def require(condition: bool, message: str) -> None:
@@ -161,10 +161,10 @@ def check_schedule_fields(
     require(schedule.get("status") == "scheduled", "新建计划状态应为 scheduled。")
 
 
-def run() -> None:
-    base_url = os.environ.get("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+def run(base_url: str) -> dict[str, object]:
+    base_url = base_url.rstrip("/")
     client = ApiClient(base_url)
-    username = client.login()
+    client.login()
 
     asset_path = f"/api/maintenance-calendar/assets/{quote(ASSET_ID, safe='')}"
     asset_schedules = client.json("GET", asset_path)
@@ -341,20 +341,54 @@ def run() -> None:
         "筛选后的 CSV 未包含目标资产及对应的未来计划备注。",
     )
 
-    print(
-        "维护日历 HTTP 冒烟验证通过：登录、种子资产、逾期/未来筛选、"
-        "完成历史、周期自动生成及 CSV 导出均已核验。"
+    return {
+        "asset_id": ASSET_ID,
+        "room_code": EXPECTED_ROOM_CODE,
+        "asset_type": EXPECTED_ASSET_TYPE,
+        "run_marker": run_marker,
+        "overdue_schedule_id": overdue_id,
+        "overdue_due_date": overdue_date,
+        "upcoming_schedule_id": upcoming_id,
+        "upcoming_due_date": upcoming_date,
+        "next_schedule_id": next_id,
+        "next_due_date": expected_next_date,
+        "csv_rows": len(rows),
+    }
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="通过真实 HTTP 服务验证保养计划创建、筛选、完成和 CSV 导出。"
     )
-    print(f"服务：{base_url}；资产：{ASSET_ID}；登录账号：{username}。")
-    print(f"本次烟测标识：{run_marker}（记录保留在服务数据库中）。")
+    parser.add_argument(
+        "--base-url",
+        default=os.environ.get("BASE_URL", "http://127.0.0.1:8000"),
+        help="服务根地址（默认读取 BASE_URL，未设置时使用 http://127.0.0.1:8000）",
+    )
+    return parser.parse_args()
 
 
 def main() -> int:
     try:
-        run()
+        result = run(parse_args().base_url)
     except Exception as error:
         print(f"维护日历 HTTP 冒烟验证失败：{error}", file=sys.stderr)
         return 1
+    print(
+        "维护日历 HTTP 冒烟验证通过：登录、已有资产、逾期/未来筛选、"
+        "维护完成与历史、周期续排及 CSV 导出均已核验。"
+    )
+    print(
+        f"资产：{result['asset_id']} "
+        f"（{result['room_code']}，{result['asset_type']}）。"
+    )
+    print(f"烟测标识：{result['run_marker']}。")
+    print(
+        f"计划：逾期 #{result['overdue_schedule_id']} "
+        f"({result['overdue_due_date']})；未来 #{result['upcoming_schedule_id']} "
+        f"({result['upcoming_due_date']})；续排 #{result['next_schedule_id']} "
+        f"({result['next_due_date']})；筛选导出 {result['csv_rows']} 行。"
+    )
     return 0
 
 

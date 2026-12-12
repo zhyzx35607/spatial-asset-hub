@@ -289,6 +289,16 @@ function datePart(value: string): string {
       </div>
     </div>
 
+    <details v-if="!detailMode" class="maintenance-help">
+      <summary>保养计划使用帮助</summary>
+      <ol>
+        <li>点击“新增保养计划”，选择设备并填写下次保养日期、周期、保养事项和负责人。</li>
+        <li>组合日期、空间、设备类别、到期状态和计划状态筛选；选择“已逾期”可查看逾期计划。</li>
+        <li>完成保养后点击“标记完成”并填写说明，系统会保留历史并按周期生成下一计划。</li>
+        <li>点击“导出清单”可下载与当前筛选条件一致的 CSV 清单。</li>
+      </ol>
+    </details>
+
     <p v-if="!live" class="empty-tip">连接资产服务后可查看和维护保养安排。</p>
     <p v-if="error" class="checkout-error" role="alert">{{ error }}</p>
     <p v-if="notice" class="maintenance-notice" role="status">{{ notice }}</p>
@@ -453,6 +463,9 @@ function datePart(value: string): string {
 .maintenance-calendar { display: flex; flex-direction: column; gap: 12px; }
 .maintenance-heading-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .maintenance-subtitle { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+.maintenance-help { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--muted); font-size: 12.5px; }
+.maintenance-help summary { color: var(--text); cursor: pointer; font-weight: 600; }
+.maintenance-help ol { display: grid; gap: 5px; margin: 9px 0 0; padding-left: 20px; }
 .maintenance-form, .maintenance-complete-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; background: #f8fafc; }
 .maintenance-complete-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .maintenance-complete-form > strong, .maintenance-complete-form > p { grid-column: 1 / -1; margin: 0; }
