@@ -16,7 +16,7 @@ if (!appUrl || !outputArg || !username || !password) {
 
 const outputPath = resolve(outputArg);
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const assetIds = ['EQ-A105-001', 'EQ-STK-101-001', 'EQ-STK-101-002'];
+const assetIds = ['EQ-A105-001', 'EQ-STK-101-002', 'EQ-STK-101-004'];
 await mkdir(dirname(outputPath), { recursive: true });
 const launchOptions = process.env.SMOKE_CHROMIUM
   ? { executablePath: process.env.SMOKE_CHROMIUM, args: ['--no-sandbox'] }
@@ -25,6 +25,16 @@ const browser = await chromium.launch({ ...launchOptions, headless: true });
 
 try {
   const page = await browser.newPage({ acceptDownloads: true });
+  const browserErrors = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') browserErrors.push(`console: ${message.text()}`);
+  });
+  page.on('pageerror', (error) => browserErrors.push(`page: ${error.stack ?? error.message}`));
+  page.on('response', (response) => {
+    if (response.status() >= 500) {
+      browserErrors.push(`HTTP ${response.status()}: ${response.url()}`);
+    }
+  });
   await page.goto(new URL('/auth/login?next=/', appUrl).href, { waitUntil: 'domcontentloaded' });
   await page.getByLabel('账号').fill(username);
   await page.getByLabel('密码').fill(password);
@@ -57,9 +67,52 @@ try {
 
   const dialog = page.getByRole('dialog', { name: '批量打印资产二维码标签' });
   await dialog.waitFor();
-  for (const assetId of ['EQ-A105-001', 'EQ-STK-101-001', 'EQ-STK-101-002']) {
-    await dialog.getByText(assetId, { exact: false }).first().waitFor();
-  }
+  const preview = dialog.getByRole('region', { name: '打印预览' });
+  await page.waitForFunction(() => {
+    const heading = document.querySelector('.label-preview-heading > span');
+    return heading?.textContent?.startsWith('第 1 / 1 页')
+      && document.querySelectorAll('[aria-label="打印预览"] .label-preview-item').length === 27;
+  });
+  const firstPageSlots = await preview.locator('.label-preview-item').count();
+  assert.equal(firstPageSlots, 27, 'A4 标签预览应显示 27 个网格位置');
+
+  const readPreviewSlots = () => preview.locator('.label-preview-item').evaluateAll((items) =>
+    items.map((item) => {
+      if (item.classList.contains('empty')) return null;
+      const assetCode = item.querySelector('.label-preview-copy span')?.textContent ?? '';
+      return assetCode.replace(/^资产编号\s*/, '').trim();
+    }),
+  );
+  const expectPreviewPage = async (pageNumber, expectedSlots) => {
+    await page.waitForFunction((number) => {
+      const heading = document.querySelector('.label-preview-heading > span');
+      return heading?.textContent?.startsWith(`第 ${number} / 2 页`);
+    }, pageNumber);
+    assert.deepEqual(await readPreviewSlots(), expectedSlots, `预览第 ${pageNumber} 页的标签格位不正确`);
+  };
+
+  const startingPosition = dialog.getByLabel('首张标签位置');
+  await startingPosition.selectOption('26');
+  const firstPageSlotsWithLabels = Array.from({ length: firstPageSlots }, () => null);
+  firstPageSlotsWithLabels[25] = assetIds[0];
+  firstPageSlotsWithLabels[26] = assetIds[1];
+  await expectPreviewPage(1, firstPageSlotsWithLabels);
+
+  const pagination = preview.getByRole('navigation', { name: '预览分页' });
+  const previousPage = pagination.getByRole('button', { name: '上一页' });
+  const nextPage = pagination.getByRole('button', { name: '下一页' });
+  assert.equal(await previousPage.isDisabled(), true, '第一页的“上一页”按钮应禁用');
+  assert.equal(await nextPage.isDisabled(), false, '第一页的“下一页”按钮应启用');
+
+  await nextPage.click();
+  const secondPageSlots = Array.from({ length: firstPageSlots }, () => null);
+  secondPageSlots[0] = assetIds[2];
+  await expectPreviewPage(2, secondPageSlots);
+  assert.equal(await previousPage.isDisabled(), false, '第二页的“上一页”按钮应启用');
+  assert.equal(await nextPage.isDisabled(), true, '最后一页的“下一页”按钮应禁用');
+
+  await previousPage.click();
+  await expectPreviewPage(1, firstPageSlotsWithLabels);
 
   const downloadButton = page.getByTestId('download-asset-label-pdf');
   await page.waitForFunction(() => {
@@ -83,6 +136,8 @@ try {
       appUrl,
       '--asset-ids',
       assetIds.join(','),
+      '--start-position',
+      '26',
       '--verify-pdf',
       outputPath,
     ],
@@ -115,7 +170,8 @@ try {
     assert.ok((await page.locator('dd').allTextContents()).includes(label.asset_id));
   }
 
-  console.log(`PASS：下载 PDF 并解码其 3 个二维码，在真实应用中打开对应资产详情：${outputPath}`);
+  assert.deepEqual(browserErrors, [], `浏览器报告错误：\n${browserErrors.join('\n')}`);
+  console.log(`PASS：A4 预览跨两页并验证第 26 格开始的三个二维码及对应资产详情：${outputPath}`);
 } finally {
   await browser.close();
 }

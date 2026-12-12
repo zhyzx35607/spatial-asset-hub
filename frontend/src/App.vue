@@ -804,6 +804,7 @@ async function handleInspectAudits(order: WorkflowOrder) {
         :initial-room-id="roomAssetsInitialRoomId"
         :current-role="currentRole"
         :current-actor="currentActor"
+        @print-labels="handlePrintSelectedLabels"
       />
 
       <AssetWarrantyPage

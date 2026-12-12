@@ -24,6 +24,7 @@ from urllib.request import HTTPCookieProcessor, OpenerDirector, Request, build_o
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_SELECTION = ROOT / "examples" / "asset_labels" / "example-selection.json"
 POINTS_PER_MM = 72 / 25.4
+QR_ROW_ALIGNMENT_TOLERANCE_MM = 1.0
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,24 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
         if heading == "options":
             heading = "选项"
         super().start_section(heading)
+
+
+def sort_qr_reading_order(barcodes: list[DecodedQr]) -> list[DecodedQr]:
+    rows: list[list[DecodedQr]] = []
+    for barcode in sorted(barcodes, key=lambda item: item.center_y_mm):
+        if (
+            not rows
+            or barcode.center_y_mm - rows[-1][0].center_y_mm
+            > QR_ROW_ALIGNMENT_TOLERANCE_MM
+        ):
+            rows.append([barcode])
+        else:
+            rows[-1].append(barcode)
+    return [
+        barcode
+        for row in rows
+        for barcode in sorted(row, key=lambda item: item.center_x_mm)
+    ]
 
 
 def request_json(
@@ -102,7 +121,7 @@ def decode_pdf(
         page_text.append(page.get_textpage().get_text_range())
         image = page.render(scale=4).to_pil()
         barcodes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
-        positioned: list[tuple[float, float, DecodedQr]] = []
+        positioned: list[DecodedQr] = []
         for barcode in barcodes:
             position = barcode.position
             corners = (
@@ -113,17 +132,14 @@ def decode_pdf(
             )
             center_x = sum(point.x for point in corners) / 4
             center_y = sum(point.y for point in corners) / 4
-            positioned.append((
-                center_y,
-                center_x,
+            positioned.append(
                 DecodedQr(
                     text=barcode.text,
                     center_x_mm=center_x / image.width * page_width / POINTS_PER_MM,
                     center_y_mm=center_y / image.height * page_height / POINTS_PER_MM,
-                ),
-            ))
-        positioned.sort(key=lambda item: (item[0], item[1]))
-        decoded_pages.append([barcode for _y, _x, barcode in positioned])
+                )
+            )
+        decoded_pages.append(sort_qr_reading_order(positioned))
     return decoded_pages, all_page_sizes, page_text
 
 
@@ -149,6 +165,13 @@ def assert_preview(
     if payload["layout"] == "sheet" and preview.get("paper_size") != payload["paper_size"]:
         raise AssertionError("Preview did not preserve the requested sheet paper size.")
     return labels
+
+
+def preview_page_count(preview: dict[str, Any], label_count: int) -> int:
+    if preview["layout"] == "small":
+        return label_count
+    occupied_slots = preview["start_position"] - 1 + label_count
+    return math.ceil(occupied_slots / preview["labels_per_page"])
 
 
 def assert_page_sizes(
@@ -364,6 +387,7 @@ def verify_downloaded_pdf(
     api_url: str,
     username: str,
     password: str,
+    start_position: int,
 ) -> int:
     app_base_url = (args.application_base_url or api_url).rstrip("/")
     asset_ids = [asset_id.strip() for asset_id in args.asset_ids.split(",") if asset_id.strip()]
@@ -393,12 +417,33 @@ def verify_downloaded_pdf(
         }
         for asset_id in asset_ids
     ]
+    payload = {
+        "asset_ids": asset_ids,
+        "base_url": app_base_url,
+        "layout": "sheet",
+        "paper_size": "a4",
+        "start_position": start_position,
+    }
+    preview = request_json(
+        f"{api_url}/api/asset-labels/preview", payload, opener=api_opener
+    )
+    preview_labels = assert_preview(
+        preview, payload, asset_ids, (210, 297), preview_page_count(preview, len(labels))
+    )
+    for label, preview_label in zip(labels, preview_labels, strict=True):
+        if preview_label["asset_url"] != label["asset_url"] or preview_label["name"] != label["name"]:
+            raise AssertionError(f"Live preview does not match the catalog asset {label['asset_id']}.")
+
     decoded_pages, page_sizes, page_text = decode_pdf(args.verify_pdf.read_bytes())
-    if len(decoded_pages) != 1:
-        raise AssertionError(f"Downloaded A4 label PDF has {len(decoded_pages)} pages, expected 1.")
+    expected_pages = preview_page_count(preview, len(labels))
+    if len(decoded_pages) != expected_pages:
+        raise AssertionError(
+            f"Downloaded A4 label PDF has {len(decoded_pages)} pages, expected {expected_pages}."
+        )
     assert_page_sizes(page_sizes, (210, 297), "downloaded A4 label")
     assert_decoded_order(decoded_pages, labels, "downloaded A4 label")
     assert_pdf_text(page_text, labels, "downloaded A4 label")
+    assert_sheet_positions(decoded_pages, labels, preview, "downloaded A4 label")
     for label in labels:
         verify_asset_detail(
             api_url, label, api_opener, app_opener, maintenance_orders
@@ -406,7 +451,7 @@ def verify_downloaded_pdf(
 
     print("VERIFIED_ASSET_LABELS_JSON=" + json.dumps(labels, ensure_ascii=False))
     print(
-        "PASS: decoded the frontend-downloaded A4 PDF and opened the matching "
+        f"PASS: decoded the {expected_pages}-page frontend-downloaded A4 PDF, checked label positions, and opened the matching "
         f"asset details for {', '.join(asset_ids)}."
     )
     return 0
@@ -427,6 +472,9 @@ def run_smoke(
     )
     if not asset_ids or len(asset_ids) != len(set(asset_ids)):
         raise ValueError("Provide a non-empty list of unique equipment IDs.")
+    start_position = (
+        args.start_position if args.start_position is not None else selection["start_position"]
+    )
 
     health = request_json(f"{api_url}/api/health")
     if health.get("status") != "ok":
@@ -452,12 +500,18 @@ def run_smoke(
         "base_url": app_base_url,
         "layout": selection["layout"],
         "paper_size": selection["paper_size"],
-        "start_position": selection["start_position"],
+        "start_position": start_position,
     }
     preview = request_json(
         f"{api_url}/api/asset-labels/preview", base_payload, opener=api_opener
     )
-    labels = assert_preview(preview, base_payload, asset_ids, (210, 297), 1)
+    labels = assert_preview(
+        preview,
+        base_payload,
+        asset_ids,
+        (210, 297),
+        preview_page_count(preview, len(asset_ids)),
+    )
     for asset, label in zip(selected, labels, strict=True):
         expected_url = application_asset_url(app_base_url, asset["asset_id"])
         if label["asset_url"] != expected_url:
@@ -476,12 +530,12 @@ def run_smoke(
     if saved_output:
         saved_output.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix=".asset-label-smoke-", dir=ROOT) as temporary_dir:
+    with tempfile.TemporaryDirectory(prefix=".asset-label-smoke-") as temporary_dir:
         temp_path = Path(temporary_dir)
         a4_pdf = b""
         for layout, paper_size, start_position, expected_size, expected_pages in (
-            ("sheet", "a4", selection["start_position"], (210, 297), 1),
-            ("sheet", "letter", selection["start_position"], (215.9, 279.4), 1),
+            ("sheet", "a4", start_position, (210, 297), 0),
+            ("sheet", "letter", start_position, (215.9, 279.4), 0),
             ("small", "a4", 1, (50, 30), len(asset_ids)),
         ):
             payload = {
@@ -493,6 +547,8 @@ def run_smoke(
             layout_preview = request_json(
                 f"{api_url}/api/asset-labels/preview", payload, opener=api_opener
             )
+            if layout != "small":
+                expected_pages = preview_page_count(layout_preview, len(asset_ids))
             layout_labels = assert_preview(
                 layout_preview, payload, asset_ids, expected_size, expected_pages
             )
@@ -602,6 +658,12 @@ def main() -> int:
         help="按标签顺序排列、以逗号分隔的资产编号",
     )
     parser.add_argument(
+        "--start-position",
+        type=int,
+        metavar="格位",
+        help="网格中首张标签的位置（默认为示例清单中配置的格位）",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         metavar="PDF路径",
@@ -632,6 +694,7 @@ def main() -> int:
             args.api_url.rstrip("/"),
             username,
             password,
+            args.start_position if args.start_position is not None else selection["start_position"],
         )
 
     if args.api_url:
@@ -643,7 +706,7 @@ def main() -> int:
             )
         return run_smoke(args, selection, args.api_url.rstrip("/"), username, password)
 
-    with tempfile.TemporaryDirectory(prefix=".asset-label-app-", dir=ROOT) as temporary_dir:
+    with tempfile.TemporaryDirectory(prefix="asset-label-app-") as temporary_dir:
         api_url, process = start_local_app(Path(temporary_dir))
         try:
             return run_smoke(
