@@ -40,7 +40,9 @@ unset SPATIAL_HUB_SMOKE_USERNAME SPATIAL_HUB_SMOKE_PASSWORD
 | Frontend Vue 3 Typecheck, Vitest & Build：`npm ci`、`npm run test`、`npm run build` | 通过；Vitest 52 项通过，类型检查和生产构建成功 | 95 秒 |
 | Triangle BVH Query Backend：compileall、unittest、指定 verify 命令 | 通过；6 项行为测试、20,000 三角形/2,000 查询验证成功 | 30 秒 |
 
-以上是本地工作流命令的结果，不代表 GitHub 远端 PR 检查状态。远端运行需对目标分支创建 PR；若当前环境没有 GitHub API 凭据或 PR，不能据此宣称远端 CI 已完成或全绿。
+远端 PR 检查也已核验：PR #6（目标分支 `main`）在提交 `192f8748d664d631d4e4f42d52afa972fabb1a31` 上触发 GitHub Actions run `49009447609`，工作流由 `pull_request` 事件启动。`Backend FastAPI & DXF Engine Tests`、`Frontend Vue 3 Typecheck, Vitest & Build`、`Triangle BVH Query Backend` 均为 `success`（3/3 全绿）；各任务配置的超时均为 6 分钟。Pages 部署因只允许 `main` 推送而在 PR 上跳过，符合工作流条件，不属于失败检查。
+
+以上远端状态对应提交 `192f874`。本次验收记录更新会产生新提交并触发另一轮 PR 检查；应在合并前确认新提交的三个检查也全部完成并成功。
 
 ## 脱敏与密钥检查
 
