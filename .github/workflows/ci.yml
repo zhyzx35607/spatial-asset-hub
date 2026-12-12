@@ -10,6 +10,7 @@ jobs:
   backend-pytest:
     name: Backend FastAPI & DXF Engine Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: backend
@@ -51,6 +52,7 @@ jobs:
   frontend-build-test:
     name: Frontend Vue 3 Typecheck, Vitest & Build
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: frontend
@@ -77,6 +79,7 @@ jobs:
   triangle-bvh:
     name: Triangle BVH Query Backend
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     defaults:
       run:
         working-directory: spatial_backend/triangle_bvh

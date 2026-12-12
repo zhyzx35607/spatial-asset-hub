@@ -24,6 +24,7 @@ from urllib.request import HTTPCookieProcessor, OpenerDirector, Request, build_o
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_SELECTION = ROOT / "examples" / "asset_labels" / "example-selection.json"
 POINTS_PER_MM = 72 / 25.4
+QR_ROW_ALIGNMENT_TOLERANCE_MM = 1.0
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,24 @@ class ChineseHelpFormatter(argparse.HelpFormatter):
         if heading == "options":
             heading = "选项"
         super().start_section(heading)
+
+
+def sort_qr_reading_order(barcodes: list[DecodedQr]) -> list[DecodedQr]:
+    rows: list[list[DecodedQr]] = []
+    for barcode in sorted(barcodes, key=lambda item: item.center_y_mm):
+        if (
+            not rows
+            or barcode.center_y_mm - rows[-1][0].center_y_mm
+            > QR_ROW_ALIGNMENT_TOLERANCE_MM
+        ):
+            rows.append([barcode])
+        else:
+            rows[-1].append(barcode)
+    return [
+        barcode
+        for row in rows
+        for barcode in sorted(row, key=lambda item: item.center_x_mm)
+    ]
 
 
 def request_json(
@@ -102,7 +121,7 @@ def decode_pdf(
         page_text.append(page.get_textpage().get_text_range())
         image = page.render(scale=4).to_pil()
         barcodes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
-        positioned: list[tuple[float, float, DecodedQr]] = []
+        positioned: list[DecodedQr] = []
         for barcode in barcodes:
             position = barcode.position
             corners = (
@@ -113,17 +132,14 @@ def decode_pdf(
             )
             center_x = sum(point.x for point in corners) / 4
             center_y = sum(point.y for point in corners) / 4
-            positioned.append((
-                center_y,
-                center_x,
+            positioned.append(
                 DecodedQr(
                     text=barcode.text,
                     center_x_mm=center_x / image.width * page_width / POINTS_PER_MM,
                     center_y_mm=center_y / image.height * page_height / POINTS_PER_MM,
-                ),
-            ))
-        positioned.sort(key=lambda item: (item[0], item[1]))
-        decoded_pages.append([barcode for _y, _x, barcode in positioned])
+                )
+            )
+        decoded_pages.append(sort_qr_reading_order(positioned))
     return decoded_pages, all_page_sizes, page_text
 
 
