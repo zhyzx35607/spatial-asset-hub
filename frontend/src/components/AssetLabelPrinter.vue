@@ -12,6 +12,7 @@ const paperSize = ref<'a4' | 'letter'>('a4')
 const startPosition = ref(1)
 const labelWidthMm = ref(63.5)
 const labelHeightMm = ref(29.7)
+const sizePreset = ref<'paper' | '40x20' | '50x30' | '70x40' | 'custom'>('paper')
 const showName = ref(true)
 const showCode = ref(true)
 const baseUrl = ref(defaultBaseUrl())
@@ -149,6 +150,7 @@ function printPageStyle() {
 }
 
 function resetDimensions() {
+  sizePreset.value = 'paper'
   if (layout.value === 'small') {
     labelWidthMm.value = 50
     labelHeightMm.value = 30
@@ -159,6 +161,17 @@ function resetDimensions() {
     labelWidthMm.value = 66.675
     labelHeightMm.value = 25.4
   }
+}
+
+function applySizePreset() {
+  if (sizePreset.value === 'paper') {
+    resetDimensions()
+    return
+  }
+  if (sizePreset.value === 'custom') return
+  const [width, height] = sizePreset.value.split('x').map(Number)
+  labelWidthMm.value = width
+  labelHeightMm.value = height
 }
 
 watch(requestPayload, () => {
@@ -181,7 +194,10 @@ watch([labelWidthMm, labelHeightMm], () => {
 
 onBeforeUnmount(() => {
   if (previewTimer) clearTimeout(previewTimer)
+  printCleanup?.()
 })
+
+let printCleanup: (() => void) | undefined
 
 function defaultBaseUrl(): string {
   const configuredApi = import.meta.env.VITE_API_BASE_URL?.trim()
@@ -236,14 +252,26 @@ async function downloadPdf() {
 function printLabels() {
   const page = preview.value
   if (!page) return
+  printCleanup?.()
   const printStyle = document.createElement('style')
   printStyle.dataset.assetLabelPrint = 'true'
   printStyle.textContent = `@page { size: ${page.page_width_mm}mm ${page.page_height_mm}mm; margin: 0; }`
   document.head.append(printStyle)
-  const cleanup = () => printStyle.remove()
+  document.documentElement.classList.add('asset-label-printing')
+  document.body.classList.add('asset-label-printing')
+  let cleanupTimer: number | undefined
+  const cleanup = () => {
+    printStyle.remove()
+    if (cleanupTimer !== undefined) window.clearTimeout(cleanupTimer)
+    document.documentElement.classList.remove('asset-label-printing')
+    document.body.classList.remove('asset-label-printing')
+    window.removeEventListener('afterprint', cleanup)
+    if (printCleanup === cleanup) printCleanup = undefined
+  }
+  printCleanup = cleanup
   window.addEventListener('afterprint', cleanup, { once: true })
+  cleanupTimer = window.setTimeout(cleanup, 60000)
   window.print()
-  window.setTimeout(cleanup, 60000)
 }
 </script>
 
@@ -287,14 +315,25 @@ function printLabels() {
             </select>
           </label>
 
+          <label class="label-field">
+            <span>标签尺寸</span>
+            <select v-model="sizePreset" class="input-select" aria-label="标签尺寸预设" @change="applySizePreset">
+              <option value="paper">当前版式默认尺寸</option>
+              <option value="40x20">40 × 20 毫米</option>
+              <option value="50x30">50 × 30 毫米</option>
+              <option value="70x40">70 × 40 毫米</option>
+              <option value="custom">自定义尺寸</option>
+            </select>
+          </label>
+
           <div class="label-size-fields" aria-label="标签尺寸，单位毫米">
             <label class="label-field">
               <span>宽度（毫米）</span>
-              <input v-model.number="labelWidthMm" class="input-text" type="number" min="30" max="210" step="0.5">
+              <input v-model.number="labelWidthMm" class="input-text" type="number" min="30" max="210" step="0.5" @input="sizePreset = 'custom'">
             </label>
             <label class="label-field">
               <span>高度（毫米）</span>
-              <input v-model.number="labelHeightMm" class="input-text" type="number" min="20" max="297" step="0.5">
+              <input v-model.number="labelHeightMm" class="input-text" type="number" min="20" max="297" step="0.5" @input="sizePreset = 'custom'">
             </label>
           </div>
           <fieldset class="label-content-options">
@@ -700,8 +739,8 @@ function printLabels() {
     margin: 0;
   }
 
-  html,
-  body {
+  html.asset-label-printing,
+  body.asset-label-printing {
     width: auto !important;
     height: auto !important;
     margin: 0 !important;
@@ -709,16 +748,16 @@ function printLabels() {
     background: #fff !important;
   }
 
-  body > *:not(.label-print-document) {
+  body.asset-label-printing > *:not(.label-print-document) {
     display: none !important;
   }
 
-  body > .label-print-document,
-  body > .label-print-document * {
+  body.asset-label-printing > .label-print-document,
+  body.asset-label-printing > .label-print-document * {
     visibility: visible !important;
   }
 
-  body > .label-print-document {
+  body.asset-label-printing > .label-print-document {
     position: static !important;
     inset: auto !important;
     display: block !important;

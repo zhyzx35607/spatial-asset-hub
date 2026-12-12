@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import AssetLabelPrinter from '../src/components/AssetLabelPrinter.vue'
 import CheckoutCenter from '../src/components/CheckoutCenter.vue'
 import { spatialApi } from '../src/services/api'
+import type { CatalogAsset } from '../src/types/roomAudit'
 import type { AssetLabelPreview, Room } from '../src/types/spatial'
 
 vi.mock('../src/services/api', () => ({
@@ -19,6 +20,29 @@ vi.mock('../src/services/api', () => ({
 
 afterEach(() => vi.unstubAllEnvs())
 
+function a4Preview(assets: CatalogAsset[]): AssetLabelPreview {
+  return {
+    layout: 'sheet',
+    paper_size: 'a4',
+    labels: assets.map(({ asset_id, name }) => ({
+      asset_id, name, asset_url: `http://localhost/assets/${asset_id}`, qr_svg: '<svg />',
+    })),
+    page_width_mm: 210,
+    page_height_mm: 297,
+    label_width_mm: 63.5,
+    label_height_mm: 29.7,
+    columns: 3,
+    rows: 9,
+    labels_per_page: 27,
+    start_position: 1,
+    column_gap_mm: 2.5,
+    row_gap_mm: 3.1,
+    margin_left_mm: 10,
+    margin_top_mm: 10,
+    pages: 1,
+  }
+}
+
 describe('asset label printer', () => {
   it('requests and renders a preview when opened with selected assets', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
@@ -32,32 +56,7 @@ describe('asset label printer', () => {
       assigned_room_code: `A10${index + 1}`,
       assigned_room_name: `Room ${index + 1}`,
     }))
-    const preview: AssetLabelPreview = {
-      layout: 'sheet',
-      paper_size: 'a4',
-      labels: assets.map((asset) => ({
-        asset_id: asset.asset_id,
-        name: asset.name,
-        asset_type: asset.asset_type,
-        serial_number: asset.serial_number,
-        asset_url: `http://localhost/assets/${asset.asset_id}`,
-        qr_svg: '<svg />',
-      })),
-      page_width_mm: 210,
-      page_height_mm: 297,
-      label_width_mm: 63.5,
-      label_height_mm: 29.7,
-      columns: 3,
-      rows: 9,
-      labels_per_page: 27,
-      start_position: 1,
-      column_gap_mm: 2.5,
-      row_gap_mm: 3.1,
-      margin_left_mm: 10,
-      margin_top_mm: 10,
-      pages: 1,
-    }
-    vi.mocked(spatialApi.previewAssetLabels).mockResolvedValue(preview)
+    vi.mocked(spatialApi.previewAssetLabels).mockResolvedValue(a4Preview(assets))
 
     const wrapper = mount(AssetLabelPrinter, { props: { assets } })
     await new Promise((resolve) => setTimeout(resolve, 350))
@@ -84,6 +83,32 @@ describe('asset label printer', () => {
     const copyLeft = Number.parseFloat(labelElement.style.getPropertyValue('--copy-left'))
     expect(qrLeft + qrWidth).toBeLessThanOrEqual(copyLeft)
     expect(wrapper.get('[data-testid="print-asset-labels"]').text()).toContain('浏览器打印')
+    wrapper.unmount()
+  })
+
+  it('moves overflow labels to a second page after selecting a larger size preset', async () => {
+    const assets = Array.from({ length: 13 }, (_, index) => ({
+      asset_id: `EQ-${index + 1}`, name: `Equipment ${index + 1}`, asset_type: 'Monitor',
+      serial_number: null, assigned_room_id: null, assigned_room_code: null, assigned_room_name: null,
+    }))
+    const preview = a4Preview(assets)
+    const previewApi = vi.mocked(spatialApi.previewAssetLabels)
+    previewApi.mockResolvedValueOnce(preview).mockResolvedValueOnce({
+      ...preview,
+      label_width_mm: 70, label_height_mm: 40, columns: 2, rows: 6, labels_per_page: 12, pages: 2,
+      margin_left_mm: 33.75, margin_top_mm: 20.75,
+    })
+    const wrapper = mount(AssetLabelPrinter, { props: { assets } })
+    const heading = wrapper.get('.label-preview-heading')
+    await vi.waitFor(() => expect(heading.text()).toContain('第 1 / 1 页'))
+
+    await wrapper.get('[aria-label="标签尺寸预设"]').setValue('70x40')
+    await vi.waitFor(() => expect(heading.text()).toContain('第 1 / 2 页'))
+    expect(previewApi).toHaveBeenLastCalledWith(expect.objectContaining({ label_width_mm: 70, label_height_mm: 40 }))
+    expect(wrapper.findAll('.label-preview-item:not(.empty)')).toHaveLength(12)
+
+    await wrapper.get('[aria-label="预览分页"] button:last-child').trigger('click')
+    expect(wrapper.findAll('.label-preview-copy span').map((code) => code.text())).toEqual(['资产编号 EQ-13'])
     wrapper.unmount()
   })
 

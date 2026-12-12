@@ -32,7 +32,7 @@ jobs:
 
       - name: Run asset label tests
         working-directory: .
-        run: python -m pytest tests/test_asset_labels.py -q
+        run: python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
 
       - name: Install asset label smoke dependencies
         working-directory: .
