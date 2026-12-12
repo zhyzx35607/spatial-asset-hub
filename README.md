@@ -14,7 +14,7 @@ SpatialAssetHub 是一个面向园区和办公空间的本地资产台账应用�
 
 ## 安装与一键运行
 
-需要 Python 3.11 或更高版本、Node.js 22 和 npm。使用 Docker Compose 可以同时启动后端和前端服务：
+使用 Docker Compose 可以同时启动后端和前端服务；Docker 会在镜像中准备运行时，无需在主机单独安装 Python 或 Node.js：
 
 ```bash
 export SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -77,7 +77,7 @@ npm run dev -- --host 0.0.0.0
 4. 登记归还并填写归还说明，确认列表状态恢复为可借用；打开详情核对借还历史仍包含刚才的借出、延期和归还记录。
 5. 重启后端，再次打开资产列表和详情，确认房间、当前状态和历史记录没有变化。
 
-代码检查和精简测试：
+代码检查和精简测试（Python 3.12、Node.js 22）：
 
 ```bash
 export TMPDIR="$PWD/.tmp"
@@ -86,10 +86,21 @@ python3 -m venv "$TMPDIR/venv/checks"
 source "$TMPDIR/venv/checks/bin/activate"
 python -m pip install -r backend/requirements.txt
 (cd backend && python -m pytest -q)
+(cd backend && ruff check --select E9,F63,F7,F82 app tests benchmarks)
+python -m pytest tests/test_asset_labels.py -q
+python -m pip install -r examples/asset_labels/requirements-smoke.txt
+python scripts/smoke-asset-labels.py
+(cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json)
 (cd frontend && npm ci && npm run test && npm run build)
+(
+  cd spatial_backend/triangle_bvh
+  python -m compileall -q bvh_core
+  python -m unittest discover -s tests -v
+  python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000
+)
 ```
 
-借还功能的接口和浏览器冒烟脚本位于 `backend/tests/`、`frontend/tests/` 和 `scripts/`；运行脚本的 `--help` 可查看中文参数说明。测试使用临时 SQLite，不会覆盖开发数据。
+上述命令与 GitHub Actions 的后端、前端和 BVH 检查保持一致。仓库变量 `ENABLE_GITHUB_PAGES` 设为 `true` 时，推送到 `main` 后会继续部署 Pages 离线演示；未配置 Pages 的仓库默认跳过部署，不影响 CI 检查结果。借还功能的接口和浏览器冒烟脚本位于 `backend/tests/`、`frontend/tests/` 和 `scripts/`；测试使用临时 SQLite，不会覆盖开发数据。
 
 ## 数据与目录
 
