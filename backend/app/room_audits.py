@@ -387,10 +387,16 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         for schedule in maintenance_schedules:
             schedule_id = int(schedule["id"])
             schedule_status = str(schedule["status"])
+            interval_days = int(schedule["interval_days"] or 30)
+            last_maintained_on = schedule["last_maintained_on"]
+            maintenance_note = str(schedule["maintenance_note"] or "")
             schedule_fields = (
                 f"<dt>计划日期</dt><dd>{html.escape(str(schedule['due_date']))}</dd>"
                 f"<dt>保养事项</dt><dd>{html.escape(str(schedule['task']))}</dd>"
                 f"<dt>负责人</dt><dd>{html.escape(str(schedule['assignee']))}</dd>"
+                f"<dt>保养周期</dt><dd>{interval_days} 天</dd>"
+                f"<dt>上次维护日期</dt><dd>{html.escape(str(last_maintained_on or '—'))}</dd>"
+                f"<dt>维护说明</dt><dd>{html.escape(maintenance_note or '—')}</dd>"
                 f"<dt>状态</dt><dd>{schedule_status_labels.get(schedule_status, '未知')}</dd>"
             )
             actions = ""
@@ -399,10 +405,14 @@ def register_room_audit_routes(app, get_db, auth) -> None:
 <label>计划日期<input name="due_date" type="date" value="{html.escape(str(schedule['due_date']), quote=True)}" required></label>
 <label>保养事项<input name="task" maxlength="200" value="{html.escape(str(schedule['task']), quote=True)}" required></label>
 <label>负责人<input name="assignee" maxlength="120" value="{html.escape(str(schedule['assignee']), quote=True)}" required></label>
+<label>保养周期（天）<input name="interval_days" type="number" min="1" value="{interval_days}" required></label>
+<label>上次维护日期（可选）<input name="last_maintained_on" type="date" value="{html.escape(str(last_maintained_on or ''), quote=True)}"></label>
+<label>维护说明<textarea name="maintenance_note" rows="3" maxlength="2000">{html.escape(maintenance_note)}</textarea></label>
 <button type="submit" class="secondary">保存修改</button><p class="maintenance-schedule-result" role="status" aria-live="polite"></p>
 </form>
 <form class="maintenance-schedule-complete" data-schedule-id="{schedule_id}" data-due-date="{html.escape(str(schedule['due_date']), quote=True)}">
-<p>完成后可填写下一次安排；留空则只登记本次完成。</p>
+<p>完成后系统会按保养周期自动生成下一次计划；填写下一次日期可改为手动安排。</p>
+<label>完成说明<textarea name="completion_note" rows="3" maxlength="2000" placeholder="记录本次维护内容或发现的问题"></textarea></label>
 <label>下一次日期（可选）<input name="next_due_date" type="date"></label>
 <label>下一次事项<input name="next_task" maxlength="200" placeholder="沿用本次事项"></label>
 <label>下一次负责人<input name="next_assignee" maxlength="120" placeholder="沿用本次负责人"></label>
@@ -413,6 +423,7 @@ def register_room_audit_routes(app, get_db, auth) -> None:
                 completed_details = (
                     f"<p>完成时间 {html.escape(str(schedule['completed_at'] or '—'))}"
                     f" · 经办人 {html.escape(str(schedule['completed_by'] or '—'))}</p>"
+                    f"<p>完成说明：{html.escape(str(schedule['completion_note'] or '—'))}</p>"
                 )
             schedule_cards.append(
                 f'<article class="maintenance-schedule-card" data-schedule-id="{schedule_id}">'
@@ -424,6 +435,9 @@ def register_room_audit_routes(app, get_db, auth) -> None:
 <label for="maintenance-due-date">下次保养日期</label><input id="maintenance-due-date" name="due_date" type="date" required>
 <label for="maintenance-task">保养事项</label><input id="maintenance-task" name="task" maxlength="200" required placeholder="例如：清洁滤网并检查运行状态">
 <label for="maintenance-assignee">负责人</label><input id="maintenance-assignee" name="assignee" maxlength="120" value="{html.escape(_principal.username, quote=True)}" required>
+<label for="maintenance-interval-days">保养周期（天）</label><input id="maintenance-interval-days" name="interval_days" type="number" min="1" value="30" required>
+<label for="maintenance-last-maintained-on">上次维护日期（可选）</label><input id="maintenance-last-maintained-on" name="last_maintained_on" type="date">
+<label for="maintenance-note">维护说明</label><textarea id="maintenance-note" name="maintenance_note" rows="3" maxlength="2000" placeholder="填写日常维护要求或注意事项"></textarea>
 <button type="submit">新增保养安排</button><p id="maintenance-schedule-create-result" role="status" aria-live="polite"></p>
 </form>"""
             if can_submit_repair
@@ -712,7 +726,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .maintenance-history h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
 .maintenance-schedule {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
 .maintenance-schedule h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
-.maintenance-schedule input {{ width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
+.maintenance-schedule input, .maintenance-schedule textarea {{ width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
 .maintenance-schedule p[role="status"] {{ min-height: 1.5em; margin-top: 8px; }}
 .maintenance-schedule-card {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
 .maintenance-schedule-card dl {{ margin: 0; grid-template-columns: 7rem 1fr; gap: 8px 12px; }}
@@ -779,7 +793,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 </section>
 <section class="maintenance-history"><h2>维修记录</h2>{repair_history}</section>
 <section class="maintenance-schedule" id="maintenance-schedule-section" data-asset-id="{values['asset_id']}">
-<h2>设备保养安排</h2><p>计划保养独立于故障报修；完成时可顺手登记下一次安排。</p>
+<h2>设备保养安排</h2><p>计划保养独立于故障报修；请维护保养周期、上次维护日期和维护说明。完成后系统会按周期自动生成下一次计划，并保留完成记录。</p>
 {maintenance_schedule_form}
 <div id="maintenance-schedule-list" aria-live="polite">{maintenance_schedule_history}</div>
 </section>
@@ -838,6 +852,9 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
         due_date: data.due_date,
         task: data.task,
         assignee: data.assignee,
+        interval_days: Number(data.interval_days || 30),
+        last_maintained_on: data.last_maintained_on || null,
+        maintenance_note: data.maintenance_note || "",
       }});
     }});
   }}
@@ -848,7 +865,14 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       const result = form.querySelector(".maintenance-schedule-result") || document.createElement("p");
       const scheduleId = form.dataset.scheduleId;
       const data = Object.fromEntries(new FormData(form).entries());
-      void submitMaintenanceForm(form, `/api/maintenance-calendar/${{scheduleId}}`, "PUT", result, data);
+      void submitMaintenanceForm(form, `/api/maintenance-calendar/${{scheduleId}}`, "PUT", result, {{
+        due_date: data.due_date,
+        task: data.task,
+        assignee: data.assignee,
+        interval_days: Number(data.interval_days || 30),
+        last_maintained_on: data.last_maintained_on || null,
+        maintenance_note: data.maintenance_note || "",
+      }});
     }});
   }});
 
@@ -862,7 +886,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       const result = form.querySelector(".maintenance-schedule-result");
       const scheduleId = form.dataset.scheduleId;
       const data = Object.fromEntries(new FormData(form).entries());
-      const payload = {{}};
+      const payload = {{ completion_note: data.completion_note || "" }};
       if (data.next_due_date) {{
         payload.next_schedule = {{
           due_date: data.next_due_date,
