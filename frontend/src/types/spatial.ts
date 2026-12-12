@@ -106,12 +106,16 @@ export interface EquipmentCheckoutLoan {
   asset_id: string
   borrower: string
   handled_by?: string | null
+  contact_note?: string | null
   due_date: string
   handoff_note: string
   checked_out_at: string
   returned_at: string | null
   return_note: string | null
   return_handled_by?: string | null
+  due_date_updated_at?: string | null
+  due_date_updated_by?: string | null
+  due_date_change_note?: string | null
 }
 
 export type EquipmentLoanStatus = 'all' | 'checked_out' | 'upcoming' | 'overdue' | 'returned'

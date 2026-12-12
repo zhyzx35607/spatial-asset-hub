@@ -122,6 +122,14 @@ def test_equipment_loan_list_filters_and_filtered_csv(client):
     assert [loan["id"] for loan in filtered.json()] == [overdue.json()["id"]]
     assert filtered.json()[0]["handled_by"] == "admin.test"
 
+    active = client.get(
+        "/api/equipment-checkout/loans", params={"status": "checked_out"}
+    ).json()
+    assert {loan["id"] for loan in active} == {
+        overdue.json()["id"],
+        upcoming.json()["id"],
+    }
+
     csv_response = client.get(
         "/api/equipment-checkout/loans.csv",
         params={"borrower": "林梅", "status": "overdue"},

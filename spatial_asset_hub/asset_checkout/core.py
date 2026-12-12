@@ -421,7 +421,11 @@ def list_loans(
            ORDER BY l.due_date ASC, l.asset_id ASC, l.id DESC"""
     ).fetchall()
     items = [_loan_item(row, on) for row in rows]
-    if status != "all":
+    if status == "checked_out":
+        # The list filter means every active loan; keep upcoming and overdue
+        # loans in this view as well as loans due later.
+        items = [item for item in items if item.get("returned_at") is None]
+    elif status != "all":
         items = [item for item in items if item["status"] == status]
     if start is not None:
         items = [item for item in items if _as_date(item["due_date"]) >= start]

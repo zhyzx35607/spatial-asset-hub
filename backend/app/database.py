@@ -232,12 +232,16 @@ CREATE TABLE IF NOT EXISTS equipment_loans (
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     borrower TEXT NOT NULL,
     handled_by TEXT NOT NULL DEFAULT '',
+    contact_note TEXT NOT NULL DEFAULT '',
     checked_out_at TEXT NOT NULL,
     due_date TEXT NOT NULL,
     handoff_note TEXT NOT NULL DEFAULT '',
     returned_at TEXT,
     return_handled_by TEXT NOT NULL DEFAULT '',
-    return_note TEXT NOT NULL DEFAULT ''
+    return_note TEXT NOT NULL DEFAULT '',
+    due_date_updated_at TEXT,
+    due_date_updated_by TEXT NOT NULL DEFAULT '',
+    due_date_change_note TEXT NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_equipment_one_active_per_asset
     ON equipment_loans(asset_id) WHERE returned_at IS NULL;
@@ -512,10 +516,15 @@ def init_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE equipment_loans ADD COLUMN handled_by TEXT NOT NULL DEFAULT ''"
         )
-    if "return_handled_by" not in loan_columns:
-        conn.execute(
-            "ALTER TABLE equipment_loans ADD COLUMN return_handled_by TEXT NOT NULL DEFAULT ''"
-        )
+    for column, declaration in (
+        ("return_handled_by", "TEXT NOT NULL DEFAULT ''"),
+        ("contact_note", "TEXT NOT NULL DEFAULT ''"),
+        ("due_date_updated_at", "TEXT"),
+        ("due_date_updated_by", "TEXT NOT NULL DEFAULT ''"),
+        ("due_date_change_note", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if column not in loan_columns:
+            conn.execute(f"ALTER TABLE equipment_loans ADD COLUMN {column} {declaration}")
     pin_columns = {
         str(row["name"]): str(row["type"]).upper()
         for row in conn.execute("PRAGMA table_info(floorplan_pins)")

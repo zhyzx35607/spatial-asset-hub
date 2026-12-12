@@ -77,7 +77,10 @@ const error = ref('')
 const borrower = ref('')
 const dueDate = ref(defaultDueDate())
 const handoffNote = ref('')
+const contactNote = ref('')
 const returnNote = ref('')
+const dueDateChange = ref('')
+const dueDateChangeNote = ref('')
 
 const roomOptions = computed(() => props.rooms)
 const canManageEquipmentLoans = computed(() => ['admin', 'manager', 'requester'].includes(props.sessionRole ?? ''))
@@ -187,11 +190,15 @@ async function openAsset(assetId: string) {
   borrower.value = ''
   dueDate.value = defaultDueDate()
   handoffNote.value = ''
+  contactNote.value = ''
   returnNote.value = ''
+  dueDateChange.value = ''
+  dueDateChangeNote.value = ''
   detailLoading.value = true
   void loadRepairRequests(assetId)
   try {
     selectedDetail.value = await spatialApi.getEquipmentCheckoutAsset(assetId)
+    dueDateChange.value = selectedDetail.value.current_loan?.due_date || ''
   } catch (err) {
     error.value = `设备详情加载失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
@@ -334,9 +341,11 @@ async function submitCheckout() {
       borrower: borrower.value.trim(),
       due_date: dueDate.value,
       handoff_note: handoffNote.value.trim(),
+      contact_note: contactNote.value.trim(),
     })
     borrower.value = ''
     handoffNote.value = ''
+    contactNote.value = ''
     await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
   } catch (err) {
     const checkoutError = err as Error & { status?: number }
@@ -348,6 +357,24 @@ async function submitCheckout() {
       await Promise.all([openAsset(assetId), loadAssets(), loadLoans()])
     }
     error.value = message
+  } finally {
+    saving.value = false
+  }
+}
+
+async function submitDueDateChange(loan: EquipmentCheckoutLoan) {
+  if (!selectedAsset.value || !dueDateChange.value) return
+  error.value = ''
+  saving.value = true
+  try {
+    await spatialApi.updateEquipmentCheckoutDueDate(loan.id, {
+      due_date: dueDateChange.value,
+      change_note: dueDateChangeNote.value.trim(),
+    })
+    dueDateChangeNote.value = ''
+    await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
+  } catch (err) {
+    error.value = `修改预计归还日失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
     saving.value = false
   }
@@ -533,6 +560,7 @@ async function refreshDashboard() {
                     <span>经办人：{{ selectedDetail.current_loan.handled_by || '—' }}</span>
                     <span>借出时间：{{ dateTimeLabel(selectedDetail.current_loan.checked_out_at) }}</span>
                     <span>预计归还：{{ dateLabel(selectedDetail.current_loan.due_date) }}</span>
+                    <span v-if="selectedDetail.current_loan.contact_note">联系方式备注：{{ selectedDetail.current_loan.contact_note }}</span>
                     <span v-if="selectedDetail.current_loan.handoff_note">备注：{{ selectedDetail.current_loan.handoff_note }}</span>
                     <a :href="spatialApi.equipmentCheckoutReceiptUrl(selectedDetail.current_loan.id)">查看借用凭据</a>
                   </div>
@@ -541,12 +569,16 @@ async function refreshDashboard() {
                   <form v-if="live && canManageEquipmentLoans && !selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitCheckout">
                     <label>借用人<input v-model="borrower" class="input-text" autocomplete="name" required maxlength="120"></label>
                     <label>预计归还日<input v-model="dueDate" class="input-text" type="date" :min="todayDate()" required></label>
+                    <label class="checkout-full-width">联系方式备注<textarea v-model="contactNote" class="input-text" rows="2" maxlength="1000" placeholder="可填写联系电话或联系说明"></textarea></label>
                     <label class="checkout-full-width">借出备注<textarea v-model="handoffNote" class="input-text" rows="2" maxlength="1000"></textarea></label>
                     <p class="muted-text checkout-full-width">经办人将记录为 {{ sessionUser || '当前登录用户' }}。</p>
                     <button class="btn btn-primary" type="submit" :disabled="saving || !borrower.trim()">登记借出</button>
                   </form>
 
                   <form v-if="live && canManageEquipmentLoans && selectedDetail.current_loan" class="checkout-form" @submit.prevent="submitReturn(selectedDetail.current_loan)">
+                    <label>修改预计归还日<input v-model="dueDateChange" class="input-text" type="date" required></label>
+                    <label>修改说明<input v-model="dueDateChangeNote" class="input-text" maxlength="1000" placeholder="延期或日期更正原因"></label>
+                    <button class="btn btn-outline" type="button" :disabled="saving || !dueDateChange || dueDateChange === selectedDetail.current_loan.due_date" @click="submitDueDateChange(selectedDetail.current_loan)">保存日期修改</button>
                     <label class="checkout-full-width">归还备注<textarea v-model="returnNote" class="input-text" rows="2" maxlength="1000"></textarea></label>
                     <p class="muted-text checkout-full-width">归还经办人将记录为 {{ sessionUser || '当前登录用户' }}。</p>
                     <button class="btn btn-primary" type="submit" :disabled="saving">登记归还</button>
@@ -561,6 +593,8 @@ async function refreshDashboard() {
                         <div class="checkout-history-top"><strong>{{ loan.borrower }}</strong><span>{{ loan.returned_at ? '已归还' : '借出中' }}</span></div>
                         <div>借出：{{ dateTimeLabel(loan.checked_out_at) }} · 经办人：{{ loan.handled_by || '—' }}</div>
                         <div>预计归还：{{ dateLabel(loan.due_date) }}<span v-if="loan.returned_at"> · 实际归还：{{ dateTimeLabel(loan.returned_at) }}</span></div>
+                        <div v-if="loan.contact_note">联系方式备注：{{ loan.contact_note }}</div>
+                        <div v-if="loan.due_date_updated_at">日期修改：{{ dateTimeLabel(loan.due_date_updated_at) }} · 经办人：{{ loan.due_date_updated_by || '—' }}<span v-if="loan.due_date_change_note"> · {{ loan.due_date_change_note }}</span></div>
                         <div v-if="loan.handoff_note">借出备注：{{ loan.handoff_note }}</div>
                         <div v-if="loan.return_note">归还备注：{{ loan.return_note }}</div>
                         <div v-if="loan.return_handled_by">归还经办人：{{ loan.return_handled_by }}</div>
