@@ -36,9 +36,9 @@ unset SPATIAL_HUB_SMOKE_USERNAME SPATIAL_HUB_SMOKE_PASSWORD
 
 | 工作流任务 | 本地结果 | 耗时 |
 | --- | --- | ---: |
-| Backend FastAPI & DXF Engine Tests：pytest、资产标签测试及 PDF/QR 冒烟、Ruff、DXF benchmark | 通过；主后端套件 170 项通过，资产标签测试 3 项通过 | 213 秒 |
-| Frontend Vue 3 Typecheck, Vitest & Build：`npm ci`、`npm run test`、`npm run build` | 通过；Vitest 51 项通过，生产构建成功 | 167 秒 |
-| Triangle BVH Query Backend：compileall、unittest、指定 verify 命令 | 通过；行为测试、20,000 三角形/2,000 查询验证成功 | 54 秒 |
+| Backend FastAPI & DXF Engine Tests：依赖安装、pytest、资产标签测试及 PDF/QR 冒烟、Ruff、DXF benchmark | 通过；主后端套件 170 项、资产标签测试 9 项通过，PDF/QR 与 DXF benchmark 成功 | 182 秒 |
+| Frontend Vue 3 Typecheck, Vitest & Build：`npm ci`、`npm run test`、`npm run build` | 通过；Vitest 52 项通过，类型检查和生产构建成功 | 95 秒 |
+| Triangle BVH Query Backend：compileall、unittest、指定 verify 命令 | 通过；6 项行为测试、20,000 三角形/2,000 查询验证成功 | 30 秒 |
 
 以上是本地工作流命令的结果，不代表 GitHub 远端 PR 检查状态。远端运行需对目标分支创建 PR；若当前环境没有 GitHub API 凭据或 PR，不能据此宣称远端 CI 已完成或全绿。
 
