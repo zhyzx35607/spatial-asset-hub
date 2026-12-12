@@ -32,6 +32,10 @@ unset SPATIAL_HUB_SMOKE_USERNAME SPATIAL_HUB_SMOKE_PASSWORD
 
 ## CI 核验
 
+### 与主分支差异及门禁
+
+以 `origin/main`（`43a1f12`）为基线核对，功能分支仅改动 11 个文件：维护计划 API、前端日历、说明文档和烟测脚本；新增后端维护计划测试 281 行、前端测试 38 行，没有删除既有测试。`.github/workflows/ci.yml` 与主分支一致，三个既有任务、运行命令、6 分钟超时及部署条件均未删减或放宽：后端 pytest/资产标签测试与 PDF/QR 烟测/Ruff/DXF benchmark、前端 Vitest/typecheck/build、Triangle BVH compileall/unittest/verify 均保留。
+
 工作流 `.github/workflows/ci.yml` 对推送到 `main` 和目标分支为 `main` 的 `pull_request` 启动后端、前端及 Triangle BVH 三个检查任务；Pages 部署仅在启用仓库变量后的 `main` 推送运行。按该工作流列出的命令在本地逐项执行，三组任务均通过，记录到的总耗时均少于 6 分钟：
 
 | 工作流任务 | 本地结果 | 耗时 |
