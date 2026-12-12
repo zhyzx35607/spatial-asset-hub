@@ -181,6 +181,10 @@ CREATE TABLE IF NOT EXISTS maintenance_schedules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     due_date TEXT NOT NULL,
+    interval_days INTEGER NOT NULL DEFAULT 30,
+    last_maintained_on TEXT,
+    maintenance_note TEXT NOT NULL DEFAULT '',
+    completion_note TEXT NOT NULL DEFAULT '',
     task TEXT NOT NULL,
     assignee TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed')),
@@ -445,6 +449,20 @@ def init_schema(conn: sqlite3.Connection) -> None:
     # Keep API readers available while a repair or other write transaction commits.
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
+    maintenance_schedule_columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(maintenance_schedules)")
+    }
+    for column, declaration in (
+        ("interval_days", "INTEGER NOT NULL DEFAULT 30"),
+        ("last_maintained_on", "TEXT"),
+        ("maintenance_note", "TEXT NOT NULL DEFAULT ''"),
+        ("completion_note", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if column not in maintenance_schedule_columns:
+            conn.execute(
+                f"ALTER TABLE maintenance_schedules ADD COLUMN {column} {declaration}"
+            )
     maintenance_history_columns = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(maintenance_history)")
