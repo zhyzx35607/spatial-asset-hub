@@ -63,14 +63,13 @@ def verify(output_dir: Path, asset_id: str) -> dict:
         raise RuntimeError("请先在 frontend 目录运行 npm ci 与 npm run build。")
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    (ROOT / ".tmp").mkdir(exist_ok=True)
     demo_password = secrets.token_urlsafe(32)
     users = {"ui-smoke-admin": {"password": demo_password, "role": "admin"}}
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
 
-    with tempfile.TemporaryDirectory(prefix="asset-checkout-ui-", dir=ROOT / ".tmp") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="asset-checkout-ui-") as temp_dir:
         work_dir = Path(temp_dir)
         env = {
             **os.environ,
@@ -230,7 +229,11 @@ def verify(output_dir: Path, asset_id: str) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--asset-id", default="EQ-A105-002", help="用于隔离数据库 UI 验证的演示资产编号")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "artifacts/asset-loans-ui")
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path(tempfile.gettempdir()) / "asset-loans-ui",
+    )
     args = parser.parse_args()
     result = verify(args.output_dir, args.asset_id)
     print(json.dumps(result, ensure_ascii=False, indent=2))

@@ -310,7 +310,11 @@ def asset_status(conn: sqlite3.Connection, asset_id: str, on: date | None = None
     loan = _active_loan(conn, str(asset_id))
     asset_item = dict(asset)
     active = _loan_item(loan, on) if loan is not None else None
-    due_status = active["status"] if active is not None else None
+    due_status = (
+        active["status"]
+        if active is not None and active["status"] in {"overdue", "upcoming"}
+        else None
+    )
     asset_item.update(
         {
             "availability": "checked_out" if active is not None else "available",

@@ -27,7 +27,7 @@ python3 scripts/smoke_equipment_checkout_ui.py
 
 验证会确认归还后的资产当前状态恢复为“可借用”，借出详情中的当前借用记录被清除，历史中保留借用人、会话归还经办人和归还备注；同时检查借用记录“已归还”筛选。完成后会在 `artifacts/asset-loans-ui/` 保存三个阶段的页面截图和 `verification.json`，记录实际接口响应与验证项。
 
-演示资产编号可通过 `--asset-id` 指定，产物目录可通过 `--output-dir` 指定。查看命令帮助可运行：
+演示资产编号可通过 `--asset-id` 指定，产物目录可通过 `--output-dir` 指定；默认临时数据库和产物均写入系统临时目录，也可显式指定 `$TMPDIR` 下的目录。查看命令帮助可运行：
 
 ```bash
 python3 scripts/smoke_equipment_checkout_ui.py --help

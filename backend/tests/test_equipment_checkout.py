@@ -123,7 +123,8 @@ def test_equipment_loan_list_filters_and_filtered_csv(client):
     assert filtered.json()[0]["handled_by"] == "admin.test"
 
     active = client.get(
-        "/api/equipment-checkout/loans", params={"status": "checked_out"}
+        "/api/equipment-checkout/loans",
+        params={"status": "checked_out", "borrower": "林梅"},
     ).json()
     assert {loan["id"] for loan in active} == {
         overdue.json()["id"],

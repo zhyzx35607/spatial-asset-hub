@@ -161,9 +161,15 @@ async function syncFromBackend() {
     reservationUser.value = userResult.status === 'fulfilled' ? userResult.value : null
     reservationAssets.value = assetResult.status === 'fulfilled' ? assetResult.value : []
 
+    activeAudits.value = []
+    selectedAuditOrderNo.value = null
     if (wfList.length > 0) {
-      activeAudits.value = await spatialApi.getWorkflowAudits(wfList[0].id)
       selectedAuditOrderNo.value = wfList[0].workflow_no
+      try {
+        activeAudits.value = await spatialApi.getWorkflowAudits(wfList[0].id)
+      } catch {
+        notify('核心数据已加载，但工作流审计记录暂时不可用。', 'error')
+      }
     }
     await openDeepLinkedAsset()
     await openDeepLinkedAssetLabel()
