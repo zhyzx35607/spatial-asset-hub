@@ -448,9 +448,6 @@ async function confirmMove() {
               <span v-if="asset.latest_repair_date" class="detail-line">最近维修：{{ dateLabel(asset.latest_repair_date) }}</span>
             </td>
             <td>{{ conditionLabel(asset.condition_status) }}</td>
-<<<<<<< Updated upstream
-            <td><a class="detail-link" :href="assetDetailUrl(asset)" target="_blank" rel="noopener">打开详情 ↗</a></td>
-=======
             <td class="original-file-actions">
               <button
                 type="button"
@@ -471,8 +468,7 @@ async function confirmMove() {
                 >
               </label>
             </td>
-            <td><a class="detail-link" :href="asset.asset_url || `/assets/${encodeURIComponent(asset.asset_id)}`" target="_blank" rel="noopener">打开详情 ↗</a></td>
->>>>>>> Stashed changes
+            <td><a class="detail-link" :href="assetDetailUrl(asset)" target="_blank" rel="noopener">打开详情 ↗</a></td>
           </tr>
         </tbody>
       </table>
