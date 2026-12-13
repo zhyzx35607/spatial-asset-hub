@@ -182,6 +182,9 @@ def verify() -> dict[str, object]:
 
     checks: list[str] = []
     upload_statuses: list[int] = []
+    screenshot_dir = ROOT / "artifacts/asset-model-preview-ui"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    screenshots: list[str] = []
     failures = {"console_errors": [], "page_errors": [], "server_errors": []}
     with tempfile.TemporaryDirectory(
         prefix="asset-model-preview-ui-", dir=tempfile.gettempdir()
@@ -226,6 +229,9 @@ def verify() -> dict[str, object]:
                         "workstation.obj"
                     )
                     workstation_png = _assert_preview_png(page, detail_preview)
+                    screenshot_path = screenshot_dir / "01-model-detail-preview.png"
+                    page.screenshot(path=str(screenshot_path), full_page=True)
+                    screenshots.append(screenshot_path.relative_to(ROOT).as_posix())
                     checks.append("从资产列表打开工作站详情，导入 OBJ 并确认详情预览为有效 PNG")
 
                     _open_asset_from_list(page, CAMERA_ID, base_url)
@@ -255,6 +261,9 @@ def verify() -> dict[str, object]:
                     expect(workstation_card).to_contain_text("OBJ")
                     thumbnail = workstation_card.locator("img")
                     list_png = _assert_preview_png(page, thumbnail)
+                    screenshot_path = screenshot_dir / "02-asset-list-thumbnail.png"
+                    page.screenshot(path=str(screenshot_path), full_page=True)
+                    screenshots.append(screenshot_path.relative_to(ROOT).as_posix())
                     with page.expect_popup() as popup_info:
                         thumbnail.click()
                     popup = popup_info.value
@@ -270,7 +279,22 @@ def verify() -> dict[str, object]:
                     expect(camera_card).to_contain_text("PLY")
                     expect(camera_card).to_contain_text("暂不支持预览")
                     expect(camera_card.locator("img")).to_have_count(0)
+                    screenshot_path = screenshot_dir / "03-unsupported-format.png"
+                    page.screenshot(path=str(screenshot_path), full_page=True)
+                    screenshots.append(screenshot_path.relative_to(ROOT).as_posix())
                     checks.append("列表对 PLY 显示文件名、格式与不支持预览提示，不渲染缩略图")
+
+                    page.get_by_label("搜索设备").fill(WORKSTATION_ID)
+                    workstation_row = catalog.locator("tbody tr").filter(
+                        has_text=WORKSTATION_ID
+                    )
+                    with page.expect_navigation(wait_until="load"):
+                        workstation_row.locator("a.checkout-asset-link").click()
+                    expect(page).to_have_url(f"{base_url}/assets/{WORKSTATION_ID}")
+                    expect(page.locator("#asset-model-preview")).to_contain_text(
+                        "workstation.obj"
+                    )
+                    checks.append("新增缩略图后，原有资产名称链接仍可打开资产详情")
                     _assert_browser_clean(failures)
                 context.close()
             finally:
@@ -283,6 +307,7 @@ def verify() -> dict[str, object]:
         "checks": checks,
         "upload_statuses": upload_statuses,
         "png_checks": {"detail": workstation_png, "list": list_png},
+        "screenshots": screenshots,
         "browser_errors": failures,
     }
 

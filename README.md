@@ -37,15 +37,26 @@ SQLite 数据保存在 Compose 配置的 `spatial-hub-data` 卷中。以上账�
 
 ## 资产模型快速预览
 
-`admin` 或 `manager` 可导入或替换模型，单个文件上限为 10 MiB。OBJ 和 STL（ASCII 或二进制）按几何形状生成静态等距预览图，不显示材质或纹理。**缩略图和文件名随设备列表公开显示**，查看详情大图或下载原文件需登录。
+`admin` 或 `manager` 可导入或替换模型，单个文件上限为 10 MiB。**OBJ 和 STL（ASCII 或二进制）支持预览**，系统按几何形状生成静态等距预览图，不显示材质或纹理；PLY 等其他格式会保留原文件，但不生成预览，并显示文件名、类型和“暂不支持预览”提示。缩略图和文件名随设备列表公开显示，查看详情大图或下载原文件需登录。
 
-演示设备未预置模型。用 `demo-admin` 登录后，可手动导入仓库中的两个样例：
+先按“安装与一键运行”或“本地开发”启动应用，再用 `demo-admin` 登录。演示设备未预置模型，可手动导入仓库中的两个样例：
 
 1. 打开“资产借还与到期”中的“设备登记与二维码标签”，搜索 `EQ-A105-001`，点击设备名称 **Edge AI Workstation** 进入独立资产详情页，而不是点击“登记借还”。
 2. 选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”（已有模型时为“替换模型”）。在详情页查看大图，返回并刷新列表查看缩略图。A105 的“房间设备清单”也显示该缩略图。
 3. 用同样的方式为 `EQ-A105-002`（Thermal Inspection Camera）导入 [camera.ply](backend/sample_data/models/camera.ply)。对于不支持预览的格式，页面会提示“暂不支持预览”，仍保留文件名、类型和可下载的原文件。
 
-浏览器冒烟测试：安装后端依赖、Python Playwright 和 Chromium，并在 `frontend` 目录执行 `npm ci && npm run build` 后，从仓库根目录运行 `python scripts/smoke_asset_model_preview_ui.py`。
+真实浏览器冒烟测试（使用隔离的临时数据库，并自动启动后端）：
+
+```bash
+python3 -m venv .venv/asset-model-preview
+source .venv/asset-model-preview/bin/activate
+python -m pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
+(cd frontend && npm ci && npm run build)
+python scripts/smoke_asset_model_preview_ui.py
+```
+
+Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 `python -m playwright install --with-deps chromium`。通过后，终端会输出检查结果；真实页面截图保存在 `artifacts/asset-model-preview-ui/`。
 
 ## 批量打印资产二维码标签
 
