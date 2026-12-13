@@ -12,6 +12,8 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
+from spatial_asset_hub.asset_models import attach_model_previews
+
 UPCOMING_DAYS = 7
 ACTIVE_STATUSES = ("checked_out", "upcoming", "overdue")
 CHECKOUT_STATUSES = ("all", "checked_out", "upcoming", "overdue", "returned")
@@ -348,6 +350,7 @@ def asset_detail(conn: sqlite3.Connection, asset_id: str, on: date | None = None
     """组合资产、当前借用和按时间排列的历史。"""
 
     asset = asset_status(conn, asset_id, on)
+    attach_model_previews(conn, [asset])
     history = loan_history(conn, asset_id, on)
     current = next((item for item in history if item.get("returned_at") is None), None)
     asset["current_loan"] = current
@@ -394,6 +397,7 @@ def list_assets(
             for item in assets
             if any(needle in str(item.get(field) or "").casefold() for field in fields)
         ]
+    attach_model_previews(conn, assets)
     return assets
 
 

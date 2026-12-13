@@ -14,6 +14,7 @@ import type {
 import type { CatalogAsset } from '../types/roomAudit'
 import { repairRequestsApi } from '../services/repairRequestsApi'
 import type { RepairRequest, RepairRequestStatus } from '../types/repairRequests'
+import AssetModelPreview from './AssetModelPreview.vue'
 import MaintenanceHistoryPanel from './MaintenanceHistoryPanel.vue'
 
 const props = defineProps<{
@@ -531,6 +532,7 @@ async function refreshDashboard() {
             <td>
               <a class="checkout-asset-link" :href="spatialApi.equipmentAssetDetailUrl(asset.asset_id)">{{ asset.name }}</a>
               <div class="muted-text">{{ asset.asset_id }} · {{ asset.asset_type }}<span v-if="asset.assigned_room_code"> · {{ asset.assigned_room_code }}</span></div>
+              <AssetModelPreview :preview="asset.model_preview" :detail-url="spatialApi.equipmentAssetDetailUrl(asset.asset_id)" />
             </td>
             <td><span class="checkout-status" :class="`is-${assetAvailability(asset)}`">{{ availabilityLabel(assetAvailability(asset)) }}</span></td>
             <td>{{ asset.current_holder || '—' }}</td>

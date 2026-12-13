@@ -1,3 +1,5 @@
+import type { AssetModelPreview } from './roomAssets'
+
 export type Role = 'admin' | 'manager' | 'requester' | 'auditor'
 
 export type OwnershipType = 'self_owned' | 'leased_in' | 'shared_equity'
@@ -143,6 +145,7 @@ export interface EquipmentCheckoutAsset {
   asset_id: string
   name: string
   asset_type: string
+  model_preview?: AssetModelPreview | null
   serial_number: string
   assigned_room_id: number | null
   assigned_room_code: string | null
