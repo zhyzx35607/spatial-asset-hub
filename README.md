@@ -8,7 +8,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 
 - 解析 ASCII DXF 图纸，维护园区、楼栋、楼层、房间和设备层级，可按空间和属性筛选。
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
-- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载原文件。
+- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表。
 - 在资产清单逐项上传或替换原文件，并勾选多项资产打包下载；支持任意扩展名，批量导出会列出缺失文件并自动区分重名文件。
 - 在“资产借还与到期”看板通过“登记借还”打开资产详情，并登记借出和归还：记录借用人、联系方式或备注、借出时间、预计归还日期，以及归还说明。
 - 资产列表显示当前借用人和应还日期，支持“可借用”“借出中”“已逾期”筛选；空间筛选仍然可以叠加使用。
@@ -46,18 +46,43 @@ SQLite 数据保存在 Compose 配置的 `spatial-hub-data` 卷中。以上账�
 2. 选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”（已有模型时为“替换模型”）。在详情页查看大图，返回并刷新列表查看缩略图。A105 的“房间设备清单”也显示该缩略图。
 3. 用同样的方式为 `EQ-A105-002`（Thermal Inspection Camera）导入 [camera.ply](backend/sample_data/models/camera.ply)。对于不支持预览的格式，页面会提示“暂不支持预览”，仍保留文件名、类型和可下载的原文件。
 
-真实浏览器冒烟测试（使用隔离的临时数据库，并自动启动后端）：
+### 生成模型联系表
+
+在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面用同一份仓库内的虚构 OBJ 样例准备两台设备，验证批量生成，而不需要真实资产资料。
+
+1. 在“资产借还与到期”的“设备登记与二维码标签”中，分别搜索 `EQ-A105-001`（Edge AI Workstation）和 `EQ-A105-002`（Thermal Inspection Camera），点击设备名称进入资产详情。
+2. 为这两台设备分别选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”或“替换模型”，确认详情页均出现预览图。若之前给第二台设备导入过 `camera.ply`，本示例需要将它替换为 `workstation.obj`；两个设备共用同一份演示模型仅用于验证联系表。
+3. 回到首页，打开顶部“房间设备清单”，将“当前房间”设为 A105，并选择“全部设备”。在表格的“联系表”列分别勾选 `EQ-A105-001` 和 `EQ-A105-002`，不要使用打印标签或批量移动的勾选框。
+4. 清单下方的“设备联系表”随选择立即显示两张卡片，包含模型缩略图、设备名称和资产编号，无需再点击生成按钮。点击“下载 SVG 联系表”，保存 `设备联系表.svg`；图片内嵌在 SVG 中，可在浏览器离线打开查看。
+
+没有模型或模型格式不支持预览的设备仍可加入联系表，卡片以“暂无预览图”占位；OBJ 或 STL 才能提供模型缩略图。未选择设备时不能下载。联系表选择仅作用于当前清单，切换房间或状态筛选会清空选择。
+
+真实浏览器联系表冒烟测试（在仓库根目录运行，使用隔离的临时数据库，并自动构建前端和启动后端）：
 
 ```bash
-python3 -m venv .venv/asset-model-preview
-source .venv/asset-model-preview/bin/activate
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR/venv/spatial-hub-ui-smoke"
+python3 -m venv "$TMPDIR/venv/spatial-hub-ui-smoke"
+source "$TMPDIR/venv/spatial-hub-ui-smoke/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
-python -m playwright install chromium
-(cd frontend && npm ci && npm run build)
+(cd frontend && npm ci)
+export PYTHON="$(command -v python)"
+export SMOKE_PLAYWRIGHT_MODULE="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package/index.mjs")')"
+node frontend/smoke/asset-contact-sheet.mjs "$TMPDIR/asset-contact-sheet-smoke"
+```
+
+复用本机已安装的 Playwright Chromium，不重复下载浏览器；若缓存不在默认位置，可先设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `SMOKE_CHROMIUM` 指向已安装的 Chromium。`SMOKE_PLAYWRIGHT_MODULE` 复用 Python Playwright 自带的 JavaScript 模块，无需另装前端 Playwright 依赖。再次运行时只需激活同一虚拟环境并设置上述变量；依赖未变时可跳过安装。
+
+脚本通过真实上传表单为 STK-101 的两台演示设备导入不同的可预览模型，勾选联系表并下载，再离线打开 SVG，验证内嵌缩略图、设备名称和编号。构建、数据库和全部验证产物均写入 `$TMPDIR/asset-contact-sheet-smoke/`，包括下载的 `contact-sheet.svg`、离线渲染证据 `contact-sheet.png`、页面截图 `contact-sheet-ui.png` 和 `report.json`；PNG 仅为测试证据，界面下载格式仍为 SVG。前端未变时，可设置 `SMOKE_STATIC_DIR` 指向已有生产构建目录来跳过构建。
+
+原有的单设备模型预览冒烟测试仍可在同一虚拟环境中单独运行：
+
+```bash
+(cd frontend && npm run build)
 python scripts/smoke_asset_model_preview_ui.py
 ```
 
-Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 `python -m playwright install --with-deps chromium`。通过后，终端会输出检查结果；真实页面截图保存在 `artifacts/asset-model-preview-ui/`。
+该 Python 脚本同样复用已有浏览器，自定义可执行文件时使用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`；前端未变时可跳过构建。真实页面截图保存在 `artifacts/asset-model-preview-ui/`。
 
 ## 批量打印资产二维码标签
 
@@ -79,26 +104,29 @@ Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 
 
 `examples/asset_download/` 提供三个不含真实资产信息的最小几何示例，可用于演示上传和下载：`sample-triangle.obj`、ASCII 格式的 `sample-triangle.stl`，以及 glTF 2.0 JSON 格式的 `sample-triangle.gltf`。这些示例展示常见格式，不构成扩展名限制。
 
-可用真实浏览器复现批量下载验收。脚本会启动临时数据库上的 FastAPI 和已构建的 Vue 前端，通过“房间设备清单”上传脱敏样例、勾选资产并下载 ZIP，核对解压后的原始字节、格式、同名文件区分和未上传提示，同时检查空选择会被拒绝。运行结果写入 `artifacts/asset-original-file-download/verification.json`：
+可用真实浏览器复现批量下载验收。脚本会启动临时数据库上的 FastAPI 和已构建的 Vue 前端，通过“房间设备清单”上传脱敏样例、勾选资产并下载 ZIP，核对解压后的原始字节、格式、同名文件区分和未上传提示，同时检查空选择会被拒绝。运行结果写入 `$TMPDIR/asset-original-file-download/verification.json`：
 
 ```bash
-python3 -m venv .venv/asset-original-download
-source .venv/asset-original-download/bin/activate
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR/venv/asset-original-download"
+python3 -m venv "$TMPDIR/venv/asset-original-download"
+source "$TMPDIR/venv/asset-original-download/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
-python -m playwright install chromium
 (cd frontend && npm ci && npm run build)
-python scripts/smoke_asset_original_file_download_ui.py
+python scripts/smoke_asset_original_file_download_ui.py --output "$TMPDIR/asset-original-file-download/verification.json"
 ```
 
-Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 `python -m playwright install --with-deps chromium`。
+复用已安装的 Playwright Chromium；若缓存不在默认位置，可设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。
 
 ## 借出、延期与归还
 
-1. 登录后打开“资产借还与到期”，按园区、楼栋、楼层、房间或资产编号筛选设备。列表显示可借用、在借或逾期状态，也会显示在借设备的借用人和预计归还日期。
-2. 打开资产详情并选择“登记借出”，填写借用人、联系方式或备注及预计归还日期。应用会记录借出时间。
-3. 设备借出期间，可在资产详情修改预计归还日期以登记延期。日期早于当天时，设备会出现在“逾期”筛选结果中，原有借出信息与历史记录会保留。
-4. 设备归还时选择“登记归还”，填写实际归还时间和归还说明。归还后设备状态恢复为可借用。
-5. 在资产详情的“借还历史”中查看借出、延期和归还记录。借用人可填写姓名、部门或团队名称，联系方式和备注用于现场交接说明。借用状态筛选可以与空间筛选同时使用。
+1. 登录管理员后打开“资产借还与到期”，按园区、楼栋、楼层、房间或资产编号筛选设备。列表中的“借用状态”会显示“可借用”“借出中”或“已逾期”；借出设备同时显示当前借用人和预计归还日期。
+2. 在设备行点击“登记借还”打开详情，再选择“登记借出”，填写借用人、联系方式或备注和预计归还日期。借出时间由应用记录，保存后列表立即显示当前借用人。
+3. 借出期间需要延长使用时间时，在同一资产详情编辑预计归还日期并保存。修改只影响当前借用记录，不会删除原借出时间或历史记录；日期早于今天时，列表会进入“已逾期”筛选。
+4. 设备归还时选择“登记归还”，填写归还说明后保存；实际归还时间由应用记录。资产会恢复为可借用，下一次借出前不会复用上一条当前记录。
+5. 在资产详情的“借还历史”中按时间查看每次借出、延期和归还信息。归还后的记录仍可查询；应用重启后再次打开同一资产，历史和当前状态应保持一致。
+
+借还记录不包含审批流。借用人可以是姓名、部门或团队名称，联系方式和备注用于现场交接说明。资产列表的空间筛选与借用状态筛选可以同时使用，方便先定位房间再查找逾期设备。
 
 ## 功能验证
 
@@ -149,16 +177,6 @@ npm run dev -- --host 0.0.0.0
 ```
 
 前端开发地址为 <http://localhost:5173>；登录可访问 <http://localhost:5173/auth/login?next=/>，认证请求由 Vite 转发至后端。后端接口文档为 <http://localhost:8000/docs>。如需手机访问，把前端命令中的监听地址保留为 `0.0.0.0`，并在同一局域网中使用开发机的实际地址。
-
-## 借出、延期与归还
-
-1. 登录管理员后打开“资产借还与到期”，按园区、楼栋、楼层、房间或资产编号筛选设备。列表中的“借用状态”会显示“可借用”“借出中”或“已逾期”；借出设备同时显示当前借用人和预计归还日期。
-2. 在设备行点击“登记借还”打开详情，再选择“登记借出”，填写借用人、联系方式或备注和预计归还日期。借出时间由应用记录，保存后列表立即显示当前借用人。
-3. 借出期间需要延长使用时间时，在同一资产详情编辑预计归还日期并保存。修改只影响当前借用记录，不会删除原借出时间或历史记录；日期早于今天时，列表会进入“已逾期”筛选。
-4. 设备归还时选择“登记归还”，填写归还说明后保存；实际归还时间由应用记录。资产会恢复为可借用，下一次借出前不会复用上一条当前记录。
-5. 在资产详情的“借还历史”中按时间查看每次借出、延期和归还信息。归还后的记录仍可查询；应用重启后再次打开同一资产，历史和当前状态应保持一致。
-
-借还记录不包含审批流。借用人可以是姓名、部门或团队名称，联系方式和备注用于现场交接说明。资产列表的空间筛选与借用状态筛选可以同时使用，方便先定位房间再查找逾期设备。
 
 ## 保养计划、周期与历史
 

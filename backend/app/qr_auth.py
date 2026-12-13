@@ -157,6 +157,7 @@ class QrSessionAuth:
             return HTMLResponse(
                 """<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>登录</title>
+<link rel="icon" href="data:,">
 <main><h1>空间资产中枢登录</h1><form method="post" action="/auth/login">
 <input type="hidden" name="next" value=""" + f'"{target}"' + """>
 <label>账号 <input name="username" autocomplete="username" required></label>
