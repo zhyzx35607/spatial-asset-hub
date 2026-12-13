@@ -47,24 +47,48 @@ function equipmentLoanQuery(filters: EquipmentCheckoutLoanFilters = {}): string 
 export async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(`${API_BASE}${path}`, init)
   if (!resp.ok) {
-    let message = `HTTP ${resp.status}`
-    let detail: unknown
-    try {
-      const err = await resp.json()
-      detail = err?.detail
-      if (typeof detail === 'string') message = detail
-      else if (detail && typeof detail === 'object' && 'message' in detail) {
-        message = String(detail.message)
-      }
-    } catch {
-      // ignore non-json error body
-    }
-    const error = new Error(message) as Error & { status?: number; detail?: unknown }
-    error.status = resp.status
-    error.detail = detail
-    throw error
+    throw await responseError(resp)
   }
   return (await resp.json()) as T
+}
+
+async function responseError(resp: Response): Promise<Error & { status?: number; detail?: unknown }> {
+  let message = `HTTP ${resp.status}`
+  let detail: unknown
+  try {
+    const err = await resp.json()
+    detail = err?.detail
+    if (typeof detail === 'string') message = detail
+    else if (detail && typeof detail === 'object' && 'message' in detail) {
+      message = String(detail.message)
+    }
+  } catch {
+  }
+  const error = new Error(message) as Error & { status?: number; detail?: unknown }
+  error.status = resp.status
+  error.detail = detail
+  return error
+}
+
+async function requestBlob(path: string, init?: RequestInit): Promise<{ blob: Blob; headers: Headers }> {
+  const resp = await fetch(`${API_BASE}${path}`, init)
+  if (!resp.ok) throw await responseError(resp)
+  return { blob: await resp.blob(), headers: resp.headers }
+}
+
+function responseFilename(headers: Headers, fallback: string): string {
+  const disposition = headers.get('Content-Disposition')
+  if (!disposition) return fallback
+  const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  const quotedName = disposition.match(/filename="([^"]+)"/i)?.[1]
+  const plainName = disposition.match(/filename=([^;]+)/i)?.[1]?.trim()
+  let filename = fallback
+  try {
+    filename = encodedName ? decodeURIComponent(encodedName.replace(/^"|"$/g, '')) : quotedName || plainName || fallback
+  } catch {
+    filename = quotedName || plainName || fallback
+  }
+  return filename.replace(/\\/g, '/').split('/').pop() || fallback
 }
 
 async function requestPdf(path: string, payload: AssetLabelRequest): Promise<Blob> {
@@ -130,6 +154,40 @@ export const spatialApi = {
     }),
   getAssetMovements: (assetId: string) =>
     requestJson<AssetMovementRecord[]>(`/api/assets/${encodeURIComponent(assetId)}/movements`),
+  uploadAssetOriginalFile: (assetId: string, file: File) => {
+    const body = new FormData()
+    body.append('file', file)
+    return requestJson<{ asset_id: string; file_name: string; size: number }>(
+      `/api/assets/${encodeURIComponent(assetId)}/original-file`,
+      { method: 'PUT', body },
+    )
+  },
+  downloadAssetOriginalFile: async (assetId: string) => {
+    const { blob, headers } = await requestBlob(`/api/assets/${encodeURIComponent(assetId)}/original-file`)
+    const fallback = `${assetId.replace(/[\\/]/g, '_')}-原文件`
+    return { blob, filename: responseFilename(headers, fallback) }
+  },
+  downloadAssetOriginalFilesBatch: async (assetIds: string[]) => {
+    const { blob, headers } = await requestBlob('/api/assets/original-files/batch-download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: assetIds }),
+    })
+    const missingAssetIds = (headers.get('X-Missing-Asset-Ids') || '')
+      .split(',')
+      .map((assetId) => {
+        const trimmedAssetId = assetId.trim()
+        try {
+          return decodeURIComponent(trimmedAssetId)
+        } catch {
+          return trimmedAssetId
+        }
+      })
+      .filter(Boolean)
+    const exportedCountHeader = headers.get('X-Exported-Count')
+    const exportedCount = exportedCountHeader === null ? 0 : Number.parseInt(exportedCountHeader, 10)
+    return { blob, missingAssetIds, exportedCount: Number.isFinite(exportedCount) ? exportedCount : 0 }
+  },
   getQuotas: () => requestJson<QuotaSummary>('/api/quotas'),
   getOverview: () => requestJson<DashboardOverview>('/api/analytics/overview'),
   getWorkflows: () => requestJson<WorkflowOrder[]>('/api/workflows'),

@@ -9,6 +9,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 解析 ASCII DXF 图纸，维护园区、楼栋、楼层、房间和设备层级，可按空间和属性筛选。
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
 - 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载原文件。
+- 在资产清单逐项上传或替换原文件，并勾选多项资产打包下载；支持任意扩展名，批量导出会列出缺失文件并自动区分重名文件。
 - 在“资产借还与到期”看板通过“登记借还”打开资产详情，并登记借出和归还：记录借用人、联系方式或备注、借出时间、预计归还日期，以及归还说明。
 - 资产列表显示当前借用人和应还日期，支持“可借用”“借出中”“已逾期”筛选；空间筛选仍然可以叠加使用。
 - 预计归还日期可以在借期间修改，用于登记延期；归还后当前状态恢复为可借用，完整借还历史按时间倒序保留。
@@ -69,6 +70,27 @@ Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 
 5. 用手机扫描标签，按提示登录后即可在账号权限范围内打开对应资产详情。二维码仅编码由应用访问地址和资产编号组成的资产详情链接。
 
 也可从资产详情页打开单台设备的标签打印窗口。版式支持 A4、Letter 和单张标签，单张默认尺寸为 50 × 30 毫米。“标签尺寸”提供 40 × 20、50 × 30、70 × 40 毫米预设，也可自定义宽高。资产名称和编号可按需显示。
+
+## 上传与批量下载资产原文件
+
+1. 登录 `admin` 或 `manager` 账号，打开资产清单。在对应设备行点击“上传/替换”，选择该设备的原文件；再次上传会替换该设备已保存的文件。后端不按扩展名限制上传，按原始字节保存文件。
+2. 勾选一项或多项设备，点击“下载所选原文件”获取 ZIP。请至少勾选一项；没有选择时按钮不可用，空选择请求也会被拒绝。
+3. ZIP 中的 `导出说明.csv` 会逐项说明导出结果，并列出资产不存在或尚未上传原文件的项目。多个原文件同名时，导出会在文件名前加序号和资产编号，避免重名覆盖。
+
+`examples/asset_download/` 提供三个不含真实资产信息的最小几何示例，可用于演示上传和下载：`sample-triangle.obj`、ASCII 格式的 `sample-triangle.stl`，以及 glTF 2.0 JSON 格式的 `sample-triangle.gltf`。这些示例展示常见格式，不构成扩展名限制。
+
+可用真实浏览器复现批量下载验收。脚本会启动临时数据库上的 FastAPI 和已构建的 Vue 前端，通过“房间设备清单”上传脱敏样例、勾选资产并下载 ZIP，核对解压后的原始字节、格式、同名文件区分和未上传提示，同时检查空选择会被拒绝。运行结果写入 `artifacts/asset-original-file-download/verification.json`：
+
+```bash
+python3 -m venv .venv/asset-original-download
+source .venv/asset-original-download/bin/activate
+python -m pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
+(cd frontend && npm ci && npm run build)
+python scripts/smoke_asset_original_file_download_ui.py
+```
+
+Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 `python -m playwright install --with-deps chromium`。
 
 ## 借出、延期与归还
 

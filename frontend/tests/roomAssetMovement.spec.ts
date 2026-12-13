@@ -166,13 +166,14 @@ describe('房间设备批量搬迁权限', () => {
     wrapper.unmount()
   })
 
-  it('普通申请人看不到设备选择框和搬迁入口', async () => {
+  it('普通申请人可选择设备下载原文件，但看不到搬迁入口', async () => {
     const wrapper = mount(RoomAssetInventoryPage, {
       props: { live: true, rooms, floors, currentRole: 'requester', currentActor: 'requester.lin' },
     })
     await flushPromises()
 
-    expect(wrapper.find('input[aria-label="选择设备 激光测距仪（EQ-101）"]').exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="选择设备 激光测距仪（EQ-101）"]').exists()).toBe(true)
+    expect(wrapper.find('button.download-button').exists()).toBe(true)
     expect(wrapper.find('button.move-button').exists()).toBe(false)
     expect(spatialApi.moveAssets).not.toHaveBeenCalled()
     wrapper.unmount()

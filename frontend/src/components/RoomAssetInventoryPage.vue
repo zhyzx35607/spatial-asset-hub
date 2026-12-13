@@ -52,6 +52,11 @@ const targetRoomId = ref<number | null>(null)
 const moving = ref(false)
 const moveError = ref('')
 const moveMessage = ref('')
+const fileOperationError = ref('')
+const fileOperationMessage = ref('')
+const uploadingAssetIds = ref<string[]>([])
+const downloadingAssetIds = ref<string[]>([])
+const batchDownloading = ref(false)
 let requestVersion = 0
 
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
@@ -69,6 +74,7 @@ const allVisibleLabelsSelected = computed(() =>
 )
 const targetRoom = computed(() => props.rooms.find((room) => room.id === targetRoomId.value) ?? null)
 const canMoveAssets = computed(() => props.currentRole === 'admin' || props.currentRole === 'manager')
+const canUploadOriginalFiles = canMoveAssets
 
 watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]) => {
   if (initialRoomId && rooms.some((room) => room.id === initialRoomId)) {
@@ -88,7 +94,6 @@ watch(() => [props.live, selectedRoomId.value, statusFilter.value] as const, () 
 
 watch(canMoveAssets, (allowed) => {
   if (!allowed) {
-    selectedAssetIds.value = []
     moveDialogOpen.value = false
   }
 })
@@ -189,6 +194,80 @@ function toggleVisibleAssets(checked: boolean) {
     : selectedAssetIds.value.filter((id) => !visibleIds.includes(id))
 }
 
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+async function uploadOriginalFile(assetId: string, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!canUploadOriginalFiles.value) {
+    fileOperationError.value = '仅 admin 或 manager 可上传或替换原文件。'
+    return
+  }
+  if (uploadingAssetIds.value.includes(assetId)) return
+  fileOperationError.value = ''
+  fileOperationMessage.value = ''
+  uploadingAssetIds.value = [...uploadingAssetIds.value, assetId]
+  try {
+    const result = await spatialApi.uploadAssetOriginalFile(assetId, file)
+    fileOperationMessage.value = `资产 ${result.asset_id} 的原文件已上传：${result.file_name}（${result.size} 字节）。`
+  } catch (err) {
+    fileOperationError.value = (err as Error).message || `无法上传资产 ${assetId} 的原文件。`
+  } finally {
+    uploadingAssetIds.value = uploadingAssetIds.value.filter((id) => id !== assetId)
+  }
+}
+
+async function downloadOriginalFile(assetId: string) {
+  if (downloadingAssetIds.value.includes(assetId) || batchDownloading.value) return
+  fileOperationError.value = ''
+  fileOperationMessage.value = ''
+  downloadingAssetIds.value = [...downloadingAssetIds.value, assetId]
+  try {
+    const { blob, filename } = await spatialApi.downloadAssetOriginalFile(assetId)
+    saveBlob(blob, filename)
+    fileOperationMessage.value = `已下载资产 ${assetId} 的原文件：${filename}。`
+  } catch (err) {
+    fileOperationError.value = (err as Error).message || `无法下载资产 ${assetId} 的原文件。`
+  } finally {
+    downloadingAssetIds.value = downloadingAssetIds.value.filter((id) => id !== assetId)
+  }
+}
+
+async function downloadSelectedOriginalFiles() {
+  if (batchDownloading.value) return
+  if (!selectedAssetIds.value.length) {
+    fileOperationError.value = '请先选择要批量下载原文件的资产。'
+    return
+  }
+  const assetIds = [...selectedAssetIds.value]
+  fileOperationError.value = ''
+  fileOperationMessage.value = ''
+  batchDownloading.value = true
+  try {
+    const result = await spatialApi.downloadAssetOriginalFilesBatch(assetIds)
+    saveBlob(result.blob, '资产原文件.zip')
+    const missingMessage = result.missingAssetIds.length
+      ? `未导出的资产编号：${result.missingAssetIds.join('、')}。`
+      : '未发现未导出的资产。'
+    fileOperationMessage.value = `批量下载完成，共导出 ${result.exportedCount} 个文件。ZIP 内含同名文件重命名说明和缺失资产清单（导出说明.csv）。${missingMessage}`
+  } catch (err) {
+    fileOperationError.value = (err as Error).message || '无法批量下载所选资产的原文件。'
+  } finally {
+    batchDownloading.value = false
+  }
+}
+
 function openMoveDialog() {
   if (!canMoveAssets.value || !selectedAssets.value.length || !targetRooms.value.length) return
   targetRoomId.value = targetRooms.value[0].id
@@ -284,7 +363,10 @@ async function confirmMove() {
         </button>
         <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
         <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
-        <span v-if="canMoveAssets && selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
+        <span v-if="selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
+        <button v-if="live" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedOriginalFiles">
+          {{ batchDownloading ? '正在打包下载…' : '下载所选原文件' }}
+        </button>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
         </button>
@@ -296,6 +378,8 @@ async function confirmMove() {
 
     <p v-if="moveMessage" class="move-message" role="status">{{ moveMessage }}</p>
     <p v-if="moveError && !moveDialogOpen" class="state-message error-message" role="alert">{{ moveError }}</p>
+    <p v-if="fileOperationMessage" class="move-message" role="status">{{ fileOperationMessage }}</p>
+    <p v-if="fileOperationError" class="state-message error-message" role="alert">{{ fileOperationError }}</p>
 
     <p v-if="error" class="state-message error-message" role="alert">{{ error }}</p>
     <p v-else-if="!live" class="state-message">连接空间资产服务后，可查看实时借用与维护状态。</p>
@@ -308,7 +392,7 @@ async function confirmMove() {
         <thead>
           <tr>
             <th><span class="sr-only">勾选打印标签</span></th>
-            <th v-if="canMoveAssets" class="selection-cell">
+            <th class="selection-cell">
               <input
                 type="checkbox"
                 aria-label="选择当前清单中的全部设备"
@@ -320,6 +404,7 @@ async function confirmMove() {
             <th>借用情况</th>
             <th>维护状态</th>
             <th>设备状况</th>
+            <th>原文件</th>
             <th>详情</th>
           </tr>
         </thead>
@@ -333,7 +418,7 @@ async function confirmMove() {
                 @change="toggleSelectedAsset(asset)"
               >
             </td>
-            <td v-if="canMoveAssets" class="selection-cell">
+            <td class="selection-cell">
               <input
                 type="checkbox"
                 :aria-label="`选择设备 ${asset.name}（${asset.asset_id}）`"
@@ -363,6 +448,26 @@ async function confirmMove() {
               <span v-if="asset.latest_repair_date" class="detail-line">最近维修：{{ dateLabel(asset.latest_repair_date) }}</span>
             </td>
             <td>{{ conditionLabel(asset.condition_status) }}</td>
+            <td class="original-file-actions">
+              <button
+                type="button"
+                class="download-link"
+                :disabled="downloadingAssetIds.includes(asset.asset_id) || batchDownloading"
+                @click="downloadOriginalFile(asset.asset_id)"
+              >
+                {{ downloadingAssetIds.includes(asset.asset_id) ? '正在下载…' : '下载原文件' }}
+              </button>
+              <label v-if="canUploadOriginalFiles" class="upload-button" :class="{ busy: uploadingAssetIds.includes(asset.asset_id) }">
+                <span>{{ uploadingAssetIds.includes(asset.asset_id) ? '正在上传…' : '上传/替换' }}</span>
+                <input
+                  type="file"
+                  class="visually-hidden"
+                  :aria-label="`上传或替换资产 ${asset.asset_id} 的原文件`"
+                  :disabled="uploadingAssetIds.includes(asset.asset_id)"
+                  @change="uploadOriginalFile(asset.asset_id, $event)"
+                >
+              </label>
+            </td>
             <td><a class="detail-link" :href="assetDetailUrl(asset)" target="_blank" rel="noopener">打开详情 ↗</a></td>
           </tr>
         </tbody>
@@ -431,10 +536,15 @@ h2 { margin: 0; font-size: 22px; }
 .filter-button.active { border-color: #3b7960; background: #eaf4ee; color: #2c644b; font-weight: 700; }
 .refresh-button { border-radius: 7px; white-space: nowrap; }
 .refresh-button:disabled { opacity: .55; cursor: wait; }
-.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.toolbar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .selection-count { color: #61776c; font-size: 12px; white-space: nowrap; }
 .move-button, .cancel-button { min-height: 38px; padding: 0 14px; border: 1px solid #317257; border-radius: 8px; background: #34785a; color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
-.move-button:disabled, .cancel-button:disabled, .dialog-close:disabled { opacity: .55; cursor: wait; }
+.download-button, .upload-button { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 10px; border: 1px solid #d4e3da; border-radius: 7px; background: #f5faf7; color: #347257; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.download-button:disabled, .move-button:disabled, .cancel-button:disabled, .dialog-close:disabled { opacity: .55; cursor: wait; }
+.original-file-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; white-space: nowrap; }
+.download-link { padding: 0; border: 0; background: transparent; color: #34775a; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.download-link:hover:not(:disabled) { text-decoration: underline; }
+.download-link:disabled, .upload-button.busy { opacity: .55; cursor: wait; }
 .move-message { margin: 0; padding: 11px 14px; border: 1px solid #cde4d4; border-radius: 8px; background: #f1f8f3; color: #316847; font-size: 12px; }
 .selection-cell { width: 42px; text-align: center !important; }
 .selection-cell input { width: 16px; height: 16px; accent-color: #34785a; cursor: pointer; }

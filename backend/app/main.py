@@ -80,6 +80,7 @@ from spatial_asset_hub.asset_warranty.api import register_asset_warranty_routes
 from spatial_asset_hub.asset_models.api import register_asset_model_routes
 from spatial_asset_hub.asset_quick_guides.api import register_asset_quick_guide_routes
 from spatial_asset_hub.maintenance_history.api import register_maintenance_history_routes
+from spatial_asset_hub.asset_files.api import register_asset_original_file_routes
 
 BACKEND_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BACKEND_ROOT / "spatial_asset_hub.db"
@@ -119,6 +120,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Content-Disposition", "X-Exported-Count", "X-Missing-Asset-Ids"],
     )
 
     def get_db() -> Iterator[Any]:
@@ -762,6 +764,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     register_room_move_routes(app, get_db, get_actor_context, app.state.qr_auth)
     register_asset_model_routes(app, get_db, app.state.qr_auth)
     register_asset_quick_guide_routes(app, get_db, app.state.qr_auth)
+    register_asset_original_file_routes(app, get_db, app.state.qr_auth)
     register_room_audit_routes(app, get_db, app.state.qr_auth)
     register_asset_warranty_routes(app, get_db, app.state.qr_auth)
     register_asset_depreciation_routes(app, get_db, app.state.qr_auth)

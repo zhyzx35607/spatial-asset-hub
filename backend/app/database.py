@@ -160,6 +160,12 @@ CREATE TABLE IF NOT EXISTS room_assets (
     asset_original_value REAL,
     useful_life_years INTEGER
 );
+CREATE TABLE IF NOT EXISTS asset_original_files (
+    asset_id TEXT PRIMARY KEY REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    file_name TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    file_data BLOB NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
