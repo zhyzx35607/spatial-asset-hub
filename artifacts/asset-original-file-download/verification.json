@@ -1,0 +1,53 @@
+{
+  "verified_at": "2026-12-13T18:45:04.398569+00:00",
+  "application": "FastAPI with production-built Vue frontend",
+  "room_code": "STK-101",
+  "checks": [
+    "真实浏览器打开脱敏示例 STK-101 房间设备清单，并确认五项资产",
+    "空选择时界面禁用下载，真实 API 返回 HTTP 400",
+    "通过资产清单上传 OBJ、STL、glTF 脱敏原文件，并为两项资产上传同名 OBJ",
+    "勾选五项资产后由界面触发 ZIP 下载，并提示未上传原文件的资产编号",
+    "解压核对 OBJ/STL/glTF 文件名、格式及原始字节，确认不是 PNG 缩略图",
+    "导出说明 CSV 列出缺失资产，两个同名 OBJ 均保留且文件名不冲突"
+  ],
+  "batch_download_api": {
+    "method": "POST",
+    "status": 200,
+    "exported_count": 4,
+    "missing_asset_ids": "EQ-STK-101-005"
+  },
+  "exported_files": [
+    {
+      "asset_id": "EQ-STK-101-001",
+      "archive_name": "0001-EQ-STK-101-001-sample-triangle.obj",
+      "format": "obj",
+      "bytes": 49,
+      "matches_source_bytes": true,
+      "not_preview_thumbnail": true
+    },
+    {
+      "asset_id": "EQ-STK-101-002",
+      "archive_name": "0002-EQ-STK-101-002-sample-triangle.obj",
+      "format": "obj",
+      "bytes": 49,
+      "matches_source_bytes": true,
+      "not_preview_thumbnail": true
+    },
+    {
+      "asset_id": "EQ-STK-101-003",
+      "archive_name": "0003-EQ-STK-101-003-sample-triangle.stl",
+      "format": "stl",
+      "bytes": 161,
+      "matches_source_bytes": true,
+      "not_preview_thumbnail": true
+    },
+    {
+      "asset_id": "EQ-STK-101-004",
+      "archive_name": "0004-EQ-STK-101-004-sample-triangle.gltf",
+      "format": "gltf",
+      "bytes": 1042,
+      "matches_source_bytes": true,
+      "not_preview_thumbnail": true
+    }
+  ]
+}

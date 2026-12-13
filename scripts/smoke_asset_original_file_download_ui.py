@@ -133,16 +133,14 @@ def verify(output_path: Path) -> dict:
                     page.get_by_role("button", name="登录", exact=True).click()
                     expect(page).to_have_url(base_url + "/")
 
-                    page.get_by_role("tablist", name="楼层切换").get_by_role(
-                        "button", name="1F", exact=True
-                    ).click()
-                    page.locator(f'.room-node[data-room-code="{ROOM_CODE}"]').click()
-                    drawer = page.locator('.drawer-panel[role="dialog"]')
-                    expect(drawer).to_contain_text(ROOM_CODE)
-                    drawer.get_by_test_id("open-room-assets").click()
+                    page.get_by_test_id("room-assets-tab").click()
                     expect(page.get_by_role("heading", name="房间设备清单")).to_be_visible()
 
                     inventory = page.locator(".room-assets-page")
+                    inventory.get_by_label("选择房间").select_option(
+                        label="STK-101 · 房间盘点演示间"
+                    )
+                    expect(inventory.locator(".selected-room-line")).to_contain_text(ROOM_CODE)
                     rows = inventory.locator(".asset-table tbody tr")
                     expect(rows).to_have_count(len(ASSET_IDS))
                     for asset_id in ASSET_IDS:
