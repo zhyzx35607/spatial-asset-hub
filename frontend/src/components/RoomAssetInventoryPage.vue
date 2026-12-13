@@ -4,6 +4,7 @@ import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, Role, Room } from '../types/spatial'
+import AssetModelPreview from './AssetModelPreview.vue'
 
 const props = defineProps<{
   live: boolean
@@ -129,6 +130,10 @@ function checkoutLabel(asset: RoomInventoryAsset) {
 
 function dateLabel(value: string | null) {
   return value ? value.slice(0, 10) : '—'
+}
+
+function assetDetailUrl(asset: RoomInventoryAsset) {
+  return asset.asset_url || `/assets/${encodeURIComponent(asset.asset_id)}`
 }
 
 function toCatalogAsset(asset: RoomInventoryAsset): CatalogAsset {
@@ -340,6 +345,7 @@ async function confirmMove() {
               <strong class="asset-name">{{ asset.name }}</strong>
               <span class="asset-number">{{ asset.asset_id }}</span>
               <span class="asset-type">{{ asset.asset_type }}<template v-if="asset.serial_number"> · {{ asset.serial_number }}</template></span>
+              <AssetModelPreview :preview="asset.model_preview" :detail-url="assetDetailUrl(asset)" />
             </td>
             <td>
               <span class="status-pill" :class="asset.due_status === 'overdue' ? 'danger' : asset.availability === 'checked_out' ? 'borrowed' : 'available'">{{ checkoutLabel(asset) }}</span>
@@ -357,7 +363,7 @@ async function confirmMove() {
               <span v-if="asset.latest_repair_date" class="detail-line">最近维修：{{ dateLabel(asset.latest_repair_date) }}</span>
             </td>
             <td>{{ conditionLabel(asset.condition_status) }}</td>
-            <td><a class="detail-link" :href="asset.asset_url || `/assets/${encodeURIComponent(asset.asset_id)}`" target="_blank" rel="noopener">打开详情 ↗</a></td>
+            <td><a class="detail-link" :href="assetDetailUrl(asset)" target="_blank" rel="noopener">打开详情 ↗</a></td>
           </tr>
         </tbody>
       </table>

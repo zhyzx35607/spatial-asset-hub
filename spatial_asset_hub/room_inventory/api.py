@@ -13,6 +13,7 @@ from fastapi import Depends, Form, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
+from spatial_asset_hub.asset_models import attach_model_previews
 
 InventoryStatus = Literal["pending", "found", "not_found", "location_mismatch"]
 RoomInventoryFilter = Literal[
@@ -610,6 +611,7 @@ def _register_live_room_inventory_routes(app, get_db) -> None:
         else:
             visible = assets
 
+        attach_model_previews(conn, visible)
         return {
             "room": {
                 "id": int(room["id"]),

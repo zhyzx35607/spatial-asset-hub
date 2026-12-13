@@ -1,5 +1,14 @@
 export type RoomAssetStatus = 'all' | 'available' | 'checked_out' | 'maintenance' | 'overdue' | 'upcoming'
 
+export interface AssetModelPreview {
+  filename: string
+  format: string
+  thumbnail_url: string | null
+  preview_url: string | null
+  download_url: string
+  triangle_count: number | null
+}
+
 export interface RoomInventoryAsset {
   asset_id: string
   name: string
@@ -20,6 +29,7 @@ export interface RoomInventoryAsset {
   assigned_room_code: string | null
   assigned_room_name: string | null
   asset_url: string
+  model_preview?: AssetModelPreview | null
 }
 
 export interface RoomInventoryCounts {

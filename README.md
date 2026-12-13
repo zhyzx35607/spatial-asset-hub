@@ -8,6 +8,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 
 - 解析 ASCII DXF 图纸，维护园区、楼栋、楼层、房间和设备层级，可按空间和属性筛选。
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
+- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载原文件。
 - 在“资产借还与到期”看板通过“登记借还”打开资产详情，并登记借出和归还：记录借用人、联系方式或备注、借出时间、预计归还日期，以及归还说明。
 - 资产列表显示当前借用人和应还日期，支持“可借用”“借出中”“已逾期”筛选；空间筛选仍然可以叠加使用。
 - 预计归还日期可以在借期间修改，用于登记延期；归还后当前状态恢复为可借用，完整借还历史按时间倒序保留。
@@ -33,6 +34,29 @@ docker compose down
 ```
 
 SQLite 数据保存在 Compose 配置的 `spatial-hub-data` 卷中。以上账号和 HTTP Cookie 设置仅适用于本机演示。部署到实际环境时，请配置独有的随机会话密钥、真实账号、HTTPS 和安全 Cookie。
+
+## 资产模型快速预览
+
+`admin` 或 `manager` 可导入或替换模型，单个文件上限为 10 MiB。**OBJ 和 STL（ASCII 或二进制）支持预览**，系统按几何形状生成静态等距预览图，不显示材质或纹理；PLY 等其他格式会保留原文件，但不生成预览，并显示文件名、类型和“暂不支持预览”提示。缩略图和文件名随设备列表公开显示，查看详情大图或下载原文件需登录。
+
+先按“安装与一键运行”或“本地开发”启动应用，再用 `demo-admin` 登录。演示设备未预置模型，可手动导入仓库中的两个样例：
+
+1. 打开“资产借还与到期”中的“设备登记与二维码标签”，搜索 `EQ-A105-001`，点击设备名称 **Edge AI Workstation** 进入独立资产详情页，而不是点击“登记借还”。
+2. 选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”（已有模型时为“替换模型”）。在详情页查看大图，返回并刷新列表查看缩略图。A105 的“房间设备清单”也显示该缩略图。
+3. 用同样的方式为 `EQ-A105-002`（Thermal Inspection Camera）导入 [camera.ply](backend/sample_data/models/camera.ply)。对于不支持预览的格式，页面会提示“暂不支持预览”，仍保留文件名、类型和可下载的原文件。
+
+真实浏览器冒烟测试（使用隔离的临时数据库，并自动启动后端）：
+
+```bash
+python3 -m venv .venv/asset-model-preview
+source .venv/asset-model-preview/bin/activate
+python -m pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
+(cd frontend && npm ci && npm run build)
+python scripts/smoke_asset_model_preview_ui.py
+```
+
+Linux 主机若缺少 Chromium 系统依赖，可将浏览器安装命令改为 `python -m playwright install --with-deps chromium`。通过后，终端会输出检查结果；真实页面截图保存在 `artifacts/asset-model-preview-ui/`。
 
 ## 批量打印资产二维码标签
 

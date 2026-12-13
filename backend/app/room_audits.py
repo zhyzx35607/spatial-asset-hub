@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from .depreciation import money, straight_line_value
+from spatial_asset_hub.asset_models import attach_model_previews
 from spatial_asset_hub.asset_warranty.api import warranty_status
 
 
@@ -146,6 +147,31 @@ def _asset_select() -> str:
             ORDER BY movement.moved_at DESC, movement.id DESC LIMIT 1
         )
     """
+
+
+def _model_section(model: dict | None, can_manage: bool) -> str:
+    if not model and not can_manage:
+        return ""
+    content = ""
+    if model:
+        filename = html.escape(model["filename"])
+        file_type = html.escape(model["format"])
+        if model["preview_url"]:
+            content = f'<img src="{model["preview_url"]}" alt="{filename} 的三维模型预览">'
+            description = f'{model["triangle_count"]:,} 个三角面'
+        else:
+            description = "暂不支持预览"
+        content += (
+            f'<p><strong>{filename}</strong> · {file_type} · {description}</p>'
+            f'<a href="{model["download_url"]}" download>下载原文件</a>'
+        )
+    if can_manage:
+        content += f"""<form id="asset-model-form">
+<p id="model-help">OBJ、STL 可预览，其他格式仅保存原文件。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
+<div class="actions"><input type="file" name="file" aria-label="选择模型文件" aria-describedby="model-help" required>
+<button type="submit">{'替换模型' if model else '导入模型'}</button></div>
+<p role="status"></p></form>"""
+    return f'<section id="asset-model-preview" aria-label="三维模型"><h2>三维模型</h2>{content}</section>'
 
 
 def _get_audit(conn: sqlite3.Connection, audit_id: int) -> sqlite3.Row:
@@ -292,7 +318,9 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             params.append((today + timedelta(days=30)).isoformat())
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = conn.execute(_asset_select() + f" {where} ORDER BY a.asset_id LIMIT 500", params).fetchall()
-        return [_asset_dict(row) for row in rows]
+        assets = [_asset_dict(row) for row in rows]
+        attach_model_previews(conn, assets)
+        return assets
 
     @app.get("/api/assets/{asset_id:path}", tags=["Assets"])
     def get_asset(
@@ -303,7 +331,9 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         row = conn.execute(_asset_select() + " WHERE a.asset_id = ?", (asset_id,)).fetchone()
         if row is None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
-        return _asset_dict(row)
+        asset = _asset_dict(row)
+        attach_model_previews(conn, [asset])
+        return asset
 
     @app.get("/assets/{asset_id:path}", tags=["Assets"], response_class=HTMLResponse)
     def asset_detail_page(
@@ -319,6 +349,8 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         if row is None:
             raise HTTPException(404, f"Asset {asset_id} not found.")
         asset = _asset_dict(row)
+        attach_model_previews(conn, [asset])
+        model_section = _model_section(asset["model_preview"], _principal.role in {"admin", "manager"})
         values = {key: html.escape(str(value or "")) for key, value in asset.items()}
         values["purchase_date"] = html.escape(str(asset["purchase_date"] or "—"))
         values["useful_life_years"] = (
@@ -744,6 +776,12 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .loan-record h3 {{ margin: 0; font-size: 1rem; }}
 .loan-details {{ margin: 12px 0 0; grid-template-columns: 8rem 1fr; gap: 8px 12px; }}
 .actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
+#asset-model-preview {{ padding: 16px; border: 1px solid #dbe3ee; border-radius: 10px; overflow-wrap: anywhere; }}
+#asset-model-preview h2 {{ margin: 0 0 8px; font-size: 1.15rem; }}
+#asset-model-preview img {{ display: block; width: 100%; border-radius: 8px; }}
+#asset-model-form .actions {{ align-items: center; justify-content: space-between; }}
+#asset-model-form input {{ max-width: 100%; }}
+#model-help {{ font-size: 0.875rem; }}
 #inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
 .print-label {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
 .repair-record {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
@@ -760,6 +798,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 </style></head><body><main>
 <a href="/">空间资产中枢</a><p>设备台账详情</p>
 <h1>{values['name']}</h1>
+{model_section}
 <dl><dt>资产编号</dt><dd>{values['asset_id']}</dd>
 <dt>类型</dt><dd>{values['asset_type']}</dd>
 <dt>序列号</dt><dd>{values['serial_number'] or '—'}</dd>
@@ -808,6 +847,29 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const checkoutForm = document.getElementById("equipment-checkout-form");
   const returnForm = document.getElementById("equipment-return-form");
   const maintenanceCreateForm = document.getElementById("maintenance-schedule-create");
+  const modelForm = document.getElementById("asset-model-form");
+  modelForm?.addEventListener("submit", async (event) => {{
+    event.preventDefault();
+    const button = modelForm.querySelector("button");
+    const status = modelForm.querySelector('[role="status"]');
+    button.disabled = true;
+    status.textContent = "正在导入模型…";
+    try {{
+      const response = await fetch(`/api/assets/${{encodeURIComponent(assetId)}}/model`, {{
+        method: "PUT", body: new FormData(modelForm),
+      }});
+      if (!response.ok) {{
+        const error = await response.json();
+        status.textContent = typeof error.detail === "string" ? error.detail : "请选择有效的模型文件。";
+        return;
+      }}
+      window.location.reload();
+    }} catch {{
+      status.textContent = "模型导入失败，请检查连接后重试。";
+    }} finally {{
+      button.disabled = false;
+    }}
+  }});
 
   async function submitMaintenanceForm(form, url, method, result, payload) {{
     const button = form.querySelector('button[type="submit"]');

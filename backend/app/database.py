@@ -163,6 +163,16 @@ CREATE TABLE IF NOT EXISTS room_assets (
 CREATE INDEX IF NOT EXISTS idx_room_assets_assigned_room
     ON room_assets(assigned_room_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS asset_models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id TEXT NOT NULL UNIQUE REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+    filename TEXT NOT NULL,
+    triangle_count INTEGER,
+    thumbnail_png BLOB,
+    preview_png BLOB,
+    original BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS asset_quick_guides (
     asset_id TEXT PRIMARY KEY REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     instructions TEXT NOT NULL DEFAULT ''
