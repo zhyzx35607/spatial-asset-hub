@@ -4,6 +4,7 @@ import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, Role, Room } from '../types/spatial'
+import AssetContactSheet from './AssetContactSheet.vue'
 import AssetModelPreview from './AssetModelPreview.vue'
 
 const props = defineProps<{
@@ -47,6 +48,7 @@ const selectedLabelAssets = ref<CatalogAsset[]>([])
 const loading = ref(false)
 const error = ref('')
 const selectedAssetIds = ref<string[]>([])
+const selectedContactSheetAssetIds = ref<string[]>([])
 const moveDialogOpen = ref(false)
 const targetRoomId = ref<number | null>(null)
 const moving = ref(false)
@@ -64,6 +66,9 @@ const selectedRoomFloor = computed(() => props.floors.find((floor) => floor.id =
 const targetRooms = computed(() => props.rooms.filter((room) => room.id !== selectedRoomId.value))
 const selectedAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) => selectedAssetIds.value.includes(asset.asset_id)),
+)
+const selectedContactSheetAssets = computed(() =>
+  (inventory.value?.assets ?? []).filter((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
 )
 const selectedLabelAssetIds = computed(() => selectedLabelAssets.value.map((asset) => asset.asset_id))
 const allVisibleSelected = computed(() =>
@@ -86,6 +91,7 @@ watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]
 
 watch(() => [props.live, selectedRoomId.value, statusFilter.value] as const, () => {
   selectedAssetIds.value = []
+  selectedContactSheetAssetIds.value = []
   moveDialogOpen.value = false
   moveError.value = ''
   moveMessage.value = ''
@@ -185,6 +191,12 @@ function toggleAsset(assetId: string, checked: boolean) {
   selectedAssetIds.value = checked
     ? [...new Set([...selectedAssetIds.value, assetId])]
     : selectedAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleContactSheetAsset(assetId: string, checked: boolean) {
+  selectedContactSheetAssetIds.value = checked
+    ? [...new Set([...selectedContactSheetAssetIds.value, assetId])]
+    : selectedContactSheetAssetIds.value.filter((id) => id !== assetId)
 }
 
 function toggleVisibleAssets(checked: boolean) {
@@ -400,6 +412,7 @@ async function confirmMove() {
                 @change="toggleVisibleAssets(($event.target as HTMLInputElement).checked)"
               >
             </th>
+            <th class="selection-cell">联系表</th>
             <th>设备</th>
             <th>借用情况</th>
             <th>维护状态</th>
@@ -424,6 +437,15 @@ async function confirmMove() {
                 :aria-label="`选择设备 ${asset.name}（${asset.asset_id}）`"
                 :checked="selectedAssetIds.includes(asset.asset_id)"
                 @change="toggleAsset(asset.asset_id, ($event.target as HTMLInputElement).checked)"
+              >
+            </td>
+            <td class="selection-cell">
+              <input
+                :data-testid="`asset-contact-sheet-select-${asset.asset_id}`"
+                type="checkbox"
+                :aria-label="`选择 ${asset.name} 加入联系表`"
+                :checked="selectedContactSheetAssetIds.includes(asset.asset_id)"
+                @change="toggleContactSheetAsset(asset.asset_id, ($event.target as HTMLInputElement).checked)"
               >
             </td>
             <td>
@@ -473,6 +495,12 @@ async function confirmMove() {
         </tbody>
       </table>
     </div>
+
+    <AssetContactSheet
+      v-if="inventory?.assets.length"
+      :assets="selectedContactSheetAssets"
+      :room-label="selectedRoom ? `${selectedRoom.room_code} · ${selectedRoom.room_name}` : ''"
+    />
 
     <div v-if="moveDialogOpen" class="move-dialog-backdrop" @click.self="closeMoveDialog" @keydown.esc="closeMoveDialog">
       <section class="move-dialog" role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" tabindex="-1">
