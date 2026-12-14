@@ -6,6 +6,8 @@ import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, Role, Room } from '../types/spatial'
 import AssetContactSheet from './AssetContactSheet.vue'
 import AssetModelPreview from './AssetModelPreview.vue'
+import LinkedModelComparison from './LinkedModelComparison.vue'
+import { isSupportedModelFilename } from '../utils/modelGeometry'
 
 const props = defineProps<{
   live: boolean
@@ -49,6 +51,8 @@ const loading = ref(false)
 const error = ref('')
 const selectedAssetIds = ref<string[]>([])
 const selectedContactSheetAssetIds = ref<string[]>([])
+const selectedComparisonAssetIds = ref<string[]>([])
+const comparisonDialogOpen = ref(false)
 const moveDialogOpen = ref(false)
 const targetRoomId = ref<number | null>(null)
 const moving = ref(false)
@@ -70,6 +74,21 @@ const selectedAssets = computed(() =>
 const selectedContactSheetAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
 )
+const comparableAssets = computed(() =>
+  (inventory.value?.assets ?? []).filter((asset) =>
+    Boolean(asset.model_preview && isSupportedModelFilename(asset.model_preview.filename)),
+  ),
+)
+const selectedComparisonAssets = computed(() =>
+  comparableAssets.value.filter((asset) => selectedComparisonAssetIds.value.includes(asset.asset_id)),
+)
+const comparisonSelectionStatus = computed(() => {
+  if (!comparableAssets.value.length) return '当前房间没有可比较模型。请为至少两台设备上传 OBJ 或 STL 原文件后刷新清单。'
+  if (selectedComparisonAssets.value.length === 2) return '已选 2 台设备，可以开始联动模型对比。'
+  if (selectedComparisonAssets.value.length === 1) return '已选 1 台设备；请再选 1 台带 OBJ 或 STL 原文件的设备。'
+  if (comparableAssets.value.length < 2) return '当前仅有 1 台设备符合条件；还需至少 1 台带 OBJ 或 STL 原文件的设备。'
+  return `当前有 ${comparableAssets.value.length} 台设备符合条件；请勾选恰好 2 台开始比较。`
+})
 const selectedLabelAssetIds = computed(() => selectedLabelAssets.value.map((asset) => asset.asset_id))
 const allVisibleSelected = computed(() =>
   Boolean(inventory.value?.assets.length && inventory.value.assets.every((asset) => selectedAssetIds.value.includes(asset.asset_id))),
@@ -92,6 +111,8 @@ watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]
 watch(() => [props.live, selectedRoomId.value, statusFilter.value] as const, () => {
   selectedAssetIds.value = []
   selectedContactSheetAssetIds.value = []
+  selectedComparisonAssetIds.value = []
+  comparisonDialogOpen.value = false
   moveDialogOpen.value = false
   moveError.value = ''
   moveMessage.value = ''
@@ -108,6 +129,8 @@ async function loadInventory() {
   const version = ++requestVersion
   error.value = ''
   inventory.value = null
+  selectedComparisonAssetIds.value = []
+  comparisonDialogOpen.value = false
   if (!props.live || selectedRoomId.value === null) {
     loading.value = false
     return
@@ -197,6 +220,20 @@ function toggleContactSheetAsset(assetId: string, checked: boolean) {
   selectedContactSheetAssetIds.value = checked
     ? [...new Set([...selectedContactSheetAssetIds.value, assetId])]
     : selectedContactSheetAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleComparisonAsset(assetId: string, checked: boolean) {
+  if (checked) {
+    if (selectedComparisonAssetIds.value.length >= 2 || !comparableAssets.value.some((asset) => asset.asset_id === assetId)) return
+    selectedComparisonAssetIds.value = [...selectedComparisonAssetIds.value, assetId]
+    return
+  }
+  selectedComparisonAssetIds.value = selectedComparisonAssetIds.value.filter((id) => id !== assetId)
+}
+
+function openComparisonDialog() {
+  if (selectedComparisonAssets.value.length !== 2) return
+  comparisonDialogOpen.value = true
 }
 
 function toggleVisibleAssets(checked: boolean) {
@@ -388,6 +425,35 @@ async function confirmMove() {
       </div>
     </div>
 
+    <section v-if="live && inventory" class="comparison-selection" aria-labelledby="comparison-selection-title">
+      <div class="comparison-selection-heading">
+        <div>
+          <p class="eyebrow">独立选择 · 不影响批量操作</p>
+          <h3 id="comparison-selection-title">联动模型对比</h3>
+          <p class="comparison-selection-help">仅可选择带有原始 OBJ 或 STL 模型的设备；此选择与批量下载、移动设备的勾选相互独立。</p>
+        </div>
+        <div class="comparison-selection-actions">
+          <span class="selection-count">已选 {{ selectedComparisonAssets.length }} / 2 台</span>
+          <button data-testid="start-model-comparison" type="button" class="comparison-start-button" :disabled="selectedComparisonAssets.length !== 2" @click="openComparisonDialog">开始联动对比</button>
+          <button type="button" class="refresh-button" :disabled="!selectedComparisonAssetIds.length" @click="selectedComparisonAssetIds = []">清空对比选择</button>
+        </div>
+      </div>
+      <p data-testid="model-comparison-selection-status" class="comparison-selection-status" aria-live="polite">{{ comparisonSelectionStatus }}</p>
+      <div v-if="comparableAssets.length" class="comparison-asset-options" role="group" aria-label="选择两台设备进行模型对比">
+        <label v-for="asset in comparableAssets" :key="asset.asset_id" class="comparison-asset-option">
+          <input
+            :data-testid="`model-comparison-select-${asset.asset_id}`"
+            type="checkbox"
+            :checked="selectedComparisonAssetIds.includes(asset.asset_id)"
+            :disabled="!selectedComparisonAssetIds.includes(asset.asset_id) && selectedComparisonAssetIds.length >= 2"
+            @change="toggleComparisonAsset(asset.asset_id, ($event.target as HTMLInputElement).checked)"
+          >
+          <span><strong>{{ asset.name }}</strong><small>{{ asset.asset_id }} · {{ asset.model_preview?.filename }}</small></span>
+        </label>
+      </div>
+      <p v-else class="comparison-selection-empty">支持格式：OBJ、STL。请上传至少两台设备的原始模型后刷新清单。</p>
+    </section>
+
     <p v-if="moveMessage" class="move-message" role="status">{{ moveMessage }}</p>
     <p v-if="moveError && !moveDialogOpen" class="state-message error-message" role="alert">{{ moveError }}</p>
     <p v-if="fileOperationMessage" class="move-message" role="status">{{ fileOperationMessage }}</p>
@@ -502,6 +568,12 @@ async function confirmMove() {
       :room-label="selectedRoom ? `${selectedRoom.room_code} · ${selectedRoom.room_name}` : ''"
     />
 
+    <LinkedModelComparison
+      v-if="comparisonDialogOpen"
+      :assets="selectedComparisonAssets"
+      @close="comparisonDialogOpen = false"
+    />
+
     <div v-if="moveDialogOpen" class="move-dialog-backdrop" @click.self="closeMoveDialog" @keydown.esc="closeMoveDialog">
       <section class="move-dialog" role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" tabindex="-1">
         <header class="move-dialog-heading">
@@ -557,6 +629,19 @@ h2 { margin: 0; font-size: 22px; }
 .summary-card.total { background: #f3f8f5; }
 .summary-card.warning strong { color: #a45c25; }
 .inventory-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.comparison-selection { display: grid; gap: 11px; padding: 15px; border: 1px solid #dce8e1; border-radius: 10px; background: #f8fbf9; }
+.comparison-selection-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.comparison-selection-heading h3 { margin: 0; color: #2d493b; font-size: 15px; }
+.comparison-selection-help, .comparison-selection-status, .comparison-selection-empty { margin: 5px 0 0; color: #71827a; font-size: 11px; }
+.comparison-selection-status { margin: 0; }
+.comparison-selection-empty { padding: 10px; border: 1px dashed #dce6e0; border-radius: 7px; }
+.comparison-selection-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.comparison-asset-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 7px; }
+.comparison-asset-option { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 9px 10px; border: 1px solid #e0e9e4; border-radius: 7px; background: white; cursor: pointer; }
+.comparison-asset-option input { flex: none; margin: 2px 0 0; accent-color: #34785a; }
+.comparison-asset-option span { display: grid; gap: 3px; min-width: 0; color: #30483b; font-size: 11px; }
+.comparison-asset-option small { overflow: hidden; color: #829088; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.comparison-asset-option input:disabled { cursor: not-allowed; }
 .inventory-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
 .selection-count { color: #71827a; font-size: 12px; white-space: nowrap; }
 .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -566,9 +651,9 @@ h2 { margin: 0; font-size: 22px; }
 .refresh-button:disabled { opacity: .55; cursor: wait; }
 .toolbar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 .selection-count { color: #61776c; font-size: 12px; white-space: nowrap; }
-.move-button, .cancel-button { min-height: 38px; padding: 0 14px; border: 1px solid #317257; border-radius: 8px; background: #34785a; color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.move-button, .comparison-start-button, .cancel-button { min-height: 38px; padding: 0 14px; border: 1px solid #317257; border-radius: 8px; background: #34785a; color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
 .download-button, .upload-button { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 10px; border: 1px solid #d4e3da; border-radius: 7px; background: #f5faf7; color: #347257; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-.download-button:disabled, .move-button:disabled, .cancel-button:disabled, .dialog-close:disabled { opacity: .55; cursor: wait; }
+.download-button:disabled, .move-button:disabled, .comparison-start-button:disabled, .cancel-button:disabled, .dialog-close:disabled { opacity: .55; cursor: wait; }
 .original-file-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; white-space: nowrap; }
 .download-link { padding: 0; border: 0; background: transparent; color: #34775a; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .download-link:hover:not(:disabled) { text-decoration: underline; }
@@ -616,5 +701,5 @@ h2 { margin: 0; font-size: 22px; }
 .detail-link:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
-@media (max-width: 650px) { .page-heading, .inventory-toolbar { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions { justify-content: space-between; flex-wrap: wrap; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
+@media (max-width: 650px) { .page-heading, .inventory-toolbar, .comparison-selection-heading { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions, .comparison-selection-actions { justify-content: space-between; flex-wrap: wrap; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
 </style>

@@ -19,7 +19,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 
 ## 安装与一键运行
 
-使用 Docker Compose 可以同时启动后端和前端服务；Docker 会在镜像中准备运行时，无需在主机单独安装 Python 或 Node.js：
+使用 Docker Compose 可以同时启动后端和前端服务；Docker 会在镜像中准备应用运行时，无需在主机单独安装 Node.js。以下命令使用主机上的 Python 3 生成随机会话密钥：
 
 ```bash
 export SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
@@ -51,12 +51,86 @@ SQLite 数据保存在 Compose 配置的 `spatial-hub-data` 卷中。以上账�
 模型尺寸和包围盒的真实浏览器冒烟测试可在仓库根目录运行：
 
 ```bash
+export TMPDIR="${TMPDIR:-/tmp}"
 bash scripts/smoke_model_dimensions.sh
 ```
 
+### 模型对照样例与尺寸边界
+
+仓库另提供两份外形和尺寸均不同的虚构 OBJ 模型，位于 [frontend/public/sample-data/models/](frontend/public/sample-data/models/README.md)，不含真实资产资料、材质或纹理。它们建议关联 STK-101 的两台演示设备，与上方用于格式回退验证的 A105 样例不同：
+
+| 建议关联的资产 | 模型文件 | 宽 × 高 × 深（米） |
+| --- | --- | --- |
+| `EQ-STK-101-001`（研发工作站） | [comparison-workstation.obj](frontend/public/sample-data/models/comparison-workstation.obj) | 1.60 × 1.35 × 0.80 |
+| `EQ-STK-101-002`（热成像巡检仪） | [comparison-inspection-camera.obj](frontend/public/sample-data/models/comparison-inspection-camera.obj) | 0.32 × 0.30 × 0.40 |
+
+按上方的资产详情导入流程，为这两台设备分别上传对应的 OBJ 文件，再到“房间设备清单”选择 STK-101，即可查看不同轮廓的缩略图；也可按下节操作在“联系表”列勾选它们，预览并下载联系表。静态样例文件不会自动绑定或覆盖设备模型。开发服务器和正式构建均提供 `/sample-data/models/` 下的文件，无需远程 CDN。
+
+[model-comparison.json](frontend/public/sample-data/models/model-comparison.json) 记录建议资产编号、文件 URL、顶点与三角面数量、包围盒及尺寸。两份模型的作者约定以米为单位，Y 轴向上、XZ 为地面，宽、高、深分别对应 X、Y、Z；这是虚构样例的设计说明，不是 OBJ 自带的单位信息。应用不会自动读取该清单或据此判定上传模型的真实单位；未知单位仍显示为“模型单位”，不能直接当作米或毫米。
+
+**设备列表、资产详情和 SVG 联系表中的静态预览会分别自动适配画布，只能比较外观，不能用于同一世界比例下的大小比较或直接测量尺寸。** 联系表沿用这些缩略图，不会将模型按统一比例重新渲染；需要等比例比较时，必须保留原始几何尺寸，并先确认两份文件采用相同单位，不要分别归一化模型尺寸。
+
+### 联动模型对比
+
+在首页打开“房间设备清单”，为恰好两台已上传原始 OBJ 或 STL 模型的设备勾选对比项，再点“开始联动对比”；可使用上表 STK-101 两台设备及其样例模型。窗口默认联动旋转和缩放；切换为“独立视角”可分别操作，点击“重置视角”可恢复视角。两个模型按共享世界尺度显示，保留原始尺寸差异，不会分别归一化；文件未注明单位时仍标为“单位未知”，不会推断米或毫米。此功能仅供视觉观察，不自动检测几何差异，也不证明模型对应的实际物理尺寸。原有单设备预览和原文件下载不变。
+
+可在仓库根目录运行浏览器冒烟测试：
+
+```bash
+scripts/smoke_linked_model_comparison.sh
+```
+
+测试复用已安装的后端依赖、Python Playwright 和缓存 Chromium，默认构建前端；可传入输出目录，或用 `SMOKE_PYTHON`、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定运行环境。输出包含脱敏的 `report.json`、`run.log`、`exit-code.txt` 和局部页面截图；账号、口令、会话、服务地址、绝对路径及原始运行日志均不落入交付证据，临时数据库和日志退出时清理。烟测实际操作既有入口、联动/独立旋转和缩放、重置与重新联动，并校验共同尺度的投影、单模型预览、原文件下载及联系表离线打开。实际验收结果见 [验证记录](docs/linked-model-comparison-validation.md)。
+
+### 联动模型对比恢复验证
+
+从仓库根目录执行以下命令，需要 Python 3.11+、Node.js/npm 和已安装的 Chromium。虚拟环境、pip/npm 缓存及烟测的临时数据和证据均放在 `$TMPDIR`；无需先手动启动应用：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export PIP_CACHE_DIR="$TMPDIR/spatial-hub-ci-recovery/pip-cache"
+export npm_config_cache="$TMPDIR/spatial-hub-ci-recovery/npm-cache"
+python3 -m venv "$TMPDIR/venv/spatial-hub-ci-recovery"
+source "$TMPDIR/venv/spatial-hub-ci-recovery/bin/activate"
+python -m pip install -r backend/requirements.txt playwright
+(cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
+python scripts/smoke_linked_comparison_ci_recovery.py --output-dir "$TMPDIR/linked-comparison-ci-recovery"
+```
+
+恢复脚本默认使用已构建的 `frontend/dist`，自动启动并清理后端，复用已安装的 Chromium，不下载浏览器。若需指定浏览器，在运行前将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 或兼容变量 `SMOKE_CHROMIUM` 设为现有 Chromium 可执行文件的路径。可用 `--static-dir` 或 `SMOKE_STATIC_DIR` 指向其他前端构建目录；完整参数见 `python scripts/smoke_linked_comparison_ci_recovery.py --help`。依赖和前端均未变化时，可激活同一虚拟环境后直接重跑烟测。
+
+### 联动模型对比 CI 失败复盘
+
+2026 年 12 月 14 日核对了两次失败运行及其提交 SHA：[#114 `b5c8681`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49347251155) 的浏览器烟测错误地拿详情页预览与联系表 PNG 比较；它们不是同一数据源。修复后测试从上传响应的 `thumbnail_url` 读取预期缩略图，并保留联系表内嵌 PNG 字节相等、原文件下载字节相等和联系表离线打开断言。随后 [#115 `42fe790`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49358668684) 的浏览器步骤尚未进入测试，就因 `playwright install --with-deps chromium` 在 apt 系统包下载阶段耗尽 6 分钟 job 限时而取消；现改为只安装 Chromium 浏览器，不在该 job 更新系统包。没有删除 CI job、测试、失败阻断或 Pages 对四个检查的依赖。完整日志链接、各 job 结果和 SHA 见[验证记录](docs/linked-model-comparison-validation.md)。
+
+从仓库根目录按 `.github/workflows/ci.yml` 复现全部 CI 命令（需 Python、Node/npm 和 Playwright 支持的 Chromium 环境）：
+
+```bash
+pip install -r backend/requirements.txt
+(cd backend && pytest -v)
+python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
+pip install -r examples/asset_labels/requirements-smoke.txt
+python scripts/smoke-asset-labels.py
+(cd backend && ruff check --select E9,F63,F7,F82 app tests benchmarks)
+(cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json)
+(cd frontend && npm ci)
+(cd frontend && npm run test)
+(cd frontend && npm run build)
+(cd spatial_backend/triangle_bvh && python -m compileall -q bvh_core)
+(cd spatial_backend/triangle_bvh && python -m unittest discover -s tests -v)
+(cd spatial_backend/triangle_bvh && python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000)
+pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
+(cd frontend && npm ci)
+(cd frontend && env -u GITHUB_ACTIONS npm run build)
+SMOKE_SKIP_BUILD=1 TMPDIR="${RUNNER_TEMP:-/tmp}" scripts/smoke_linked_model_comparison.sh "${RUNNER_TEMP:-/tmp}/linked-model-comparison"
+```
+
+本次本地按上述工作流命令实跑：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；联动浏览器烟测报告为 `passed`（15/15），其中包含缩略图字节相等、原文件下载字节相等、离线联系表、零外部请求、零浏览器错误及证据脱敏。此为本地结果，不代表最终推送 SHA 的 GitHub Actions 检查成功；远端验收状态以[该 SHA 的 Actions 结果](docs/linked-model-comparison-validation.md)为准。
+
 ### 生成模型联系表
 
-在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面用同一份仓库内的虚构 OBJ 样例准备两台设备，验证批量生成，而不需要真实资产资料。
+在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面的 A105 人工操作示例用同一份仓库内的虚构 OBJ 样例准备两台设备，仅验证批量生成，不用于外观或尺寸对照，也不需要真实资产资料。
 
 1. 在“资产借还与到期”的“设备登记与二维码标签”中，分别搜索 `EQ-A105-001`（Edge AI Workstation）和 `EQ-A105-002`（Thermal Inspection Camera），点击设备名称进入资产详情。
 2. 为这两台设备分别选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”或“替换模型”，确认详情页均出现预览图。若之前给第二台设备导入过 `camera.ply`，本示例需要将它替换为 `workstation.obj`；两个设备共用同一份演示模型仅用于验证联系表。
@@ -81,7 +155,7 @@ node frontend/smoke/asset-contact-sheet.mjs "$TMPDIR/asset-contact-sheet-smoke"
 
 复用本机已安装的 Playwright Chromium，不重复下载浏览器；若缓存不在默认位置，可先设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `SMOKE_CHROMIUM` 指向已安装的 Chromium。`SMOKE_PLAYWRIGHT_MODULE` 复用 Python Playwright 自带的 JavaScript 模块，无需另装前端 Playwright 依赖。再次运行时只需激活同一虚拟环境并设置上述变量；依赖未变时可跳过安装。
 
-脚本通过真实上传表单为 STK-101 的两台演示设备导入不同的可预览模型，勾选联系表并下载，再离线打开 SVG，验证内嵌缩略图、设备名称和编号。构建、数据库和全部验证产物均写入 `$TMPDIR/asset-contact-sheet-smoke/`，包括下载的 `contact-sheet.svg`、离线渲染证据 `contact-sheet.png`、页面截图 `contact-sheet-ui.png` 和 `report.json`；PNG 仅为测试证据，界面下载格式仍为 SVG。前端未变时，可设置 `SMOKE_STATIC_DIR` 指向已有生产构建目录来跳过构建。
+自动烟测与上述 A105 人工示例不同：脚本通过真实上传表单为 `EQ-STK-101-001` 和 `EQ-STK-101-002` 导入不同的可预览模型，使用 `backend/sample_data/models/workstation.obj` 和由 `camera.ply` 临时转换的 OBJ，而非新增的 `comparison-*.obj` 对照样例。随后勾选联系表并下载，再离线打开 SVG，验证内嵌缩略图、设备名称和编号；不验证统一比例下的模型尺寸。构建、数据库和全部验证产物均写入 `$TMPDIR/asset-contact-sheet-smoke/`，包括下载的 `contact-sheet.svg`、离线渲染证据 `contact-sheet.png`、页面截图 `contact-sheet-ui.png` 和 `report.json`；PNG 仅为测试证据，界面下载格式仍为 SVG。前端未变时，可设置 `SMOKE_STATIC_DIR` 指向已有生产构建目录来跳过构建。
 
 原有的单设备模型预览冒烟测试仍可在同一虚拟环境中单独运行：
 
@@ -222,7 +296,9 @@ npm run dev -- --host 0.0.0.0
 代码检查和精简测试（Python 3.12、Node.js 22）：
 
 ```bash
-export TMPDIR="$PWD/.tmp"
+export TMPDIR="${TMPDIR:-/tmp}"
+export PIP_CACHE_DIR="$TMPDIR/spatial-hub-checks/pip-cache"
+export npm_config_cache="$TMPDIR/spatial-hub-checks/npm-cache"
 mkdir -p "$TMPDIR/venv/checks"
 python3 -m venv "$TMPDIR/venv/checks"
 source "$TMPDIR/venv/checks/bin/activate"
@@ -250,7 +326,7 @@ python scripts/smoke-asset-labels.py
 - 后端入口：`backend/app/main.py`，提供空间、资产、借还和生命周期接口。
 - 借还模块：`spatial_asset_hub/asset_checkout/`，负责借出、延期、归还、状态计算和历史查询。
 - 前端入口：`frontend/src/App.vue`；资产列表、详情和空间筛选共用同一套实时接口。
-- 仅用于开发的虚构样例位于 `backend/sample_data/` 与 `backend/app/seed.py`。
+- 仅用于开发的虚构样例位于 `backend/sample_data/` 与 `backend/app/seed.py`；模型对照 OBJ、尺寸清单和坐标约定位于 `frontend/public/sample-data/models/`。
 
 ## 许可
 
