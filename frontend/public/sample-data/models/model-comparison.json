@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "synthetic": true,
+  "coordinateSystem": {
+    "unit": "m",
+    "upAxis": "Y",
+    "groundPlane": "XZ"
+  },
+  "models": [
+    {
+      "id": "workstation",
+      "name": "研发工作站",
+      "assetId": "EQ-STK-101-001",
+      "filename": "comparison-workstation.obj",
+      "url": "/sample-data/models/comparison-workstation.obj",
+      "dimensions": {
+        "width": 1.6,
+        "height": 1.35,
+        "depth": 0.8
+      },
+      "bounds": {
+        "min": [
+          -0.8,
+          0.0,
+          -0.4
+        ],
+        "max": [
+          0.8,
+          1.35,
+          0.4
+        ]
+      },
+      "vertexCount": 88,
+      "triangleCount": 132
+    },
+    {
+      "id": "inspection-camera",
+      "name": "热成像巡检仪",
+      "assetId": "EQ-STK-101-002",
+      "filename": "comparison-inspection-camera.obj",
+      "url": "/sample-data/models/comparison-inspection-camera.obj",
+      "dimensions": {
+        "width": 0.32,
+        "height": 0.3,
+        "depth": 0.4
+      },
+      "bounds": {
+        "min": [
+          -0.16,
+          0.0,
+          -0.132
+        ],
+        "max": [
+          0.16,
+          0.3,
+          0.268
+        ]
+      },
+      "vertexCount": 64,
+      "triangleCount": 104
+    }
+  ]
+}
