@@ -17,6 +17,7 @@ export interface RoomInventoryAsset {
   asset_type: string
   serial_number: string | null
   condition_status: string
+  tags: string[]
   availability: 'available' | 'checked_out'
   due_status: 'none' | 'overdue' | 'upcoming'
   borrower: string | null

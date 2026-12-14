@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
@@ -492,7 +493,7 @@ def _room_assets(conn: sqlite3.Connection, room_id: int) -> list[dict]:
     rows = conn.execute(
         """
         SELECT a.asset_id, a.name, a.asset_type, a.serial_number,
-               a.condition_status, a.assigned_room_id,
+               a.condition_status, a.assigned_room_id, a.tags,
                l.id AS current_loan_id, l.borrower AS current_holder,
                l.due_date AS checkout_due_date,
                (SELECT COUNT(*) FROM maintenance_history mh
@@ -537,6 +538,7 @@ def _room_assets(conn: sqlite3.Connection, room_id: int) -> list[dict]:
                 "asset_type": str(row["asset_type"]),
                 "serial_number": str(row["serial_number"]),
                 "condition_status": str(row["condition_status"]),
+                "tags": _parse_asset_tags(row["tags"]),
                 "availability": "checked_out"
                 if row["current_loan_id"] is not None
                 else "available",
@@ -558,6 +560,23 @@ def _room_assets(conn: sqlite3.Connection, room_id: int) -> list[dict]:
             }
         )
     return assets
+
+
+def _parse_asset_tags(raw_tags: object) -> list[str]:
+    try:
+        tags = json.loads(raw_tags or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(tags, list):
+        return []
+
+    normalized = []
+    for raw_tag in tags:
+        if isinstance(raw_tag, str):
+            tag = raw_tag.strip()
+            if tag and tag not in normalized:
+                normalized.append(tag)
+    return normalized
 
 
 def _live_counts(assets: list[dict]) -> dict[str, int]:

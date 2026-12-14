@@ -43,7 +43,7 @@ const inventory: RoomInventoryView = {
   counts: { total: 1, available: 1, checked_out: 0, overdue: 0, upcoming: 0, maintenance: 0, unavailable: 0 },
   status: 'all',
   assets: [{
-    asset_id: 'EQ-101', name: '激光测距仪', asset_type: '测量设备', serial_number: null, condition_status: 'normal',
+    asset_id: 'EQ-101', name: '激光测距仪', asset_type: '测量设备', serial_number: null, condition_status: 'normal', tags: [],
     availability: 'available', due_status: 'none', borrower: null, current_holder: null, checkout_due_date: null,
     repair_record_count: 0, latest_repair_date: null,
     maintenance_status: null, maintenance_due_date: null, maintenance_order_id: null, assigned_room_id: 1,
@@ -52,7 +52,7 @@ const inventory: RoomInventoryView = {
 }
 
 const asset = (asset_id: string, name: string): RoomInventoryAsset => ({
-  asset_id, name, asset_type: '测量设备', serial_number: null, condition_status: 'normal',
+  asset_id, name, asset_type: '测量设备', serial_number: null, condition_status: 'normal', tags: [],
   availability: 'available', due_status: 'none', borrower: null, current_holder: null, checkout_due_date: null,
   repair_record_count: 0, latest_repair_date: null,
   maintenance_status: null, maintenance_due_date: null, maintenance_order_id: null, assigned_room_id: 1,

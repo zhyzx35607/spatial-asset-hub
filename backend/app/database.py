@@ -158,7 +158,8 @@ CREATE TABLE IF NOT EXISTS room_assets (
     warranty_expiry_date TEXT,
     purchase_date TEXT,
     asset_original_value REAL,
-    useful_life_years INTEGER
+    useful_life_years INTEGER,
+    tags TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS asset_original_files (
     asset_id TEXT PRIMARY KEY REFERENCES room_assets(asset_id) ON DELETE CASCADE,
@@ -517,6 +518,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
         ("purchase_date", "TEXT"),
         ("asset_original_value", "REAL"),
         ("useful_life_years", "INTEGER"),
+        ("tags", "TEXT NOT NULL DEFAULT '[]'"),
     ):
         if column not in asset_columns:
             conn.execute(f"ALTER TABLE room_assets ADD COLUMN {column} {declaration}")
