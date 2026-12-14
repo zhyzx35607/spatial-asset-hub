@@ -17,9 +17,9 @@
 
 在仓库根目录按工作流逐项运行既有命令；三个 job 均退出码 0：
 
-- 后端（`backend` 工作目录）：`pip install -r requirements.txt`、`pytest -v`（197 passed）、`python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q`（9 passed）、`pip install -r examples/asset_labels/requirements-smoke.txt`、`python scripts/smoke-asset-labels.py`、`ruff check --select E9,F63,F7,F82 app tests benchmarks`、`python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json`。汇总退出码 0，实测 278 秒；PDF/二维码烟测通过、Ruff 显示 `All checks passed!`，DXF 基准 30 个样例均匹配 7 个房间。
-- 前端（`frontend` 工作目录）：`npm ci`、`npm run test`（15 个测试文件、64 项通过）、`npm run build`。汇总退出码 0，实测 160 秒；Vue 类型检查和 Vite 生产构建通过。
-- BVH（`spatial_backend/triangle_bvh` 工作目录）：`python -m compileall -q bvh_core`、`python -m unittest discover -s tests -v`（6 项通过）、`python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000`。汇总退出码 0，实测 49 秒；验证结果为 `status: ok`。
+- 后端（`backend` 工作目录）：`pip install -r requirements.txt`、`pytest -v`（197 passed）、`python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q`（9 passed）、`pip install -r examples/asset_labels/requirements-smoke.txt`、`python scripts/smoke-asset-labels.py`、`ruff check --select E9,F63,F7,F82 app tests benchmarks`、`python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json`。汇总退出码 0，实测 337 秒；PDF/二维码烟测通过、Ruff 显示 `All checks passed!`，DXF 基准 30 个样例均匹配 7 个房间。
+- 前端（`frontend` 工作目录）：`npm ci`、`npm run test`（15 个测试文件、64 项通过）、`npm run build`。汇总退出码 0，实测 113 秒；Vue 类型检查和 Vite 生产构建通过。
+- BVH（`spatial_backend/triangle_bvh` 工作目录）：`python -m compileall -q bvh_core`、`python -m unittest discover -s tests -v`（6 项通过）、`python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000`。汇总退出码 0，实测 30 秒；验证结果为 `status: ok`。
 
 ## 离线资产包浏览器烟测
 
@@ -31,8 +31,8 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/root/.cache/ms-playwright/chromium-1255/chr
 
 退出码：0。报告状态为 `passed`，在隔离管理员会话中经真实资产列表打开 `EQ-A105-001` 与 `EQ-A105-002` 详情页。缺少贴图时页面标记不完整、隐藏 ZIP 链接、清单为 `complete=false`，下载 API 返回 409。上传完整依赖后浏览器下载并解压 ZIP，清单及压缩包路径为 `geometry/sample-textured-triangle.bin`、`textures/sample-texture.png` 和 `sample-textured-triangle.gltf`；解压后的两个 URI 均相对主文件可解析，逐项字节与上传内容一致，未打包无关文件。GLB 下载为 84 字节，与上传原文件完全一致。浏览器 console/page 错误和服务端 5xx 均为 0。
 
-本次烟测报告：`/data/factory-tmp/auto-20261214-spatial-offline-asset-package/spatial-offline-asset-package.zpat1Y/report.json`。截图、ZIP、解压目录和应用日志保存在同一临时烟测目录，未纳入提交。
+本次烟测报告：`/data/factory-tmp/auto-20261214-spatial-offline-asset-package/spatial-offline-asset-package.Q0HzTF/report.json`。截图、ZIP、解压目录和应用日志保存在同一临时烟测目录，未纳入提交。
 
 ## 提交前检查
 
-`git diff --check` 与 Gitleaks 扫描在提交前执行并记录结果。环境未设置 `$GOAL_CARDS_DIR`，仓库中也没有 `desensitize_check.py`，因此项目外部的脱敏扫描器无法运行；此限制不替代已运行的密钥扫描。
+提交前检查结果：`git diff --check` 通过；`gitleaks detect --source . --no-banner` 通过（扫描 6 个提交，未发现泄露）。环境未设置 `$GOAL_CARDS_DIR`，本仓库也没有 `desensitize_check.py`；另一个工作区中的脱敏脚本若连同当前仓库的依赖和临时产物扫描会产生大量非项目误报，因此不将其结果冒充本仓库结论。已保留 Gitleaks 作为本次提交的密钥扫描依据。
