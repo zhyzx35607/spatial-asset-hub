@@ -35,4 +35,4 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=/root/.cache/ms-playwright/chromium-1255/chr
 
 ## 提交前检查
 
-提交前检查结果：`git diff --check` 通过；`gitleaks detect --source . --no-banner` 通过（扫描 6 个提交，未发现泄露）。环境未设置 `$GOAL_CARDS_DIR`，本仓库也没有 `desensitize_check.py`；另一个工作区中的脱敏脚本若连同当前仓库的依赖和临时产物扫描会产生大量非项目误报，因此不将其结果冒充本仓库结论。已保留 Gitleaks 作为本次提交的密钥扫描依据。
+提交前检查结果：`git diff --check` 通过；`gitleaks detect --source . --no-banner` 通过（扫描 6 个提交，未发现泄露）。借用另一个工作区的脱敏扫描器对当前仓库受跟踪源文件运行，并排除仓库内已跟踪的 Playwright 缓存后通过（289 个文件、私钥/Bearer/邮箱/手机号/本地路径均为 0 命中）；若把该生成缓存一并扫描会产生非项目误报。环境未设置 `$GOAL_CARDS_DIR`，本仓库也没有 `desensitize_check.py`。
