@@ -413,6 +413,15 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             "expired": "已过期",
         }.get(str(asset["warranty_status"]), "未知")
         can_submit_repair = _principal.role in {"admin", "manager", "requester"}
+        can_manage_tags = _principal.role in {"admin", "manager"}
+        raw_asset_tags = asset.get("tags") or []
+        if isinstance(raw_asset_tags, str):
+            raw_asset_tags = [raw_asset_tags]
+        asset_tags = []
+        for raw_tag in raw_asset_tags:
+            tag = str(raw_tag or "").strip()
+            if tag and tag not in asset_tags:
+                asset_tags.append(tag)
         loan_columns = {
             str(column["name"])
             for column in conn.execute("PRAGMA table_info(equipment_loans)").fetchall()
@@ -773,6 +782,39 @@ def register_room_audit_routes(app, get_db, auth) -> None:
             + "".join(guide_content)
             + "</section>"
         )
+        tag_items = []
+        for tag in asset_tags:
+            controls = ""
+            if can_manage_tags:
+                escaped_tag = html.escape(tag, quote=True)
+                controls = (
+                    f'<button type="button" class="asset-tag-edit secondary" '
+                    f'data-tag="{escaped_tag}">编辑</button>'
+                    f'<button type="button" class="asset-tag-delete secondary" '
+                    f'data-tag="{escaped_tag}">删除</button>'
+                )
+            tag_items.append(
+                f'<li class="asset-tag-item" data-tag="{html.escape(tag, quote=True)}">'
+                f'<span class="asset-tag-label">{html.escape(tag)}</span>{controls}</li>'
+            )
+        asset_tags_section = (
+            f'''<section id="asset-tags" class="asset-tags" data-asset-id="{values['asset_id']}" aria-labelledby="asset-tags-title">
+<h2 id="asset-tags-title">资产标签</h2>
+<ul id="asset-tag-list" class="asset-tag-list">{''.join(tag_items)}</ul>
+<p id="asset-tags-empty" class="asset-tags-empty"{' hidden' if asset_tags else ''}>暂无标签。</p>'''
+            + (
+                '''<form id="asset-tags-form" class="asset-tags-form">
+<label for="asset-tag-input">添加或修改标签</label>
+<div class="asset-tags-controls"><input id="asset-tag-input" name="tag" maxlength="100" autocomplete="off" placeholder="例如：需校准">
+<button type="submit" id="asset-tag-submit">添加标签</button>
+<button type="button" id="asset-tag-cancel" class="secondary" hidden>取消编辑</button></div>
+<p id="asset-tags-status" role="status" aria-live="polite"></p>
+</form>'''
+                if can_manage_tags
+                else '<p class="asset-tags-readonly">当前身份仅可查看标签。</p>'
+            )
+            + "</section>"
+        )
         page = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>资产详情 · {values['asset_id']}</title><link rel="icon" href="data:,">
@@ -848,6 +890,18 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .quick-guide-empty {{ color: #64748b; }}
 .quick-guide-manuals {{ margin: 10px 0 0; padding-left: 22px; }}
 .quick-guide-manuals li {{ margin-top: 6px; overflow-wrap: anywhere; }}
+.asset-tags {{ margin-top: 26px; padding-top: 8px; border-top: 1px solid #e2e8f0; }}
+.asset-tags h2 {{ margin-bottom: 8px; font-size: 1.15rem; }}
+.asset-tag-list {{ display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }}
+.asset-tag-item {{ display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 8px 6px 12px; border: 1px solid #bfdbfe; border-radius: 999px; color: #1e3a8a; background: #eff6ff; overflow-wrap: anywhere; }}
+.asset-tag-label {{ overflow-wrap: anywhere; }}
+.asset-tag-item button {{ min-height: 30px; padding: 3px 8px; font-size: .875rem; }}
+.asset-tags-empty, .asset-tags-readonly {{ color: #64748b; }}
+.asset-tags-empty[hidden] {{ display: none; }}
+.asset-tags-form {{ margin-top: 14px; }}
+.asset-tags-controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
+.asset-tags-controls input {{ flex: 1 1 14rem; min-height: 42px; box-sizing: border-box; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }}
+.asset-tags-form p[role="status"] {{ min-height: 1.5em; margin-top: 8px; }}
 </style></head><body><main>
 <a href="/">空间资产中枢</a><p>设备台账详情</p>
 <h1>{values['name']}</h1>
@@ -867,6 +921,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 <dt>累计折旧</dt><dd>{values['accumulated_depreciation']} 元</dd>
 <dt>当前估值</dt><dd>{values['current_value']} 元</dd>
 <dt>借用状态</dt><dd>{values['availability']}</dd>{values['checkout']}</dl>
+{asset_tags_section}
 {quick_guide_section}
 <a class="print-label" href="{print_label_url}">打印二维码标签</a>
 {repair_submit_link}
@@ -901,6 +956,150 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const returnForm = document.getElementById("equipment-return-form");
   const maintenanceCreateForm = document.getElementById("maintenance-schedule-create");
   const modelForm = document.getElementById("asset-model-form");
+  const assetTagsSection = document.getElementById("asset-tags");
+  const assetTagList = document.getElementById("asset-tag-list");
+  const assetTagsEmpty = document.getElementById("asset-tags-empty");
+  const assetTagsForm = document.getElementById("asset-tags-form");
+  const assetTagInput = document.getElementById("asset-tag-input");
+  const assetTagSubmit = document.getElementById("asset-tag-submit");
+  const assetTagCancel = document.getElementById("asset-tag-cancel");
+  const assetTagsStatus = document.getElementById("asset-tags-status");
+  const normalizeTags = (values) => {{
+    const normalized = [];
+    if (!Array.isArray(values)) return normalized;
+    for (const rawValue of values) {{
+      const tag = String(rawValue ?? "").trim();
+      if (tag && !normalized.includes(tag)) normalized.push(tag);
+    }}
+    return normalized;
+  }};
+  let tags = normalizeTags(
+    assetTagList
+      ? Array.from(assetTagList.querySelectorAll("[data-tag]"), (element) => element.dataset.tag)
+      : [],
+  );
+  let editingTag = null;
+  let tagsBusy = false;
+
+  function setTagsBusy(busy) {{
+    tagsBusy = busy;
+    if (assetTagsForm) {{
+      assetTagInput.disabled = busy;
+      assetTagSubmit.disabled = busy;
+      assetTagCancel.disabled = busy;
+    }}
+    assetTagList?.querySelectorAll("button").forEach((button) => {{
+      button.disabled = busy;
+    }});
+  }}
+
+  function renderTags() {{
+    if (!assetTagList) return;
+    assetTagList.replaceChildren();
+    for (const tag of tags) {{
+      const item = document.createElement("li");
+      item.className = "asset-tag-item";
+      item.dataset.tag = tag;
+      const label = document.createElement("span");
+      label.className = "asset-tag-label";
+      label.textContent = tag;
+      item.appendChild(label);
+      if (assetTagsForm) {{
+        const editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "asset-tag-edit secondary";
+        editButton.textContent = "编辑";
+        editButton.addEventListener("click", () => {{
+          if (tagsBusy) return;
+          editingTag = tag;
+          assetTagInput.value = tag;
+          assetTagSubmit.textContent = "保存标签";
+          assetTagCancel.hidden = false;
+          assetTagsStatus.textContent = "正在编辑标签。";
+          assetTagInput.focus();
+        }});
+        item.appendChild(editButton);
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "asset-tag-delete secondary";
+        deleteButton.textContent = "删除";
+        deleteButton.addEventListener("click", async () => {{
+          if (tagsBusy) return;
+          const saved = await persistTags(tags.filter((currentTag) => currentTag !== tag));
+          if (saved && editingTag === tag) resetTagEditor();
+        }});
+        item.appendChild(deleteButton);
+      }}
+      assetTagList.appendChild(item);
+    }}
+    if (assetTagsEmpty) assetTagsEmpty.hidden = tags.length > 0;
+    setTagsBusy(tagsBusy);
+  }}
+
+  function resetTagEditor() {{
+    editingTag = null;
+    if (!assetTagsForm) return;
+    assetTagInput.value = "";
+    assetTagSubmit.textContent = "添加标签";
+    assetTagCancel.hidden = true;
+  }}
+
+  async function persistTags(nextTags) {{
+    if (!assetTagsForm) return false;
+    const normalizedTags = normalizeTags(nextTags);
+    setTagsBusy(true);
+    assetTagsStatus.textContent = "正在保存标签…";
+    try {{
+      const response = await fetch(`/api/assets/${{encodeURIComponent(assetId)}}/tags`, {{
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{ tags: normalizedTags }}),
+      }});
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {{
+        const detail = typeof body?.detail === "string" ? body.detail : body?.detail?.message;
+        throw new Error(detail || "保存标签失败，请稍后重试。");
+      }}
+      tags = normalizeTags(Array.isArray(body?.tags) ? body.tags : normalizedTags);
+      renderTags();
+      assetTagsStatus.textContent = "标签已保存。";
+      return true;
+    }} catch (error) {{
+      assetTagsStatus.textContent = error.message || "保存标签失败，请稍后重试。";
+      return false;
+    }} finally {{
+      setTagsBusy(false);
+    }}
+  }}
+
+  assetTagsForm?.addEventListener("submit", async (event) => {{
+    event.preventDefault();
+    const nextTag = assetTagInput.value.trim();
+    if (!nextTag) {{
+      assetTagsStatus.textContent = "请输入标签。";
+      assetTagInput.focus();
+      return;
+    }}
+    if (tags.some((tag) => tag === nextTag && tag !== editingTag)) {{
+      assetTagsStatus.textContent = "该标签已存在。";
+      assetTagInput.focus();
+      return;
+    }}
+    const nextTags = tags.slice();
+    const editingIndex = editingTag === null ? -1 : nextTags.indexOf(editingTag);
+    if (editingIndex >= 0) nextTags[editingIndex] = nextTag;
+    else nextTags.push(nextTag);
+    const saved = await persistTags(nextTags);
+    if (saved) resetTagEditor();
+  }});
+
+  assetTagCancel?.addEventListener("click", () => {{
+    if (tagsBusy) return;
+    resetTagEditor();
+    assetTagsStatus.textContent = "";
+  }});
+  if (assetTagsSection) renderTags();
   modelForm?.addEventListener("submit", async (event) => {{
     event.preventDefault();
     const button = modelForm.querySelector("button");
