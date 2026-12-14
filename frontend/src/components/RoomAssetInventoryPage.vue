@@ -45,6 +45,7 @@ const maintenanceLabels: Record<string, string> = {
 
 const selectedRoomId = ref<number | null>(null)
 const statusFilter = ref<RoomAssetStatus>('all')
+const selectedTagFilters = ref<string[]>([])
 const inventory = ref<RoomInventoryView | null>(null)
 const selectedLabelAssets = ref<CatalogAsset[]>([])
 const loading = ref(false)
@@ -68,33 +69,48 @@ let requestVersion = 0
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
 const selectedRoomFloor = computed(() => props.floors.find((floor) => floor.id === selectedRoom.value?.floor_id) ?? null)
 const targetRooms = computed(() => props.rooms.filter((room) => room.id !== selectedRoomId.value))
+const assetTags = (asset: RoomInventoryAsset) => asset.tags ?? []
+const availableTags = computed(() =>
+  [...new Set((inventory.value?.assets ?? []).flatMap(assetTags))].sort((left, right) => left.localeCompare(right, 'zh-CN')),
+)
+const visibleAssets = computed(() => {
+  const assets = inventory.value?.assets ?? []
+  if (!selectedTagFilters.value.length) return assets
+  const selectedTags = new Set(selectedTagFilters.value)
+  return assets.filter((asset) => assetTags(asset).some((tag) => selectedTags.has(tag)))
+})
 const selectedAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) => selectedAssetIds.value.includes(asset.asset_id)),
 )
 const selectedContactSheetAssets = computed(() =>
-  (inventory.value?.assets ?? []).filter((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
+  visibleAssets.value.filter((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
 )
-const comparableAssets = computed(() =>
+const allComparableAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) =>
     Boolean(asset.model_preview && isSupportedModelFilename(asset.model_preview.filename)),
   ),
 )
+const comparableAssets = computed(() =>
+  visibleAssets.value.filter((asset) =>
+    Boolean(asset.model_preview && isSupportedModelFilename(asset.model_preview.filename)),
+  ),
+)
 const selectedComparisonAssets = computed(() =>
-  comparableAssets.value.filter((asset) => selectedComparisonAssetIds.value.includes(asset.asset_id)),
+  allComparableAssets.value.filter((asset) => selectedComparisonAssetIds.value.includes(asset.asset_id)),
 )
 const comparisonSelectionStatus = computed(() => {
-  if (!comparableAssets.value.length) return '当前房间没有可比较模型。请为至少两台设备上传 OBJ 或 STL 原文件后刷新清单。'
+  if (!allComparableAssets.value.length) return '当前房间没有可比较模型。请为至少两台设备上传 OBJ 或 STL 原文件后刷新清单。'
   if (selectedComparisonAssets.value.length === 2) return '已选 2 台设备，可以开始联动模型对比。'
   if (selectedComparisonAssets.value.length === 1) return '已选 1 台设备；请再选 1 台带 OBJ 或 STL 原文件的设备。'
-  if (comparableAssets.value.length < 2) return '当前仅有 1 台设备符合条件；还需至少 1 台带 OBJ 或 STL 原文件的设备。'
-  return `当前有 ${comparableAssets.value.length} 台设备符合条件；请勾选恰好 2 台开始比较。`
+  if (allComparableAssets.value.length < 2) return '当前仅有 1 台设备符合条件；还需至少 1 台带 OBJ 或 STL 原文件的设备。'
+  return `当前有 ${allComparableAssets.value.length} 台设备符合条件；请勾选恰好 2 台开始比较。`
 })
 const selectedLabelAssetIds = computed(() => selectedLabelAssets.value.map((asset) => asset.asset_id))
 const allVisibleSelected = computed(() =>
-  Boolean(inventory.value?.assets.length && inventory.value.assets.every((asset) => selectedAssetIds.value.includes(asset.asset_id))),
+  Boolean(visibleAssets.value.length && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.asset_id))),
 )
 const allVisibleLabelsSelected = computed(() =>
-  Boolean(inventory.value?.assets.length && inventory.value.assets.every((asset) => selectedLabelAssetIds.value.includes(asset.asset_id))),
+  Boolean(visibleAssets.value.length && visibleAssets.value.every((asset) => selectedLabelAssetIds.value.includes(asset.asset_id))),
 )
 const targetRoom = computed(() => props.rooms.find((room) => room.id === targetRoomId.value) ?? null)
 const canMoveAssets = computed(() => props.currentRole === 'admin' || props.currentRole === 'manager')
@@ -109,6 +125,7 @@ watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]
 }, { immediate: true })
 
 watch(() => [props.live, selectedRoomId.value, statusFilter.value] as const, () => {
+  selectedTagFilters.value = []
   selectedAssetIds.value = []
   selectedContactSheetAssetIds.value = []
   selectedComparisonAssetIds.value = []
@@ -198,7 +215,7 @@ function toggleSelectedAsset(asset: RoomInventoryAsset) {
 
 function toggleVisibleLabels() {
   if (!inventory.value) return
-  const visibleIds = new Set(inventory.value.assets.map((asset) => asset.asset_id))
+  const visibleIds = new Set(visibleAssets.value.map((asset) => asset.asset_id))
   if (allVisibleLabelsSelected.value) {
     selectedLabelAssets.value = selectedLabelAssets.value.filter((asset) => !visibleIds.has(asset.asset_id))
     return
@@ -206,7 +223,7 @@ function toggleVisibleLabels() {
   const selectedIds = new Set(selectedLabelAssets.value.map((asset) => asset.asset_id))
   selectedLabelAssets.value = [
     ...selectedLabelAssets.value,
-    ...inventory.value.assets.filter((asset) => !selectedIds.has(asset.asset_id)).map(toCatalogAsset),
+    ...visibleAssets.value.filter((asset) => !selectedIds.has(asset.asset_id)).map(toCatalogAsset),
   ]
 }
 
@@ -214,6 +231,12 @@ function toggleAsset(assetId: string, checked: boolean) {
   selectedAssetIds.value = checked
     ? [...new Set([...selectedAssetIds.value, assetId])]
     : selectedAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleTagFilter(tag: string, checked: boolean) {
+  selectedTagFilters.value = checked
+    ? [...new Set([...selectedTagFilters.value, tag])]
+    : selectedTagFilters.value.filter((selectedTag) => selectedTag !== tag)
 }
 
 function toggleContactSheetAsset(assetId: string, checked: boolean) {
@@ -237,7 +260,7 @@ function openComparisonDialog() {
 }
 
 function toggleVisibleAssets(checked: boolean) {
-  const visibleIds = inventory.value?.assets.map((asset) => asset.asset_id) ?? []
+  const visibleIds = visibleAssets.value.map((asset) => asset.asset_id)
   selectedAssetIds.value = checked
     ? [...new Set([...selectedAssetIds.value, ...visibleIds])]
     : selectedAssetIds.value.filter((id) => !visibleIds.includes(id))
@@ -405,6 +428,17 @@ async function confirmMove() {
           {{ status.label }}
         </button>
       </div>
+      <fieldset v-if="availableTags.length" class="tag-filters">
+        <legend>按标签筛选</legend>
+        <label v-for="tag in availableTags" :key="tag" class="tag-filter-option">
+          <input
+            type="checkbox"
+            :checked="selectedTagFilters.includes(tag)"
+            @change="toggleTagFilter(tag, ($event.target as HTMLInputElement).checked)"
+          >
+          <span>{{ tag }}</span>
+        </label>
+      </fieldset>
       <div class="toolbar-actions">
         <span class="selection-count">已勾选 {{ selectedLabelAssets.length }} 台标签</span>
         <button type="button" class="refresh-button" :disabled="!inventory?.assets.length" @click="toggleVisibleLabels">
@@ -424,6 +458,7 @@ async function confirmMove() {
         </button>
       </div>
     </div>
+    <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响清单和对比候选项的显示，不会清除选择；批量下载和移动仍包含被隐藏但仍选中的设备。</p>
 
     <section v-if="live && inventory" class="comparison-selection" aria-labelledby="comparison-selection-title">
       <div class="comparison-selection-heading">
@@ -463,7 +498,7 @@ async function confirmMove() {
     <p v-else-if="!live" class="state-message">连接空间资产服务后，可查看实时借用与维护状态。</p>
     <p v-else-if="loading" class="state-message">正在加载房间设备…</p>
     <p v-else-if="!rooms.length" class="state-message">当前没有可选房间。</p>
-    <p v-else-if="!inventory?.assets.length" class="state-message">此房间暂无符合条件的设备。</p>
+    <p v-else-if="!visibleAssets.length" class="state-message">此房间暂无符合条件的设备。</p>
 
     <div v-else-if="inventory" class="asset-table-wrap">
       <table class="asset-table">
@@ -473,7 +508,7 @@ async function confirmMove() {
             <th class="selection-cell">
               <input
                 type="checkbox"
-                aria-label="选择当前清单中的全部设备"
+                aria-label="选择当前可见设备"
                 :checked="allVisibleSelected"
                 @change="toggleVisibleAssets(($event.target as HTMLInputElement).checked)"
               >
@@ -488,7 +523,7 @@ async function confirmMove() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="asset in inventory.assets" :key="asset.asset_id">
+          <tr v-for="asset in visibleAssets" :key="asset.asset_id">
             <td>
               <input
                 type="checkbox"
@@ -518,6 +553,7 @@ async function confirmMove() {
               <strong class="asset-name">{{ asset.name }}</strong>
               <span class="asset-number">{{ asset.asset_id }}</span>
               <span class="asset-type">{{ asset.asset_type }}<template v-if="asset.serial_number"> · {{ asset.serial_number }}</template></span>
+              <span v-if="assetTags(asset).length" class="asset-tag-list">{{ assetTags(asset).join(' · ') }}</span>
               <AssetModelPreview :preview="asset.model_preview" :detail-url="assetDetailUrl(asset)" />
             </td>
             <td>
@@ -645,6 +681,11 @@ h2 { margin: 0; font-size: 22px; }
 .inventory-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
 .selection-count { color: #71827a; font-size: 12px; white-space: nowrap; }
 .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
+.tag-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.tag-filter-help { flex-basis: 100%; margin: -5px 0 0; color: #71827a; font-size: 11px; }
+.tag-filters legend { float: left; margin-right: 4px; color: #71827a; font-size: 12px; }
+.tag-filter-option { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 9px; border: 1px solid #dce6e0; border-radius: 16px; background: #fff; color: #5c7067; font-size: 11px; cursor: pointer; }
+.tag-filter-option input { margin: 0; accent-color: #34785a; }
 .filter-button, .refresh-button { min-height: 34px; padding: 0 12px; border: 1px solid #dce6e0; border-radius: 18px; background: #fff; color: #5c7067; font: inherit; font-size: 12px; cursor: pointer; }
 .filter-button.active { border-color: #3b7960; background: #eaf4ee; color: #2c644b; font-weight: 700; }
 .refresh-button { border-radius: 7px; white-space: nowrap; }
@@ -690,6 +731,7 @@ h2 { margin: 0; font-size: 22px; }
 .asset-name { color: #263d33; font-size: 13px; }
 .asset-number { margin-top: 3px; color: #3d7861; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
 .asset-type, .detail-line { margin-top: 4px; color: #829088; font-size: 11px; }
+.asset-tag-list { display: block; margin-top: 5px; color: #47795f; font-size: 10px; }
 .status-pill { display: inline-flex; border-radius: 12px; padding: 4px 8px; background: #edf5ef; color: #397050; font-size: 11px; white-space: nowrap; }
 .status-pill.borrowed { background: #fff4e7; color: #98601e; }
 .status-pill.danger { background: #fff0ee; color: #ab483e; }

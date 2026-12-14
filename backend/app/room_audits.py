@@ -3,6 +3,7 @@
 import csv
 import html
 import io
+import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
@@ -54,6 +55,23 @@ class UnexpectedAssetRequest(BaseModel):
     observation: str = Field(default="", max_length=500)
 
 
+class UpdateAssetTagsRequest(BaseModel):
+    tags: list[Annotated[str, Field(max_length=100)]] = Field(max_length=100)
+
+
+def _normalize_asset_tags(tags: object) -> list[str]:
+    if not isinstance(tags, list):
+        return []
+    normalized: list[str] = []
+    for raw_tag in tags:
+        if not isinstance(raw_tag, str):
+            continue
+        tag = raw_tag.strip()
+        if tag and tag not in normalized:
+            normalized.append(tag)
+    return normalized
+
+
 def _asset_dict(row: sqlite3.Row) -> dict:
     due_date = row["checkout_due_date"]
     current_holder = row["current_holder"]
@@ -82,6 +100,10 @@ def _asset_dict(row: sqlite3.Row) -> dict:
     purchase_date = row["purchase_date"]
     original_value = row["asset_original_value"]
     useful_life_years = row["useful_life_years"]
+    try:
+        raw_tags = json.loads(row["tags"] or "[]")
+    except (TypeError, json.JSONDecodeError):
+        raw_tags = []
     if purchase_date is not None and original_value is not None and useful_life_years is not None:
         accumulated_depreciation, current_value = straight_line_value(
             original_value, int(useful_life_years), str(purchase_date), date.today()
@@ -95,6 +117,7 @@ def _asset_dict(row: sqlite3.Row) -> dict:
         "asset_id": str(row["asset_id"]),
         "name": str(row["name"]),
         "asset_type": str(row["asset_type"]),
+        "tags": _normalize_asset_tags(raw_tags),
         "serial_number": str(row["serial_number"]),
         "condition_status": str(row["condition_status"]),
         "warranty_vendor": str(row["warranty_vendor"] or ""),
@@ -368,6 +391,24 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         assets = [_asset_dict(row) for row in rows]
         attach_model_previews(conn, assets)
         return assets
+
+    @app.patch("/api/assets/{asset_id:path}/tags", tags=["Assets"])
+    def update_asset_tags(
+        asset_id: str,
+        request: UpdateAssetTagsRequest,
+        conn: DbConn,
+        _principal=Depends(auth.require_roles("admin", "manager")),
+    ) -> dict:
+        if not conn.execute(
+            "SELECT 1 FROM room_assets WHERE asset_id = ?", (asset_id,)
+        ).fetchone():
+            raise HTTPException(404, f"Asset {asset_id} not found.")
+        tags = _normalize_asset_tags(request.tags)
+        conn.execute(
+            "UPDATE room_assets SET tags = ? WHERE asset_id = ?",
+            (json.dumps(tags, ensure_ascii=False), asset_id),
+        )
+        return {"tags": tags}
 
     @app.get("/api/assets/{asset_id:path}", tags=["Assets"])
     def get_asset(

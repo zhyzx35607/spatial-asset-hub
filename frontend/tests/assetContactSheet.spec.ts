@@ -19,7 +19,7 @@ afterEach(() => {
 
 function asset(assetId: string, name: string, modelId?: number): RoomInventoryAsset {
   return {
-    asset_id: assetId, name, asset_type: '设备', serial_number: null, condition_status: 'normal',
+    asset_id: assetId, name, asset_type: '设备', serial_number: null, condition_status: 'normal', tags: [],
     availability: 'available', due_status: 'none', borrower: null, current_holder: null,
     checkout_due_date: null, repair_record_count: 0, latest_repair_date: null,
     maintenance_status: null, maintenance_due_date: null, maintenance_order_id: null,

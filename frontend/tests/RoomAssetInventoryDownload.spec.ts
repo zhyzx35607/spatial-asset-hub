@@ -20,6 +20,7 @@ const asset = (assetId: string, name: string): RoomInventoryAsset => ({
   asset_type: '测量设备',
   serial_number: null,
   condition_status: 'normal',
+  tags: [],
   availability: 'available',
   due_status: 'none',
   borrower: null,

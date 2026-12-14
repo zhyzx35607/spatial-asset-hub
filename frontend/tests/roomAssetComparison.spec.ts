@@ -24,7 +24,7 @@ const rooms: Room[] = [1, 2].map((id) => ({
 function asset(assetId: string, filename: string | null): RoomInventoryAsset {
   return {
     asset_id: assetId, name: `设备 ${assetId}`, asset_type: '测量设备', serial_number: null,
-    condition_status: 'normal', availability: 'available', due_status: 'none', borrower: null,
+    condition_status: 'normal', tags: [], availability: 'available', due_status: 'none', borrower: null,
     current_holder: null, checkout_due_date: null, repair_record_count: 0, latest_repair_date: null,
     maintenance_status: null, maintenance_due_date: null, maintenance_order_id: null,
     assigned_room_id: 1, assigned_room_code: 'A101', assigned_room_name: '实验室 1', asset_url: `/assets/${assetId}`,

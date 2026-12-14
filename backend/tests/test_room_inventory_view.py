@@ -64,3 +64,18 @@ def test_room_inventory_rejects_unknown_room_and_filter(client):
         f"/api/rooms/{rooms['STK-101']['id']}/inventory", params={"status": "unknown"}
     )
     assert response.status_code == 422
+
+
+def test_room_inventory_exposes_asset_tags(client):
+    rooms = {room["room_code"]: room for room in client.get("/api/rooms").json()}
+    asset_id = "EQ-STK-101-001"
+    saved = client.patch(
+        f"/api/assets/{asset_id}/tags",
+        json={"tags": ["  calibration  ", "fragile", "calibration"]},
+    )
+    assert saved.status_code == 200
+
+    response = client.get(f"/api/rooms/{rooms['STK-101']['id']}/inventory")
+    assert response.status_code == 200
+    assets = {asset["asset_id"]: asset for asset in response.json()["assets"]}
+    assert assets[asset_id]["tags"] == ["calibration", "fragile"]
