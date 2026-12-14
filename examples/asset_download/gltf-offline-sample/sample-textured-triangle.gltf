@@ -49,7 +49,7 @@
   ],
   "images": [
     {
-      "uri": "sample-texture.png"
+      "uri": "textures/sample-texture.png"
     }
   ],
   "samplers": [
@@ -62,7 +62,7 @@
   ],
   "buffers": [
     {
-      "uri": "sample-textured-triangle.bin",
+      "uri": "geometry/sample-textured-triangle.bin",
       "byteLength": 102
     }
   ],

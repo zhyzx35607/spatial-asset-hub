@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import urlopen
 from zipfile import ZipFile, is_zipfile
 
@@ -25,8 +25,8 @@ GLTF_ASSET_ID = "EQ-A105-001"
 GLB_ASSET_ID = "EQ-A105-002"
 SAMPLE_DIR = ROOT / "examples/asset_download/gltf-offline-sample"
 GLTF_NAME = "sample-textured-triangle.gltf"
-BUFFER_NAME = "sample-textured-triangle.bin"
-TEXTURE_NAME = "sample-texture.png"
+BUFFER_PATH = "geometry/sample-textured-triangle.bin"
+TEXTURE_PATH = "textures/sample-texture.png"
 EXTRA_NAME = "not-referenced.txt"
 
 
@@ -207,20 +207,23 @@ def verify(output_dir: Path) -> dict[str, object]:
     try:
         if not (ROOT / "frontend/dist/index.html").is_file():
             raise RuntimeError("请先在 frontend 目录运行 npm ci 与 npm run build。")
-        for fixture_name in (GLTF_NAME, BUFFER_NAME, TEXTURE_NAME):
-            if not (SAMPLE_DIR / fixture_name).is_file():
-                raise RuntimeError(f"缺少脱敏 glTF 示例文件：{SAMPLE_DIR / fixture_name}")
+        fixture_paths = (GLTF_NAME, BUFFER_PATH, TEXTURE_PATH)
+        for fixture_path in fixture_paths:
+            if not (SAMPLE_DIR / fixture_path).is_file():
+                raise RuntimeError(f"缺少脱敏 glTF 示例文件：{SAMPLE_DIR / fixture_path}")
 
         fixture_root = output_dir / "fixtures"
         complete_dir = fixture_root / "complete" / "gltf-offline-sample"
         missing_dir = fixture_root / "missing-texture" / "gltf-offline-sample"
-        complete_dir.mkdir(parents=True)
-        missing_dir.mkdir(parents=True)
-        for name in (GLTF_NAME, BUFFER_NAME, TEXTURE_NAME):
-            source = SAMPLE_DIR / name
-            (complete_dir / name).write_bytes(source.read_bytes())
-            if name != TEXTURE_NAME:
-                (missing_dir / name).write_bytes(source.read_bytes())
+        for destination in (complete_dir, missing_dir):
+            destination.mkdir(parents=True)
+        for relative_path in fixture_paths:
+            source = SAMPLE_DIR / relative_path
+            (complete_dir / relative_path).parent.mkdir(parents=True, exist_ok=True)
+            (complete_dir / relative_path).write_bytes(source.read_bytes())
+            if relative_path != TEXTURE_PATH:
+                (missing_dir / relative_path).parent.mkdir(parents=True, exist_ok=True)
+                (missing_dir / relative_path).write_bytes(source.read_bytes())
         (complete_dir / EXTRA_NAME).write_text(
             "This file is deliberately not referenced by the glTF.\n", encoding="utf-8"
         )
@@ -283,7 +286,7 @@ def verify(output_dir: Path) -> dict[str, object]:
                     expect(status).to_have_class("asset-package-warning")
                     expect(page.get_by_role("link", name="下载完整离线 ZIP")).to_have_count(0)
                     missing_manifest = page.locator("#asset-package-manifest")
-                    expect(missing_manifest).to_contain_text(TEXTURE_NAME)
+                    expect(missing_manifest).to_contain_text(TEXTURE_PATH)
                     missing_model_id = page.locator("#asset-package-tools").get_attribute("data-manifest-url")
                     missing_response = page.request.get(f"{base_url}{missing_model_id}")
                     if missing_response.status != 200:
@@ -293,15 +296,29 @@ def verify(output_dir: Path) -> dict[str, object]:
                     missing_data = missing_response.json()
                     if missing_data.get("complete") is not False:
                         raise AssertionError("缺少纹理时清单错误地报告 complete=true。")
-                    if missing_data.get("missing_dependencies") != [TEXTURE_NAME]:
+                    if missing_data.get("missing_dependencies") != [TEXTURE_PATH]:
                         raise AssertionError(
                             f"缺少依赖列表不符：{missing_data.get('missing_dependencies')}"
                         )
-                    _assert_paths(missing_data, {GLTF_NAME, BUFFER_NAME})
+                    _assert_paths(missing_data, {GLTF_NAME, BUFFER_PATH})
                     if missing_data.get("unsupported_dependencies"):
                         raise AssertionError("缺纹理用例出现意外的不支持依赖。")
-                    _save_screenshot(page, output_dir, "01-missing-texture-warning.png", screenshots)
-                    checks.append("缺少纹理时 UI 显示不完整警告，清单标记 missing 且不提供 ZIP 下载")
+                    missing_download = page.request.get(
+                        f"{base_url}/api/asset-models/{_model_id_from_url(missing_data['download_url'])}"
+                        "/offline-package/download"
+                    )
+                    if missing_download.status != 409:
+                        raise AssertionError(
+                            "缺少纹理时离线 ZIP 下载未明确拒绝："
+                            f"HTTP {missing_download.status}。"
+                        )
+                    _save_screenshot(
+                        page, output_dir, "01-missing-texture-warning.png", screenshots
+                    )
+                    checks.append(
+                        "缺少纹理时 UI 明示不完整、清单标记 complete=false，"
+                        "隐藏下载入口且 ZIP API 返回 HTTP 409"
+                    )
 
                     upload_statuses.append(
                         _upload_model(
@@ -327,7 +344,7 @@ def verify(output_dir: Path) -> dict[str, object]:
                             f"完整离线 ZIP API 返回 HTTP {complete_response.status}。"
                         )
                     complete_manifest = _manifest_response(page, base_url, _model_id_from_url(complete_url))
-                    expected_paths = {GLTF_NAME, BUFFER_NAME, TEXTURE_NAME}
+                    expected_paths = {GLTF_NAME, BUFFER_PATH, TEXTURE_PATH}
                     _assert_paths(complete_manifest, expected_paths)
                     if complete_manifest.get("complete") is not True:
                         raise AssertionError("具有全部依赖时清单未报告 complete=true。")
@@ -358,19 +375,42 @@ def verify(output_dir: Path) -> dict[str, object]:
                         archive.extractall(extraction_dir)
                     expected_bytes = {
                         GLTF_NAME: (complete_dir / GLTF_NAME).read_bytes(),
-                        BUFFER_NAME: (complete_dir / BUFFER_NAME).read_bytes(),
-                        TEXTURE_NAME: (complete_dir / TEXTURE_NAME).read_bytes(),
+                        BUFFER_PATH: (complete_dir / BUFFER_PATH).read_bytes(),
+                        TEXTURE_PATH: (complete_dir / TEXTURE_PATH).read_bytes(),
                     }
                     for relative_path, original in expected_bytes.items():
                         extracted = extraction_dir / relative_path
                         if not extracted.is_file() or extracted.read_bytes() != original:
                             raise AssertionError(f"提取文件与上传原字节不一致：{relative_path}")
+                    extracted_gltf = json.loads(
+                        (extraction_dir / GLTF_NAME).read_text(encoding="utf-8")
+                    )
+                    referenced_paths = {
+                        unquote(entry["uri"])
+                        for section in ("buffers", "images")
+                        for entry in extracted_gltf.get(section, [])
+                        if isinstance(entry, dict)
+                        and isinstance(entry.get("uri"), str)
+                        and not entry["uri"].startswith("data:")
+                    }
+                    expected_dependencies = {BUFFER_PATH, TEXTURE_PATH}
+                    if referenced_paths != expected_dependencies:
+                        raise AssertionError(
+                            "样例 glTF 实际依赖 URI 与预期相对路径不符："
+                            f"{sorted(referenced_paths)}"
+                        )
+                    for relative_path in referenced_paths:
+                        if not (extraction_dir / relative_path).is_file():
+                            raise AssertionError(
+                                f"提取后的 glTF 相对依赖不存在：{relative_path}"
+                            )
                     expect(page.locator("#asset-model-preview")).to_contain_text(GLTF_NAME)
                     expect(page.locator("#asset-model-preview")).to_contain_text("暂不支持预览")
                     expect(page.locator("#asset-model-preview img")).to_have_count(0)
                     _save_screenshot(page, output_dir, "02-complete-gltf-manifest.png", screenshots)
                     checks.append(
-                        "完整 glTF 包由浏览器下载并提取到独立目录，ZIP 仅含主文件及两项引用依赖且字节逐项一致"
+                        "完整 glTF 包由浏览器下载并提取到独立目录，"
+                        "嵌套 URI 相对路径可解析，ZIP 仅含两项真实引用依赖且字节逐项一致"
                     )
 
                     _open_asset(page, GLB_ASSET_ID, base_url)

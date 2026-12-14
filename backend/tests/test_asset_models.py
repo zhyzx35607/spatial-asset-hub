@@ -188,15 +188,15 @@ def test_gltf_detail_offers_dependency_upload_and_offline_manifest(client):
 def test_gltf_offline_package_lists_and_archives_only_referenced_dependencies(client):
     sample_dir = Path(__file__).resolve().parents[2] / "examples" / "asset_download" / "gltf-offline-sample"
     source = (sample_dir / "sample-textured-triangle.gltf").read_bytes()
-    buffer_data = (sample_dir / "sample-textured-triangle.bin").read_bytes()
-    texture_data = (sample_dir / "sample-texture.png").read_bytes()
+    buffer_data = (sample_dir / "geometry" / "sample-textured-triangle.bin").read_bytes()
+    texture_data = (sample_dir / "textures" / "sample-texture.png").read_bytes()
     unused_data = b"not referenced by the glTF"
     model = _upload_gltf(
         client,
         source,
         [
-            ("sample-textured-triangle.bin", buffer_data),
-            ("sample-texture.png", texture_data),
+            ("geometry/sample-textured-triangle.bin", buffer_data),
+            ("textures/sample-texture.png", texture_data),
             ("unused.txt", unused_data),
         ],
         filename="sample-textured-triangle.gltf",
@@ -208,8 +208,8 @@ def test_gltf_offline_package_lists_and_archives_only_referenced_dependencies(cl
     assert manifest["unsupported_dependencies"] == []
     assert {entry["path"] for entry in manifest["files"]} == {
         "sample-textured-triangle.gltf",
-        "sample-textured-triangle.bin",
-        "sample-texture.png",
+        "geometry/sample-textured-triangle.bin",
+        "textures/sample-texture.png",
     }
 
     response = client.get(manifest["download_url"])
@@ -218,12 +218,12 @@ def test_gltf_offline_package_lists_and_archives_only_referenced_dependencies(cl
     with ZipFile(BytesIO(response.content)) as package:
         assert set(package.namelist()) == {
             "sample-textured-triangle.gltf",
-            "sample-textured-triangle.bin",
-            "sample-texture.png",
+            "geometry/sample-textured-triangle.bin",
+            "textures/sample-texture.png",
         }
         assert package.read("sample-textured-triangle.gltf") == source
-        assert package.read("sample-textured-triangle.bin") == buffer_data
-        assert package.read("sample-texture.png") == texture_data
+        assert package.read("geometry/sample-textured-triangle.bin") == buffer_data
+        assert package.read("textures/sample-texture.png") == texture_data
         assert "unused.txt" not in package.namelist()
 
     assert client.get(model["download_url"]).content == source
