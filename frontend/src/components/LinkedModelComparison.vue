@@ -41,6 +41,20 @@ function cameraFor(index: number): Camera {
   return linked.value ? sharedCamera.value : individualCameras.value[index] || sharedCamera.value
 }
 
+function toggleCameraLink() {
+  if (linked.value) {
+    const current = { ...sharedCamera.value }
+    individualCameras.value = [{ ...current }, { ...current }]
+    linked.value = false
+    return
+  }
+
+  const current = { ...(individualCameras.value[0] || sharedCamera.value) }
+  sharedCamera.value = current
+  individualCameras.value = [{ ...current }, { ...current }]
+  linked.value = true
+}
+
 function setCameraValue(key: keyof Camera, value: number, index?: number) {
   if (linked.value || index === undefined) {
     sharedCamera.value = { ...sharedCamera.value, [key]: value }
@@ -155,13 +169,13 @@ onBeforeUnmount(() => { loadVersion += 1 })
         <div>
           <p class="eyebrow">三维模型工具</p>
           <h3 id="comparison-title">联动模型对比</h3>
-          <p class="comparison-description">共享世界尺度显示两个原始模型；未提供单位时不推断单位。</p>
+          <p class="comparison-description">共享世界尺度显示两个原始模型；未提供单位时不推断单位。重新联动时以左侧模型当前视角为准。</p>
         </div>
         <button data-testid="close-model-comparison" type="button" class="comparison-close" aria-label="关闭模型对比" @click="emit('close')">×</button>
       </header>
 
       <div class="comparison-toolbar" aria-label="模型对比控制">
-        <button data-testid="toggle-model-link" type="button" class="comparison-control" :aria-pressed="linked" @click="linked = !linked">
+        <button data-testid="toggle-model-link" type="button" class="comparison-control" :aria-pressed="linked" @click="toggleCameraLink">
           {{ linked ? '已联动视角' : '独立视角' }}
         </button>
         <button data-testid="model-rotate-left" type="button" class="comparison-control" @click="adjustRotation('rotateY', -12)">↺ 左转</button>
