@@ -120,16 +120,38 @@ def _upload_model(page, asset_id: str, model_path: Path) -> dict[str, object]:
         "button", name=re.compile(r"^(?:导入模型|替换模型)$")
     )
     upload_button.wait_for(state="visible")
+    page.evaluate(
+        """expectedPath => {
+          const key = "__modelDimensionsSmokeUpload";
+          localStorage.removeItem(key);
+          const originalFetch = window.fetch.bind(window);
+          window.fetch = async (...args) => {
+            const response = await originalFetch(...args);
+            const request = args[0];
+            const requestUrl = typeof request === "string" ? request : request.url;
+            const method = (args[1]?.method ?? request.method ?? "GET").toUpperCase();
+            const path = new URL(requestUrl, window.location.href).pathname;
+            if (method === "PUT" && path === expectedPath && response.ok) {
+              localStorage.setItem(key, JSON.stringify(await response.clone().json()));
+            }
+            return response;
+          };
+        }""",
+        f"/api/assets/{asset_id}/model",
+    )
     with page.expect_navigation(wait_until="load"):
-        with page.expect_response(
-            lambda response: response.request.method == "PUT"
-            and urlsplit(response.url).path == f"/api/assets/{asset_id}/model"
-        ) as response_info:
-            upload_button.click()
-    response = response_info.value
-    if response.status != 200:
-        raise AssertionError(f"模型上传接口返回 HTTP {response.status}。")
-    return response.json()
+        upload_button.click()
+    result = page.evaluate(
+        """() => {
+          const key = "__modelDimensionsSmokeUpload";
+          const value = localStorage.getItem(key);
+          localStorage.removeItem(key);
+          return value ? JSON.parse(value) : null;
+        }"""
+    )
+    if not isinstance(result, dict):
+        raise AssertionError("模型上传成功响应未被烟测捕获。")
+    return result
 
 
 def _make_baked_transform_fixture(path: Path) -> None:
@@ -178,6 +200,14 @@ def _assert_dimensions(
         raise AssertionError(f"模型尺寸不符，预期 {expected}，实际 {actual}。")
     if metadata.get("unit_label") != UNKNOWN_UNIT_LABEL:
         raise AssertionError(f"模型单位提示不符：{metadata.get('unit_label')!r}")
+
+
+def _read_page_values(page) -> dict[str, str]:
+    return {
+        "dimensions": page.locator("#model-dimensions").inner_text().strip(),
+        "unit_note": page.locator("#model-unit-note").inner_text().strip(),
+        "scale_reference": page.locator("#model-scale-reference").inner_text().strip(),
+    }
 
 
 def _capture_bbox_states(page, screenshot_dir: Path) -> dict[str, object]:
@@ -265,7 +295,9 @@ def verify() -> dict[str, object]:
     failures = {"console_errors": [], "page_errors": [], "server_errors": []}
     checks: list[str] = []
     upload_metadata: dict[str, object] = {}
+    page_values: dict[str, dict[str, str]] = {}
     bbox_states: dict[str, object] = {}
+    screenshots: list[str] = []
     with tempfile.TemporaryDirectory(
         prefix="model-dimensions-smoke-", dir=tempfile.gettempdir()
     ) as temp_dir:
@@ -313,7 +345,9 @@ def verify() -> dict[str, object]:
                     expect(page.locator("#model-scale-reference")).to_contain_text(
                         "比例参考（最长轴＝1）"
                     )
+                    page_values["sample"] = _read_page_values(page)
                     bbox_states = _capture_bbox_states(page, artifact_dir)
+                    screenshots.extend(bbox_states["screenshots"])
                     checks.append(
                         "工作站 OBJ 显示正确 XYZ 尺寸、未知物理单位提示和最长轴比例参考"
                     )
@@ -334,6 +368,12 @@ def verify() -> dict[str, object]:
                     expect(page.locator("#model-unit-note")).to_have_text(
                         UNKNOWN_UNIT_LABEL
                     )
+                    page_values["baked_transform"] = _read_page_values(page)
+                    transformed_screenshot = artifact_dir / "03-baked-transform.png"
+                    page.screenshot(path=str(transformed_screenshot), full_page=True)
+                    screenshots.append(
+                        transformed_screenshot.relative_to(ROOT).as_posix()
+                    )
                     checks.append(
                         "包含非均匀镜像缩放和位移的 OBJ 顶点变换正确计入尺寸"
                     )
@@ -348,7 +388,22 @@ def verify() -> dict[str, object]:
         "asset": ASSET_ID,
         "checks": checks,
         "uploads": upload_metadata,
+        "geometry_expectations": {
+            "workstation.obj": {
+                "expected_dimensions": EXPECTED_SAMPLE_DIMENSIONS,
+                "page_values": page_values["sample"],
+            },
+            "baked-transform.obj": {
+                "base_dimensions": [2.0, 3.0, 4.0],
+                "vertex_scale": [3.0, 0.5, -2.0],
+                "expected_dimensions": EXPECTED_BAKED_DIMENSIONS,
+                "transform_kind": "scale and translation are baked into OBJ vertex coordinates; scene-node transforms are not supported",
+                "page_values": page_values["baked_transform"],
+            },
+        },
+        "page_values": page_values,
         "bounding_box": bbox_states,
+        "screenshots": screenshots,
         "browser_errors": failures,
     }
     (artifact_dir / "report.json").write_text(
