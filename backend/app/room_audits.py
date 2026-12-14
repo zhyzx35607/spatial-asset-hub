@@ -156,19 +156,35 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
     if model:
         filename = html.escape(model["filename"])
         file_type = html.escape(model["format"])
+        format_slug = html.escape(str(model["format"]).lower(), quote=True)
+        download_url = html.escape(model["download_url"], quote=True)
         if model["preview_url"]:
-            content = f'<img src="{model["preview_url"]}" alt="{filename} 的三维模型预览">'
+            preview_url = html.escape(model["preview_url"], quote=True)
+            content = f'<img src="{preview_url}" alt="{filename} 的三维模型预览">'
             description = f'{model["triangle_count"]:,} 个三角面'
         else:
             description = "暂不支持预览"
         content += (
             f'<p><strong>{filename}</strong> · {file_type} · {description}</p>'
-            f'<a href="{model["download_url"]}" download>下载原文件</a>'
+            f'<a href="{download_url}" download>下载原文件</a>'
         )
+        if model["format"].lower() in {"gltf", "glb"}:
+            manifest_url = html.escape(
+                model["download_url"].removesuffix("/download")
+                + "/offline-package/manifest",
+                quote=True,
+            )
+            content += f'''<div id="asset-package-tools" data-format="{format_slug}" data-manifest-url="{manifest_url}">
+<button id="asset-package-manifest-button" type="button">查看离线包清单</button>
+<p id="asset-package-status" role="status" aria-live="polite"></p>
+<div id="asset-package-manifest"></div></div>'''
     if can_manage:
         content += f"""<form id="asset-model-form">
-<p id="model-help">OBJ、STL 可预览，其他格式仅保存原文件。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
-<div class="actions"><input type="file" name="file" aria-label="选择模型文件" aria-describedby="model-help" required>
+<p id="model-help">OBJ、STL 可预览，其他格式仅保存原文件。单个文件不超过 10 MiB，文件名和缩略图随清单公开。导入 glTF 时，请选择主 .gltf 文件及其所在目录；目录中的相对路径会保留（所选目录名会移除），主文件本身不会重复上传为依赖。</p>
+<div class="actions"><input id="asset-model-file" type="file" name="file" aria-label="选择模型文件" aria-describedby="model-help" required>
+<span id="model-dependency-controls" hidden><label for="asset-model-dependencies">选择主 .gltf 所在目录</label>
+<input id="asset-model-dependencies" type="file" webkitdirectory directory multiple aria-describedby="model-dependency-help">
+<span id="model-dependency-help">请选择直接包含主 .gltf 文件的目录，以保留 glTF 引用的纹理和缓冲文件相对路径。</span></span>
 <button type="submit">{'替换模型' if model else '导入模型'}</button></div>
 <p role="status"></p></form>"""
     return f'<section id="asset-model-preview" aria-label="三维模型"><h2>三维模型</h2>{content}</section>'
@@ -782,6 +798,14 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 #asset-model-form .actions {{ align-items: center; justify-content: space-between; }}
 #asset-model-form input {{ max-width: 100%; }}
 #model-help {{ font-size: 0.875rem; }}
+#model-dependency-controls {{ display: grid; gap: 6px; }}
+#model-dependency-help {{ color: #475569; font-size: 0.875rem; }}
+#asset-package-tools {{ margin-top: 12px; }}
+#asset-package-status {{ min-height: 1.5em; }}
+#asset-package-manifest h3 {{ margin: 12px 0 6px; font-size: 1rem; }}
+#asset-package-manifest ul {{ margin: 0; padding-left: 22px; }}
+#asset-package-manifest li {{ margin-top: 4px; overflow-wrap: anywhere; }}
+.asset-package-warning {{ color: #9a3412; font-weight: 600; }}
 #inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
 .print-label {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
 .repair-record {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
@@ -848,19 +872,45 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const returnForm = document.getElementById("equipment-return-form");
   const maintenanceCreateForm = document.getElementById("maintenance-schedule-create");
   const modelForm = document.getElementById("asset-model-form");
+  const modelFileInput = document.getElementById("asset-model-file");
+  const dependencyControls = document.getElementById("model-dependency-controls");
+  const dependencyDirectoryInput = document.getElementById("asset-model-dependencies");
+  modelFileInput?.addEventListener("change", () => {{
+    const selectedFile = modelFileInput.files[0];
+    dependencyDirectoryInput.value = "";
+    dependencyControls.hidden = !selectedFile?.name.toLowerCase().endsWith(".gltf");
+  }});
   modelForm?.addEventListener("submit", async (event) => {{
     event.preventDefault();
     const button = modelForm.querySelector("button");
     const status = modelForm.querySelector('[role="status"]');
+    const mainFile = modelFileInput.files[0];
+    if (!mainFile) return;
+    const uploadData = new FormData();
+    uploadData.append("file", mainFile, mainFile.name);
+    if (mainFile.name.toLowerCase().endsWith(".gltf")) {{
+      const dependencyPaths = [];
+      for (const dependencyFile of dependencyDirectoryInput.files) {{
+        const selectedPath = dependencyFile.webkitRelativePath || dependencyFile.name;
+        const pathSegments = selectedPath.split("/");
+        const dependencyPath = pathSegments.length > 1
+          ? pathSegments.slice(1).join("/")
+          : pathSegments[0];
+        if (!dependencyPath || dependencyPath === mainFile.name) continue;
+        dependencyPaths.push(dependencyPath);
+        uploadData.append("dependencies", dependencyFile, dependencyFile.name);
+      }}
+      uploadData.append("dependency_paths", JSON.stringify(dependencyPaths));
+    }}
     button.disabled = true;
     status.textContent = "正在导入模型…";
     try {{
       const response = await fetch(`/api/assets/${{encodeURIComponent(assetId)}}/model`, {{
-        method: "PUT", body: new FormData(modelForm),
+        method: "PUT", body: uploadData,
       }});
       if (!response.ok) {{
-        const error = await response.json();
-        status.textContent = typeof error.detail === "string" ? error.detail : "请选择有效的模型文件。";
+        const error = await response.json().catch(() => null);
+        status.textContent = typeof error?.detail === "string" ? error.detail : "请选择有效的模型文件。";
         return;
       }}
       window.location.reload();
@@ -868,6 +918,103 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       status.textContent = "模型导入失败，请检查连接后重试。";
     }} finally {{
       button.disabled = false;
+    }}
+  }});
+
+  const packageTools = document.getElementById("asset-package-tools");
+  const packageButton = document.getElementById("asset-package-manifest-button");
+  const packageStatus = document.getElementById("asset-package-status");
+  const packageManifest = document.getElementById("asset-package-manifest");
+  packageButton?.addEventListener("click", async () => {{
+    packageButton.disabled = true;
+    packageStatus.classList.remove("asset-package-warning");
+    packageStatus.textContent = "正在检查离线包清单…";
+    packageManifest.replaceChildren();
+    try {{
+      const response = await fetch(packageTools.dataset.manifestUrl, {{ credentials: "same-origin" }});
+      const manifest = await response.json().catch(() => null);
+      if (!response.ok) {{
+        const detail = typeof manifest?.detail === "string"
+          ? manifest.detail
+          : manifest?.detail?.message;
+        throw new Error(typeof detail === "string" ? detail : "无法读取离线包清单。请稍后重试。");
+      }}
+      const files = Array.isArray(manifest.files) ? manifest.files : [];
+      const missingDependencies = Array.isArray(manifest.missing_dependencies) ? manifest.missing_dependencies : [];
+      const unsupportedDependencies = Array.isArray(manifest.unsupported_dependencies) ? manifest.unsupported_dependencies : [];
+      const addList = (title, entries, formatEntry) => {{
+        const heading = document.createElement("h3");
+        heading.textContent = title;
+        packageManifest.append(heading);
+        const list = document.createElement("ul");
+        for (const entry of entries) {{
+          const item = document.createElement("li");
+          item.textContent = formatEntry(entry);
+          list.append(item);
+        }}
+        if (!entries.length) {{
+          const item = document.createElement("li");
+          item.textContent = "无";
+          list.append(item);
+        }}
+        packageManifest.append(list);
+      }};
+      addList("清单中的文件", files, (file) => {{
+        const details = [file.path];
+        if (Number.isFinite(file.size)) details.push(`${{file.size}} 字节`);
+        if (file.kind) details.push(file.kind);
+        return details.join(" · ");
+      }});
+      addList("缺失依赖（离线包不完整）", missingDependencies, (path) => String(path));
+      const unsupportedReasonLabels = {{
+        remote_uri: "不支持远程 URI",
+        query_or_fragment: "URI 含查询参数或片段",
+        unsafe_path: "路径不安全",
+        invalid_uri: "URI 无效",
+        invalid_uri_encoding: "URI 编码无效",
+        invalid_reference_list: "glTF 引用列表格式无效",
+        invalid_reference: "glTF 引用格式无效",
+        missing_uri: "引用缺少 URI",
+        unsafe_dependency_path: "依赖文件路径不安全",
+        unsafe_model_path: "主模型路径不安全",
+        invalid_gltf_json: "glTF JSON 无效"
+      }};
+      addList("无法打包的依赖", unsupportedDependencies, (dependency) => {{
+        const uri = typeof dependency === "string" ? dependency : dependency?.uri;
+        const reason = typeof dependency?.reason === "string"
+          ? (unsupportedReasonLabels[dependency.reason] || `未知原因（${{dependency.reason}}）`)
+          : "原因未知";
+        return `URI：${{typeof uri === "string" ? uri : "未知"}} · 原因：${{reason}}`;
+      }});
+      const canDownload = manifest.complete === true
+        && missingDependencies.length === 0
+        && unsupportedDependencies.length === 0
+        && typeof manifest.download_url === "string";
+      if (packageTools.dataset.format === "gltf" && canDownload) {{
+        const download = document.createElement("a");
+        download.href = manifest.download_url;
+        download.textContent = "下载完整离线 ZIP";
+        download.setAttribute("download", "");
+        packageManifest.append(download);
+        packageStatus.textContent = "清单完整，已显示 ZIP 下载入口。";
+      }} else if (packageTools.dataset.format === "glb" && canDownload) {{
+        const download = document.createElement("a");
+        download.href = manifest.download_url;
+        download.textContent = "下载 GLB 原文件（不压缩）";
+        download.setAttribute("download", "");
+        packageManifest.append(download);
+        packageStatus.textContent = "GLB 为单文件格式，下载内容为原始 GLB 文件。";
+      }} else if (packageTools.dataset.format === "gltf") {{
+        packageStatus.textContent = "离线包不完整或含无法打包的依赖，不能下载完整包。";
+        packageStatus.classList.add("asset-package-warning");
+      }} else {{
+        packageStatus.textContent = "清单已检查；GLB 原文件仍可通过上方入口下载。";
+      }}
+    }} catch (error) {{
+      packageStatus.textContent = error.message || "读取离线包清单失败，请检查连接后重试。";
+      packageStatus.classList.add("asset-package-warning");
+    }} finally {{
+      packageButton.disabled = false;
     }}
   }});
 

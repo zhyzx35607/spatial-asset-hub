@@ -102,7 +102,9 @@ python scripts/smoke_asset_model_preview_ui.py
 2. 勾选一项或多项设备，点击“下载所选原文件”获取 ZIP。请至少勾选一项；没有选择时按钮不可用，空选择请求也会被拒绝。
 3. ZIP 中的 `导出说明.csv` 会逐项说明导出结果，并列出资产不存在或尚未上传原文件的项目。多个原文件同名时，导出会在文件名前加序号和资产编号，避免重名覆盖。
 
-`examples/asset_download/` 提供三个不含真实资产信息的最小几何示例，可用于演示上传和下载：`sample-triangle.obj`、ASCII 格式的 `sample-triangle.stl`，以及 glTF 2.0 JSON 格式的 `sample-triangle.gltf`。这些示例展示常见格式，不构成扩展名限制。
+`examples/asset_download/` 提供不含真实资产信息的最小几何示例，可用于演示上传和下载：`sample-triangle.obj`、ASCII 格式的 `sample-triangle.stl`，以及 glTF 2.0 JSON 格式的 `sample-triangle.gltf`。另有完整的本地 glTF 资源样例目录 [`gltf-offline-sample/`](examples/asset_download/gltf-offline-sample/)，包含 `sample-textured-triangle.gltf`、其外部二进制缓冲 `sample-textured-triangle.bin` 和纹理 `sample-texture.png`；`.gltf` 使用相对路径引用同目录中的两个资源。将整个目录一并复制或打包，解压时保留文件名和相对位置，再用支持 glTF 2.0 的查看器打开 `.gltf`，即可在不依赖远程资源的情况下查看样例。
+
+当前应用的“下载所选原文件”只打包所选资产记录中已上传的原文件，不会自动解析 glTF/GLB 并收集外部缓冲或纹理；因此仅上传 `.gltf` 文件不会得到完整的离线资源包。上面的目录目前是独立的离线样例，不代表应用已提供 glTF 依赖打包功能。
 
 可用真实浏览器复现批量下载验收。脚本会启动临时数据库上的 FastAPI 和已构建的 Vue 前端，通过“房间设备清单”上传脱敏样例、勾选资产并下载 ZIP，核对解压后的原始字节、格式、同名文件区分和未上传提示，同时检查空选择会被拒绝。运行结果写入 `$TMPDIR/asset-original-file-download/verification.json`：
 

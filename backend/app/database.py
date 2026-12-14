@@ -173,10 +173,17 @@ CREATE TABLE IF NOT EXISTS asset_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     asset_id TEXT NOT NULL UNIQUE REFERENCES room_assets(asset_id) ON DELETE CASCADE,
     filename TEXT NOT NULL,
+    model_path TEXT NOT NULL DEFAULT '',
     triangle_count INTEGER,
     thumbnail_png BLOB,
     preview_png BLOB,
     original BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS asset_model_dependencies (
+    model_id INTEGER NOT NULL REFERENCES asset_models(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    file_data BLOB NOT NULL,
+    PRIMARY KEY (model_id, path)
 );
 
 CREATE TABLE IF NOT EXISTS asset_quick_guides (
@@ -465,6 +472,16 @@ def init_schema(conn: sqlite3.Connection) -> None:
     # Keep API readers available while a repair or other write transaction commits.
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
+    asset_model_columns = {
+        str(row["name"]) for row in conn.execute("PRAGMA table_info(asset_models)")
+    }
+    if "model_path" not in asset_model_columns:
+        conn.execute(
+            "ALTER TABLE asset_models ADD COLUMN model_path TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute(
+        "UPDATE asset_models SET model_path = filename WHERE model_path = ''"
+    )
     maintenance_schedule_columns = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(maintenance_schedules)")
