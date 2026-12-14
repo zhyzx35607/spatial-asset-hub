@@ -157,4 +157,31 @@ describe('联动模型对比', () => {
 
     wrapper.unmount()
   })
+
+  it('默认联动旋转，解除后独立旋转，重新联动采用左侧视角', async () => {
+    const wrapper = mount(LinkedModelComparison, { props: { assets } })
+    await flushPromises()
+
+    const initialWorkstation = polygonPoints(wrapper, '研发工作站')
+    const initialCamera = polygonPoints(wrapper, '热成像巡检仪')
+    const linkToggle = wrapper.get('[data-testid="toggle-model-link"]')
+    expect(linkToggle.attributes('aria-pressed')).toBe('true')
+
+    await wrapper.get('[data-testid="model-rotate-right"]').trigger('click')
+    expect(polygonPoints(wrapper, '研发工作站')).not.toEqual(initialWorkstation)
+    expect(polygonPoints(wrapper, '热成像巡检仪')).not.toEqual(initialCamera)
+    const linkedCamera = polygonPoints(wrapper, '热成像巡检仪')
+
+    await linkToggle.trigger('click')
+    await wrapper.get('[data-testid="model-0-rotate-left"]').trigger('click')
+    expect(polygonPoints(wrapper, '研发工作站')).toEqual(initialWorkstation)
+    expect(polygonPoints(wrapper, '热成像巡检仪')).toEqual(linkedCamera)
+
+    await linkToggle.trigger('click')
+    expect(linkToggle.attributes('aria-pressed')).toBe('true')
+    expect(polygonPoints(wrapper, '研发工作站')).toEqual(initialWorkstation)
+    expect(polygonPoints(wrapper, '热成像巡检仪')).toEqual(initialCamera)
+
+    wrapper.unmount()
+  })
 })

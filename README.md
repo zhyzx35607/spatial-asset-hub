@@ -71,7 +71,7 @@ SQLite 数据保存在 Compose 配置的 `spatial-hub-data` 卷中。以上账�
 scripts/smoke_linked_model_comparison.sh
 ```
 
-测试复用已安装的后端依赖、Python Playwright 和缓存 Chromium，默认构建前端；运行结束会打印证据目录，内含 `report.json`、`run.log`、构建日志及页面截图。
+测试复用已安装的后端依赖、Python Playwright 和缓存 Chromium，默认构建前端；可传入输出目录，或用 `SMOKE_PYTHON`、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定运行环境。输出包含脱敏的 `report.json`、`run.log`、`exit-code.txt` 和局部页面截图；账号、口令、会话、服务地址、绝对路径及原始运行日志均不落入交付证据，临时数据库和日志退出时清理。烟测实际操作既有入口、联动/独立旋转和缩放、重置与重新联动，并校验共同尺度的投影、单模型预览、原文件下载及联系表离线打开。实际验收结果见 [验证记录](docs/linked-model-comparison-validation.md)。
 
 ### 生成模型联系表
 
