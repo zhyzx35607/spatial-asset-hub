@@ -2,15 +2,22 @@
 
 import json
 import os
+import sqlite3
 import struct
 from html import unescape
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from app.database import db_session, init_schema
 from app.main import create_app
+from app.seed import seed_demo_data
 from fastapi.testclient import TestClient
 from PIL import Image
+
+from spatial_asset_hub.asset_models import backfill_model_spatial_metadata
+from spatial_asset_hub.asset_models.geometry import build_preview
 
 SAMPLES = Path(__file__).resolve().parents[1] / "sample_data" / "models"
 ASSET = "EQ-STK-101-003"
@@ -47,6 +54,131 @@ def _png_size(client, url):
         return image.size
 
 
+def _assert_spatial_metadata(model, expected_dimensions):
+    assert model["dimensions"] == pytest.approx(expected_dimensions)
+    assert model["unit_label"] == "模型单位（文件未声明物理单位）"
+    assert len(model["box_corners"]) == 8
+    for corner in model["box_corners"]:
+        assert len(corner) == 2
+        screen_x, screen_y = corner
+        assert 0 <= screen_x < 720
+        assert 0 <= screen_y < 540
+
+
+@pytest.mark.parametrize(
+    ("scale", "translation", "expected_dimensions"),
+    [
+        ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0), (2.0, 3.0, 4.0)),
+        ((1.0, 1.0, 1.0), (-8.0, -4.0, -3.0), (2.0, 3.0, 4.0)),
+        ((3.0, 0.5, -2.0), (-8.0, -4.0, 5.0), (6.0, 1.5, 8.0)),
+    ],
+    ids=["original", "negative-translation", "baked-nonuniform-mirrored-scale"],
+)
+def test_obj_dimensions_and_bounding_box_corners_keep_baked_scale_and_fit_view(
+    scale, translation, expected_dimensions
+):
+    vertices = (
+        (0.0, 0.0, 0.0),
+        (2.0, 0.0, 0.0),
+        (2.0, 3.0, 0.0),
+        (0.0, 3.0, 0.0),
+        (0.0, 0.0, 4.0),
+        (2.0, 0.0, 4.0),
+        (2.0, 3.0, 4.0),
+        (0.0, 3.0, 4.0),
+    )
+    source = (
+        "".join(
+            "v "
+            + " ".join(
+                str(point[axis] * scale[axis] + translation[axis]) for axis in range(3)
+            )
+            + "\n"
+            for point in vertices
+        ).encode()
+        + b"""f 1 4 3 2
+f 5 6 7 8
+f 1 2 6 5
+f 2 3 7 6
+f 3 4 8 7
+f 4 1 5 8
+"""
+    )
+
+    preview = build_preview("scaled-box.obj", source)
+
+    assert preview.triangle_count == 12
+    assert preview.dimensions == expected_dimensions
+    assert len(preview.box_corners) == 8
+    assert len({tuple(corner) for corner in preview.box_corners}) == 8
+    for screen_x, screen_y in preview.box_corners:
+        assert 0 <= screen_x < 720
+        assert 0 <= screen_y < 540
+
+
+def test_workstation_obj_reports_known_dimensions():
+    source = (SAMPLES / "workstation.obj").read_bytes()
+
+    preview = build_preview("workstation.obj", source)
+
+    assert preview.dimensions == pytest.approx((5.0, 2.85, 3.4))
+
+
+def test_unreferenced_obj_vertices_do_not_affect_degeneracy_filtering():
+    source = b"""v 0 0 0
+v 1 0 0
+v 0 1 0
+v 1000000000 1000000000 1000000000
+f 1 2 3
+"""
+
+    preview = build_preview("triangle.obj", source)
+
+    assert preview.triangle_count == 1
+    assert preview.dimensions == (1.0, 1.0, 0.0)
+
+
+def test_spatial_backfill_regenerates_existing_preview_images():
+    source = b"""v 0 0 0
+v 2 0 0
+v 1 1 2
+f 1 2 3
+"""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute(
+        """CREATE TABLE asset_models (
+               id INTEGER PRIMARY KEY,
+               filename TEXT NOT NULL,
+               triangle_count INTEGER,
+               thumbnail_png BLOB,
+               preview_png BLOB,
+               spatial_metadata_json TEXT,
+               original BLOB NOT NULL
+           )"""
+    )
+    conn.execute(
+        """INSERT INTO asset_models
+           (id, filename, triangle_count, thumbnail_png, preview_png, original)
+           VALUES (1, 'triangle.obj', 1, ?, ?, ?)""",
+        (b"stale thumbnail", b"stale preview", source),
+    )
+
+    backfill_model_spatial_metadata(conn)
+
+    row = conn.execute(
+        "SELECT thumbnail_png, preview_png, spatial_metadata_json FROM asset_models WHERE id = 1"
+    ).fetchone()
+    expected = build_preview("triangle.obj", source)
+    assert row["thumbnail_png"] == expected.thumbnail_png
+    assert row["preview_png"] == expected.preview_png
+    assert json.loads(row["spatial_metadata_json"]) == {
+        "dimensions": list(expected.dimensions),
+        "box_corners": [list(corner) for corner in expected.box_corners],
+    }
+    conn.close()
+
+
 def test_obj_survives_restart_and_matches_all_asset_views(
     tmp_path, authenticated_client_factory
 ):
@@ -58,6 +190,18 @@ def test_obj_survives_restart_and_matches_all_asset_views(
         assert model["filename"] == "workstation.obj"
         assert model["format"] == "OBJ"
         assert model["triangle_count"] > 0
+        _assert_spatial_metadata(model, (5.0, 2.85, 3.4))
+        assert len({tuple(corner) for corner in model["box_corners"]}) == 8
+
+    with db_session(db_path) as conn:
+        stored = conn.execute(
+            "SELECT spatial_metadata_json FROM asset_models WHERE asset_id = ?",
+            (ASSET,),
+        ).fetchone()
+        assert json.loads(stored["spatial_metadata_json"]) == {
+            "dimensions": model["dimensions"],
+            "box_corners": model["box_corners"],
+        }
 
     with authenticated_client_factory(create_app(db_path, seed=False)) as client:
         detail = client.get(DETAIL).json()
@@ -85,11 +229,153 @@ def test_obj_survives_restart_and_matches_all_asset_views(
         assert _png_size(client, model["preview_url"])[0] > thumb[0]
 
 
+@pytest.mark.parametrize(
+    ("filename", "source", "expected_dimensions"),
+    [
+        ("legacy.obj", QUAD, (2.0, 1.0, 0.0)),
+        ("legacy.stl", ASCII_STL, (1.0, 1.0, 0.0)),
+        ("legacy.stl", BINARY_STL, (1.0, 1.0, 0.0)),
+    ],
+    ids=["obj", "ascii-stl", "binary-stl"],
+)
+def test_startup_migrates_legacy_model_table_and_backfills_spatial_metadata_once(
+    tmp_path,
+    authenticated_client_factory,
+    monkeypatch,
+    filename,
+    source,
+    expected_dimensions,
+):
+    db_path = tmp_path / "legacy-models.db"
+    preview = build_preview(filename, source)
+    unsupported_asset = "EQ-STK-101-005"
+    unsupported_source = (SAMPLES / "camera.ply").read_bytes()
+    with db_session(db_path) as conn:
+        init_schema(conn)
+        seed_demo_data(conn)
+        conn.execute("DROP TABLE asset_models")
+        conn.execute(
+            """CREATE TABLE asset_models (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   asset_id TEXT NOT NULL UNIQUE
+                       REFERENCES room_assets(asset_id) ON DELETE CASCADE,
+                   filename TEXT NOT NULL,
+                   triangle_count INTEGER,
+                   thumbnail_png BLOB,
+                   preview_png BLOB,
+                   original BLOB NOT NULL
+               )"""
+        )
+        conn.executemany(
+            """INSERT INTO asset_models
+                   (id, asset_id, filename, triangle_count,
+                    thumbnail_png, preview_png, original)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (
+                    17,
+                    ASSET,
+                    filename,
+                    preview.triangle_count,
+                    preview.thumbnail_png,
+                    preview.preview_png,
+                    source,
+                ),
+                (
+                    18,
+                    unsupported_asset,
+                    "camera.ply",
+                    None,
+                    None,
+                    None,
+                    unsupported_source,
+                ),
+            ],
+        )
+        assert "spatial_metadata_json" not in {
+            row["name"] for row in conn.execute("PRAGMA table_info(asset_models)")
+        }
+
+    backfill_preview = Mock(wraps=build_preview)
+    monkeypatch.setattr(
+        "spatial_asset_hub.asset_models.build_preview", backfill_preview
+    )
+    with authenticated_client_factory(create_app(db_path, seed=False)) as client:
+        model = client.get(DETAIL).json()["model_preview"]
+        _assert_spatial_metadata(model, expected_dimensions)
+        assert model["box_corners"] == [list(corner) for corner in preview.box_corners]
+        assert model["triangle_count"] == preview.triangle_count
+        assert model["download_url"] == "/api/asset-models/17/download"
+        assert client.get(model["download_url"]).content == source
+        assert client.get(model["thumbnail_url"]).content == preview.thumbnail_png
+        assert client.get(model["preview_url"]).content == preview.preview_png
+        unsupported = client.get(f"/api/assets/{unsupported_asset}").json()[
+            "model_preview"
+        ]
+        assert unsupported["dimensions"] is None
+        assert unsupported["box_corners"] is None
+        assert unsupported["unit_label"] is None
+        assert client.get(unsupported["download_url"]).content == unsupported_source
+        backfill_preview.assert_called_once_with(filename, source)
+
+    with db_session(db_path) as conn:
+        stored = conn.execute(
+            "SELECT spatial_metadata_json FROM asset_models WHERE id = 17"
+        ).fetchone()
+        assert json.loads(stored["spatial_metadata_json"]) == {
+            "dimensions": model["dimensions"],
+            "box_corners": model["box_corners"],
+        }
+        assert (
+            conn.execute(
+                "SELECT spatial_metadata_json FROM asset_models WHERE id = 18"
+            ).fetchone()["spatial_metadata_json"]
+            is None
+        )
+
+    with authenticated_client_factory(create_app(db_path, seed=False)) as client:
+        assert client.get(DETAIL).json()["model_preview"] == model
+        backfill_preview.assert_called_once_with(filename, source)
+
+
+def test_asset_listing_and_detail_views_do_not_reparse_stored_models(
+    client, monkeypatch
+):
+    model = _upload(client)
+    room_id = client.get(DETAIL).json()["assigned_room_id"]
+
+    def unexpected_reparse(*_args, **_kwargs):
+        raise AssertionError("Asset views must use stored metadata, not parse models.")
+
+    for target in (
+        "spatial_asset_hub.asset_models.build_preview",
+        "spatial_asset_hub.asset_models.api.build_preview",
+        "spatial_asset_hub.asset_models.geometry._parse_model",
+    ):
+        monkeypatch.setattr(target, unexpected_reparse)
+
+    checkout = "/api/equipment-checkout/assets"
+    assert client.get(DETAIL).json()["model_preview"] == model
+    assert client.get(f"{checkout}/{ASSET}").json()["asset"]["model_preview"] == model
+    room = client.get(f"/api/rooms/{room_id}/inventory").json()
+    for rows in (
+        client.get("/api/assets").json(),
+        client.get(checkout).json(),
+        room["assets"],
+    ):
+        assert (
+            next(row for row in rows if row["asset_id"] == ASSET)["model_preview"]
+            == model
+        )
+
+
 @pytest.mark.parametrize("data", [ASCII_STL, BINARY_STL], ids=["ascii", "binary"])
 def test_stl_previews_and_preserves_source(client, data):
     model = _upload(client, "panel.stl", data)
     assert model["format"] == "STL"
     assert model["triangle_count"] == 1
+    _assert_spatial_metadata(model, (1.0, 1.0, 0.0))
+    assert build_preview("panel.stl", data).dimensions == (1.0, 1.0, 0.0)
     _png_size(client, model["preview_url"])
     assert client.get(model["download_url"]).content == data
 
@@ -116,7 +402,8 @@ def test_rejected_uploads_do_not_replace_the_existing_model(client):
 
 
 def test_unsupported_ply_replaces_preview_with_download_and_explanation(client):
-    _upload(client)
+    original = _upload(client)
+    _assert_spatial_metadata(original, (2.0, 1.0, 0.0))
     source = (SAMPLES / "camera.ply").read_bytes()
     model = _upload(client, "camera.ply", source)
     assert model["format"] == "PLY"
@@ -124,10 +411,24 @@ def test_unsupported_ply_replaces_preview_with_download_and_explanation(client):
         model["thumbnail_url"]
         is model["preview_url"]
         is model["triangle_count"]
+        is model["dimensions"]
+        is model["box_corners"]
+        is model["unit_label"]
         is None
     )
+    with db_session(client.app.state.db_path) as conn:
+        assert (
+            conn.execute(
+                "SELECT spatial_metadata_json FROM asset_models WHERE asset_id = ?",
+                (ASSET,),
+            ).fetchone()["spatial_metadata_json"]
+            is None
+        )
     assert client.get(DETAIL).json()["model_preview"] == model
     assert client.get(model["download_url"]).content == source
+    assert client.get(original["thumbnail_url"]).status_code == 404
+    assert client.get(original["preview_url"]).status_code == 404
+    assert client.get(original["download_url"]).status_code == 404
     assert "暂不支持预览" in client.get(f"/assets/{ASSET}").text
 
 

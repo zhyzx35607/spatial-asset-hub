@@ -1,0 +1,197 @@
+{
+  "verified_at": "2026-12-14T01:39:57.352945+00:00",
+  "application": "FastAPI with production-built Vue frontend",
+  "asset": "EQ-A105-001",
+  "checks": [
+    "工作站 OBJ 显示正确 XYZ 尺寸、未知物理单位提示和最长轴比例参考",
+    "包围盒初始可见，取消勾选隐藏 SVG，再勾选恢复；图像与覆盖层共用 720×540 视口",
+    "包含非均匀镜像缩放和位移的 OBJ 顶点变换正确计入尺寸"
+  ],
+  "uploads": {
+    "sample": {
+      "filename": "workstation.obj",
+      "format": "OBJ",
+      "triangle_count": 254,
+      "thumbnail_url": "/api/asset-models/1/thumbnail",
+      "preview_url": "/api/asset-models/1/preview",
+      "download_url": "/api/asset-models/1/download",
+      "dimensions": [
+        5,
+        2.85,
+        3.4
+      ],
+      "unit_label": "模型单位（文件未声明物理单位）",
+      "box_corners": [
+        [
+          319.51162357823773,
+          230.5546230494696
+        ],
+        [
+          572.5639762142516,
+          376.6530617104996
+        ],
+        [
+          319.51162357823773,
+          64
+        ],
+        [
+          572.5639762142516,
+          210.09843866103
+        ],
+        [
+          147.43602378574838,
+          329.90156133897
+        ],
+        [
+          400.48837642176227,
+          476
+        ],
+        [
+          147.43602378574838,
+          163.34693828950043
+        ],
+        [
+          400.48837642176227,
+          309.44537695053043
+        ]
+      ]
+    },
+    "baked_transform": {
+      "filename": "baked-transform.obj",
+      "format": "OBJ",
+      "triangle_count": 12,
+      "thumbnail_url": "/api/asset-models/2/thumbnail",
+      "preview_url": "/api/asset-models/2/preview",
+      "download_url": "/api/asset-models/2/download",
+      "dimensions": [
+        6,
+        1.5,
+        8
+      ],
+      "unit_label": "模型单位（文件未声明物理单位）",
+      "box_corners": [
+        [
+          401.9770576261684,
+          136.70674621926906
+        ],
+        [
+          653.8394033831789,
+          282.11814069672516
+        ],
+        [
+          401.9770576261684,
+          64
+        ],
+        [
+          653.8394033831789,
+          209.4113944774561
+        ],
+        [
+          66.16059661682101,
+          330.5886055225439
+        ],
+        [
+          318.0229423738316,
+          476
+        ],
+        [
+          66.16059661682101,
+          257.88185930327484
+        ],
+        [
+          318.0229423738316,
+          403.29325378073094
+        ]
+      ]
+    }
+  },
+  "geometry_expectations": {
+    "workstation.obj": {
+      "expected_dimensions": [
+        5.0,
+        2.85,
+        3.4
+      ],
+      "page_values": {
+        "dimensions": "包围盒尺寸：X 5 · Y 2.85 · Z 3.4",
+        "unit_note": "模型单位（文件未声明物理单位）",
+        "scale_reference": "比例参考（最长轴＝1）：X 1 · Y 0.57 · Z 0.68。仅比较轴长比例，不代表物理场景尺度。"
+      }
+    },
+    "baked-transform.obj": {
+      "base_dimensions": [
+        2.0,
+        3.0,
+        4.0
+      ],
+      "vertex_scale": [
+        3.0,
+        0.5,
+        -2.0
+      ],
+      "expected_dimensions": [
+        6.0,
+        1.5,
+        8.0
+      ],
+      "transform_kind": "scale and translation are baked into OBJ vertex coordinates; scene-node transforms are not supported",
+      "page_values": {
+        "dimensions": "包围盒尺寸：X 6 · Y 1.5 · Z 8",
+        "unit_note": "模型单位（文件未声明物理单位）",
+        "scale_reference": "比例参考（最长轴＝1）：X 0.75 · Y 0.1875 · Z 1。仅比较轴长比例，不代表物理场景尺度。"
+      }
+    }
+  },
+  "page_values": {
+    "sample": {
+      "dimensions": "包围盒尺寸：X 5 · Y 2.85 · Z 3.4",
+      "unit_note": "模型单位（文件未声明物理单位）",
+      "scale_reference": "比例参考（最长轴＝1）：X 1 · Y 0.57 · Z 0.68。仅比较轴长比例，不代表物理场景尺度。"
+    },
+    "baked_transform": {
+      "dimensions": "包围盒尺寸：X 6 · Y 1.5 · Z 8",
+      "unit_note": "模型单位（文件未声明物理单位）",
+      "scale_reference": "比例参考（最长轴＝1）：X 0.75 · Y 0.1875 · Z 1。仅比较轴长比例，不代表物理场景尺度。"
+    }
+  },
+  "bounding_box": {
+    "line_count": 12,
+    "axis_labels": [
+      "X",
+      "Y",
+      "Z"
+    ],
+    "viewport": {
+      "image": {
+        "width": 586,
+        "height": 439.5
+      },
+      "overlay": {
+        "width": 586,
+        "height": 439.5
+      },
+      "imageNatural": {
+        "width": 720,
+        "height": 540
+      },
+      "viewBox": "0 0 720 540"
+    },
+    "initially_checked": true,
+    "hidden_after_uncheck": true,
+    "visible_after_recheck": true,
+    "screenshots": [
+      "artifacts/model-dimensions/01-bounds-visible.png",
+      "artifacts/model-dimensions/02-bounds-hidden.png"
+    ]
+  },
+  "screenshots": [
+    "artifacts/model-dimensions/01-bounds-visible.png",
+    "artifacts/model-dimensions/02-bounds-hidden.png",
+    "artifacts/model-dimensions/03-baked-transform.png"
+  ],
+  "browser_errors": {
+    "console_errors": [],
+    "page_errors": [],
+    "server_errors": []
+  }
+}

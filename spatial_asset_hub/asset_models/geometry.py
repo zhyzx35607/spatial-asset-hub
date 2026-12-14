@@ -22,6 +22,8 @@ class ModelPreview:
     triangle_count: int
     thumbnail_png: bytes
     preview_png: bytes
+    dimensions: tuple[float, float, float]
+    box_corners: tuple[tuple[float, float], ...]
 
 
 class _PreviewError(ValueError):
@@ -171,28 +173,38 @@ def _normalize(vector: tuple[float, float, float]) -> tuple[float, float, float]
 def _render(
     raw_vertices: list[tuple[float, float, float]],
     raw_triangles: list[tuple[int, int, int]],
-) -> tuple[bytes, int]:
+) -> tuple[bytes, int, tuple[float, float, float], tuple[tuple[float, float], ...]]:
     if not raw_vertices or not raw_triangles:
         _fail("模型不包含可预览的三角面。")
 
-    minimum = tuple(min(point[axis] for point in raw_vertices) for axis in range(3))
-    maximum = tuple(max(point[axis] for point in raw_vertices) for axis in range(3))
-    spans = tuple(maximum[axis] - minimum[axis] for axis in range(3))
-    if not all(math.isfinite(span) for span in spans):
+    candidate_references = {index for triangle in raw_triangles for index in triangle}
+    source_minimum = tuple(
+        min(raw_vertices[index][axis] for index in candidate_references)
+        for axis in range(3)
+    )
+    source_maximum = tuple(
+        max(raw_vertices[index][axis] for index in candidate_references)
+        for axis in range(3)
+    )
+    source_spans = tuple(source_maximum[axis] - source_minimum[axis] for axis in range(3))
+    if not all(math.isfinite(span) for span in source_spans):
         _fail("模型坐标范围过大，无法生成预览。")
-    extent = max(spans)
-    if extent <= 0.0:
+    source_extent = max(source_spans)
+    if source_extent <= 0.0:
         _fail("模型没有有效的立体几何。")
-    center = tuple(minimum[axis] + spans[axis] * 0.5 for axis in range(3))
-    vertices = [
-        tuple((point[axis] - center[axis]) / extent for axis in range(3))
-        for point in raw_vertices
+    source_center = tuple(
+        source_minimum[axis] + source_spans[axis] * 0.5 for axis in range(3)
+    )
+    filter_vertices = [
+        tuple((point[axis] - source_center[axis]) / source_extent for axis in range(3))
+        if index in candidate_references
+        else (0.0, 0.0, 0.0)
+        for index, point in enumerate(raw_vertices)
     ]
-
     valid_triangles: list[tuple[int, int, int]] = []
     referenced: set[int] = set()
     for indices in raw_triangles:
-        first, second, third = (vertices[index] for index in indices)
+        first, second, third = (filter_vertices[index] for index in indices)
         edge_a = tuple(second[axis] - first[axis] for axis in range(3))
         edge_b = tuple(third[axis] - first[axis] for axis in range(3))
         normal = _cross(edge_a, edge_b)
@@ -203,6 +215,28 @@ def _render(
     if not valid_triangles:
         _fail("模型三角面均已退化，无法生成预览。")
 
+    minimum = tuple(min(raw_vertices[index][axis] for index in referenced) for axis in range(3))
+    maximum = tuple(max(raw_vertices[index][axis] for index in referenced) for axis in range(3))
+    spans = tuple(maximum[axis] - minimum[axis] for axis in range(3))
+    if not all(math.isfinite(span) for span in spans):
+        _fail("模型坐标范围过大，无法生成预览。")
+    dimensions = (spans[0], spans[1], spans[2])
+    render_extent = max(spans)
+    center = tuple(minimum[axis] + spans[axis] * 0.5 for axis in range(3))
+    vertices = [
+        tuple((point[axis] - center[axis]) / render_extent for axis in range(3))
+        if index in referenced else (0.0, 0.0, 0.0)
+        for index, point in enumerate(raw_vertices)
+    ]
+    normalized_box_corners = [
+        tuple(
+            ((maximum[axis] if index & (1 << axis) else minimum[axis]) - center[axis])
+            / render_extent
+            for axis in range(3)
+        )
+        for index in range(8)
+    ]
+
     azimuth = math.radians(45.0)
     elevation = math.radians(35.264)
     view = (
@@ -212,11 +246,15 @@ def _render(
     )
     right = (math.cos(azimuth), 0.0, -math.sin(azimuth))
     up = _cross(view, right)
-    projected = [(_dot(point, right), _dot(point, up), _dot(point, view)) for point in vertices]
-    min_x = min(projected[index][0] for index in referenced)
-    max_x = max(projected[index][0] for index in referenced)
-    min_y = min(projected[index][1] for index in referenced)
-    max_y = max(projected[index][1] for index in referenced)
+    projected = [
+        (_dot(point, right), _dot(point, up), _dot(point, view))
+        for point in vertices + normalized_box_corners
+    ]
+    projected_box = projected[-8:]
+    min_x = min(point[0] for point in projected_box)
+    max_x = max(point[0] for point in projected_box)
+    min_y = min(point[1] for point in projected_box)
+    max_y = max(point[1] for point in projected_box)
 
     width, height = PREVIEW_SIZE
     render_width, render_height = width * _SUPERSAMPLE, height * _SUPERSAMPLE
@@ -235,6 +273,10 @@ def _render(
         render_height * 0.5 - (point[1] - (min_y + max_y) * 0.5) * scale
         for point in projected
     ]
+    box_corners = tuple(
+        (screen_x[index] / _SUPERSAMPLE, screen_y[index] / _SUPERSAMPLE)
+        for index in range(len(vertices), len(projected))
+    )
 
     background = Image.new("RGB", (render_width, render_height), (246, 248, 252))
     shadow = Image.new("RGBA", background.size, (0, 0, 0, 0))
@@ -279,7 +321,7 @@ def _render(
     preview = background.resize(PREVIEW_SIZE, resampling)
     output = BytesIO()
     preview.save(output, format="PNG", optimize=True)
-    return output.getvalue(), len(valid_triangles)
+    return output.getvalue(), len(valid_triangles), dimensions, box_corners
 
 
 def build_preview(filename: str, data: bytes) -> ModelPreview:
@@ -288,7 +330,7 @@ def build_preview(filename: str, data: bytes) -> ModelPreview:
         if not isinstance(filename, str) or not isinstance(data, bytes):
             _fail("模型文件名或内容无效。")
         vertices, triangles = _parse_model(filename, data)
-        preview_png, triangle_count = _render(vertices, triangles)
+        preview_png, triangle_count, dimensions, box_corners = _render(vertices, triangles)
         preview = Image.open(BytesIO(preview_png)).convert("RGB")
         resampling = getattr(Image, "Resampling", Image).LANCZOS
         thumbnail = preview.resize(THUMBNAIL_SIZE, resampling)
@@ -298,6 +340,8 @@ def build_preview(filename: str, data: bytes) -> ModelPreview:
             triangle_count=triangle_count,
             thumbnail_png=output.getvalue(),
             preview_png=preview_png,
+            dimensions=dimensions,
+            box_corners=box_corners,
         )
     except _PreviewError:
         raise
