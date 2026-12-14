@@ -174,7 +174,7 @@ class Verification:
         image = preview.locator("img")
         image.evaluate("image => image.decode()")
         assert image.evaluate("image => image.naturalWidth > 0 && image.naturalHeight > 0")
-        thumbnail = page.request.get(urljoin(page.url, image.get_attribute("src")))
+        thumbnail = page.request.get(urljoin(base_url, uploaded["body"]["thumbnail_url"]))
         assert thumbnail.status == 200 and thumbnail.body().startswith(PNG_SIGNATURE)
         self.check("upload_and_single_model_preview", {"asset_id": asset_id, "triangles": triangle_count})
         if asset_id == MODELS[0][0]:
@@ -244,7 +244,18 @@ class Verification:
             assert texts == [name, asset_id]
             image = groups[index].find("svg:image", namespace).attrib["href"]
             assert image.startswith("data:image/png;base64,")
-            assert base64.b64decode(image.split(",", 1)[1]) == thumbnails[index]
+            embedded_thumbnail = base64.b64decode(image.split(",", 1)[1])
+            if embedded_thumbnail != thumbnails[index]:
+                self.report["sanitized_failure_details"] = {
+                    "check": "contact_sheet_thumbnail_bytes_match_uploaded_thumbnail",
+                    "asset_id": asset_id,
+                    "expected_sha256": hashlib.sha256(thumbnails[index]).hexdigest(),
+                    "actual_sha256": hashlib.sha256(embedded_thumbnail).hexdigest(),
+                    "expected_bytes": len(thumbnails[index]),
+                    "actual_bytes": len(embedded_thumbnail),
+                }
+                self.save()
+            assert embedded_thumbnail == thumbnails[index]
         offline = browser.new_context(offline=True, service_workers="block", viewport={"width": 1000, "height": 700})
         external_requests = []
         offline.on("request", lambda request: external_requests.append(True)
