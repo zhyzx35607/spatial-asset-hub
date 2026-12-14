@@ -7,6 +7,8 @@ export interface AssetModelPreview {
   preview_url: string | null
   download_url: string
   triangle_count: number | null
+  dimensions?: number[] | null
+  unit_label?: string | null
 }
 
 export interface RoomInventoryAsset {

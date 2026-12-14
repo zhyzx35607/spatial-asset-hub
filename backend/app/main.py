@@ -78,6 +78,7 @@ from spatial_asset_hub.maintenance_orders.api import register_maintenance_order_
 from spatial_asset_hub.maintenance_calendar.api import register_maintenance_calendar_routes
 from spatial_asset_hub.asset_warranty.api import register_asset_warranty_routes
 from spatial_asset_hub.asset_models.api import register_asset_model_routes
+from spatial_asset_hub.asset_models import backfill_model_spatial_metadata
 from spatial_asset_hub.asset_quick_guides.api import register_asset_quick_guide_routes
 from spatial_asset_hub.maintenance_history.api import register_maintenance_history_routes
 from spatial_asset_hub.asset_files.api import register_asset_original_file_routes
@@ -96,6 +97,7 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
     async def lifespan(_app: FastAPI):
         with db_session(resolved_db) as conn:
             init_schema(conn)
+            backfill_model_spatial_metadata(conn)
             if seed:
                 seed_demo_data(conn, sample_dir=SAMPLE_DXF_DIR)
             capture_utilization(conn)

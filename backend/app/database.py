@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS asset_models (
     triangle_count INTEGER,
     thumbnail_png BLOB,
     preview_png BLOB,
+    spatial_metadata_json TEXT,
     original BLOB NOT NULL
 );
 
@@ -465,6 +466,11 @@ def init_schema(conn: sqlite3.Connection) -> None:
     # Keep API readers available while a repair or other write transaction commits.
     conn.execute("PRAGMA journal_mode = WAL;")
     conn.executescript(SCHEMA_SQL)
+    model_columns = {
+        str(row["name"]) for row in conn.execute("PRAGMA table_info(asset_models)")
+    }
+    if "spatial_metadata_json" not in model_columns:
+        conn.execute("ALTER TABLE asset_models ADD COLUMN spatial_metadata_json TEXT")
     maintenance_schedule_columns = {
         str(row["name"])
         for row in conn.execute("PRAGMA table_info(maintenance_schedules)")

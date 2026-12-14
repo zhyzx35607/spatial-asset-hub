@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Response, UploadFile
 
-from . import model_format, model_metadata
+from . import _spatial_metadata, model_format, model_metadata
 from .geometry import build_preview
 
 MAX_MODEL_BYTES = 10 * 1024 * 1024
@@ -42,13 +42,19 @@ def register_asset_model_routes(app, get_db, auth) -> None:
         count = preview.triangle_count if preview else None
         cursor = conn.execute(
             """INSERT OR REPLACE INTO asset_models
-               (asset_id, filename, triangle_count, thumbnail_png, preview_png, original)
-               VALUES (?, ?, ?, ?, ?, ?)""",
+               (asset_id, filename, triangle_count, thumbnail_png, preview_png,
+                spatial_metadata_json, original)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
             (asset_id, filename, count, preview.thumbnail_png if preview else None,
-             preview.preview_png if preview else None, data),
+             preview.preview_png if preview else None,
+             _spatial_metadata(preview) if preview else None, data),
         )
         conn.commit()
-        return model_metadata(cursor.lastrowid, filename, count)
+        spatial_data = {
+            "dimensions": preview.dimensions,
+            "box_corners": preview.box_corners,
+        } if preview else None
+        return model_metadata(cursor.lastrowid, filename, count, spatial_data)
 
     @app.get("/api/asset-models/{model_id}/thumbnail", tags=["Assets"])
     def thumbnail(model_id: int, conn: sqlite3.Connection = Depends(get_db)) -> Response:

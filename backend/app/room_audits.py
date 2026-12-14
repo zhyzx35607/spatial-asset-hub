@@ -157,7 +157,54 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
         filename = html.escape(model["filename"])
         file_type = html.escape(model["format"])
         if model["preview_url"]:
-            content = f'<img src="{model["preview_url"]}" alt="{filename} 的三维模型预览">'
+            image = f'<img src="{model["preview_url"]}" alt="{filename} 的三维模型预览" width="720" height="540">'
+            dimensions = model["dimensions"]
+            corners = model["box_corners"]
+            if dimensions is not None and corners is not None:
+                colors = ("#b91c1c", "#15803d", "#1d4ed8")
+                edges = []
+                labels = []
+                for start in range(8):
+                    for axis in range(3):
+                        if start & (1 << axis):
+                            continue
+                        end = start | (1 << axis)
+                        color = colors[axis] if start == 0 else "#b45309"
+                        edges.append(
+                            f'<line x1="{corners[start][0]:.3f}" y1="{corners[start][1]:.3f}" '
+                            f'x2="{corners[end][0]:.3f}" y2="{corners[end][1]:.3f}" stroke="{color}" />'
+                        )
+                for axis, name in enumerate(("X", "Y", "Z")):
+                    endpoint = corners[1 << axis]
+                    label_x = (corners[0][0] + endpoint[0]) / 2
+                    label_y = (corners[0][1] + endpoint[1]) / 2 - 8
+                    labels.append(
+                        f'<text x="{label_x:.3f}" y="{label_y:.3f}" fill="{colors[axis]}">{name}</text>'
+                    )
+                values = " · ".join(
+                    f"{axis} {value:.6g}"
+                    for axis, value in zip(("X", "Y", "Z"), dimensions)
+                )
+                longest = max(dimensions)
+                ratios = " · ".join(
+                    f"{axis} {value / longest:.6g}"
+                    for axis, value in zip(("X", "Y", "Z"), dimensions)
+                )
+                content = (
+                    '<input type="checkbox" id="model-bounds-toggle" checked '
+                    'aria-controls="model-bounding-box">'
+                    '<label for="model-bounds-toggle">显示包围盒</label>'
+                    f'<div class="model-viewport">{image}'
+                    '<svg id="model-bounding-box" viewBox="0 0 720 540" '
+                    'role="img" aria-label="模型包围盒及 X、Y、Z 轴标记">'
+                    f'{"".join(edges)}{"".join(labels)}</svg></div>'
+                    f'<p id="model-dimensions">包围盒尺寸：<strong>{values}</strong></p>'
+                    f'<p id="model-unit-note">{html.escape(model["unit_label"])}</p>'
+                    f'<p id="model-scale-reference">比例参考（最长轴＝1）：{ratios}。'
+                    '仅比较轴长比例，不代表物理场景尺度。</p>'
+                )
+            else:
+                content = image
             description = f'{model["triangle_count"]:,} 个三角面'
         else:
             description = "暂不支持预览"
@@ -167,7 +214,7 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
         )
     if can_manage:
         content += f"""<form id="asset-model-form">
-<p id="model-help">OBJ、STL 可预览，其他格式仅保存原文件。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
+<p id="model-help">OBJ、STL 可预览并查看尺寸，其他格式仅保存原文件。尺寸包含已写入顶点的变换，文件未声明物理单位时使用模型单位。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
 <div class="actions"><input type="file" name="file" aria-label="选择模型文件" aria-describedby="model-help" required>
 <button type="submit">{'替换模型' if model else '导入模型'}</button></div>
 <p role="status"></p></form>"""
@@ -778,7 +825,13 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 .actions {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
 #asset-model-preview {{ padding: 16px; border: 1px solid #dbe3ee; border-radius: 10px; overflow-wrap: anywhere; }}
 #asset-model-preview h2 {{ margin: 0 0 8px; font-size: 1.15rem; }}
-#asset-model-preview img {{ display: block; width: 100%; border-radius: 8px; }}
+#asset-model-preview img {{ display: block; width: 100%; height: auto; border-radius: 8px; }}
+.model-viewport {{ position: relative; margin-top: 10px; }}
+#model-bounding-box {{ position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }}
+#model-bounding-box line {{ stroke-width: 2; vector-effect: non-scaling-stroke; }}
+#model-bounding-box text {{ font-size: 18px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: white; stroke-width: 4px; stroke-linejoin: round; }}
+#model-bounds-toggle:not(:checked) ~ .model-viewport #model-bounding-box {{ display: none; }}
+#model-unit-note, #model-scale-reference {{ color: #475569; font-size: 0.875rem; }}
 #asset-model-form .actions {{ align-items: center; justify-content: space-between; }}
 #asset-model-form input {{ max-width: 100%; }}
 #model-help {{ font-size: 0.875rem; }}
