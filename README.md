@@ -99,6 +99,35 @@ python scripts/smoke_linked_comparison_ci_recovery.py --output-dir "$TMPDIR/link
 
 恢复脚本默认使用已构建的 `frontend/dist`，自动启动并清理后端，复用已安装的 Chromium，不下载浏览器。若需指定浏览器，在运行前将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 或兼容变量 `SMOKE_CHROMIUM` 设为现有 Chromium 可执行文件的路径。可用 `--static-dir` 或 `SMOKE_STATIC_DIR` 指向其他前端构建目录；完整参数见 `python scripts/smoke_linked_comparison_ci_recovery.py --help`。依赖和前端均未变化时，可激活同一虚拟环境后直接重跑烟测。
 
+### 联动模型对比 CI 失败复盘
+
+2026 年 12 月 14 日核对了两次失败运行及其提交 SHA：[#114 `b5c8681`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49347251155) 的浏览器烟测错误地拿详情页预览与联系表 PNG 比较；它们不是同一数据源。修复后测试从上传响应的 `thumbnail_url` 读取预期缩略图，并保留联系表内嵌 PNG 字节相等、原文件下载字节相等和联系表离线打开断言。随后 [#115 `42fe790`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49358668684) 的浏览器步骤尚未进入测试，就因 `playwright install --with-deps chromium` 在 apt 系统包下载阶段耗尽 6 分钟 job 限时而取消；现改为只安装 Chromium 浏览器，不在该 job 更新系统包。没有删除 CI job、测试、失败阻断或 Pages 对四个检查的依赖。完整日志链接、各 job 结果和 SHA 见[验证记录](docs/linked-model-comparison-validation.md)。
+
+从仓库根目录按 `.github/workflows/ci.yml` 复现全部 CI 命令（需 Python、Node/npm 和 Playwright 支持的 Chromium 环境）：
+
+```bash
+pip install -r backend/requirements.txt
+(cd backend && pytest -v)
+python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
+pip install -r examples/asset_labels/requirements-smoke.txt
+python scripts/smoke-asset-labels.py
+(cd backend && ruff check --select E9,F63,F7,F82 app tests benchmarks)
+(cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json)
+(cd frontend && npm ci)
+(cd frontend && npm run test)
+(cd frontend && npm run build)
+(cd spatial_backend/triangle_bvh && python -m compileall -q bvh_core)
+(cd spatial_backend/triangle_bvh && python -m unittest discover -s tests -v)
+(cd spatial_backend/triangle_bvh && python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000)
+pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
+(cd frontend && npm ci)
+(cd frontend && env -u GITHUB_ACTIONS npm run build)
+SMOKE_SKIP_BUILD=1 TMPDIR="${RUNNER_TEMP:-/tmp}" scripts/smoke_linked_model_comparison.sh "${RUNNER_TEMP:-/tmp}/linked-model-comparison"
+```
+
+本次本地按上述工作流命令实跑：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；联动浏览器烟测报告为 `passed`（15/15），其中包含缩略图字节相等、原文件下载字节相等、离线联系表、零外部请求、零浏览器错误及证据脱敏。此为本地结果，不代表最终推送 SHA 的 GitHub Actions 检查成功；远端验收状态以[该 SHA 的 Actions 结果](docs/linked-model-comparison-validation.md)为准。
+
 ### 生成模型联系表
 
 在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面的 A105 人工操作示例用同一份仓库内的虚构 OBJ 样例准备两台设备，仅验证批量生成，不用于外观或尺寸对照，也不需要真实资产资料。

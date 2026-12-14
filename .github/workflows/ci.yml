@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'ai/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -120,7 +120,7 @@ jobs:
       - name: Install browser smoke dependencies
         run: pip install -r backend/requirements.txt playwright
       - name: Install Chromium
-        run: python -m playwright install --with-deps chromium
+        run: python -m playwright install chromium
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
