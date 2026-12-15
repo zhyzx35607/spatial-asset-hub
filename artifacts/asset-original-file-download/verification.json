@@ -1,53 +1,54 @@
 {
-  "verified_at": "2026-12-13T18:45:04.398569+00:00",
-  "application": "FastAPI with production-built Vue frontend",
-  "room_code": "STK-101",
-  "checks": [
-    "真实浏览器打开脱敏示例 STK-101 房间设备清单，并确认五项资产",
-    "空选择时界面禁用下载，真实 API 返回 HTTP 400",
-    "通过资产清单上传 OBJ、STL、glTF 脱敏原文件，并为两项资产上传同名 OBJ",
-    "勾选五项资产后由界面触发 ZIP 下载，并提示未上传原文件的资产编号",
-    "解压核对 OBJ/STL/glTF 文件名、格式及原始字节，确认不是 PNG 缩略图",
-    "导出说明 CSV 列出缺失资产，两个同名 OBJ 均保留且文件名不冲突"
-  ],
-  "batch_download_api": {
-    "method": "POST",
-    "status": 200,
-    "exported_count": 4,
-    "missing_asset_ids": "EQ-STK-101-005"
-  },
-  "exported_files": [
-    {
-      "asset_id": "EQ-STK-101-001",
-      "archive_name": "0001-EQ-STK-101-001-sample-triangle.obj",
-      "format": "obj",
-      "bytes": 49,
-      "matches_source_bytes": true,
-      "not_preview_thumbnail": true
+  "status": "withdrawn_not_accepted",
+  "mission_id": "auto-20261215-spatial-selected-asset-bundle",
+  "feature_commit": "cec1722417a0cf8a3403ab2081185f9d3b63e8d8",
+  "feature_commit_time": "2026-12-15T10:24:15Z",
+  "withdrawal_commit": "75da68e",
+  "gate_audit_time": "2026-12-15T10:56:47Z",
+  "preconditions": {
+    "p0_full_suite": {
+      "status": "not_proven_before_feature_commit",
+      "required_checks": [
+        "unittest",
+        "pytest",
+        "ruff",
+        "API contract checks",
+        "generated documentation check"
+      ],
+      "evidence": "未找到可将上述完整检查、成功结果、执行时间和提交 SHA 对应起来的实施前证据。"
     },
-    {
-      "asset_id": "EQ-STK-101-002",
-      "archive_name": "0002-EQ-STK-101-002-sample-triangle.obj",
-      "format": "obj",
-      "bytes": 49,
-      "matches_source_bytes": true,
-      "not_preview_thumbnail": true
-    },
-    {
-      "asset_id": "EQ-STK-101-003",
-      "archive_name": "0003-EQ-STK-101-003-sample-triangle.stl",
-      "format": "stl",
-      "bytes": 161,
-      "matches_source_bytes": true,
-      "not_preview_thumbnail": true
-    },
-    {
-      "asset_id": "EQ-STK-101-004",
-      "archive_name": "0004-EQ-STK-101-004-sample-triangle.gltf",
-      "format": "gltf",
-      "bytes": 1042,
-      "matches_source_bytes": true,
-      "not_preview_thumbnail": true
+    "workbuddy_model_catalog_switch_failover_redaction": {
+      "status": "not_passed_or_not_proven",
+      "backlog_mission_id": "craft-xiaoxi-workbuddy-provider",
+      "backlog_status": "running",
+      "started_at": "2026-12-15T10:38:32Z",
+      "acceptance": null,
+      "verification_result": null,
+      "passed_at": null,
+      "required_scenarios": [
+        "动态模型目录",
+        "模型切换",
+        "429 降级",
+        "超时降级",
+        "脱敏回放"
+      ],
+      "evidence": "状态文件未提供通过记录；任务开始时间晚于空间素材功能提交时间。"
     }
-  ]
+  },
+  "feature_acceptance": {
+    "status": "not_verified",
+    "real_page_selection_and_download_log": null,
+    "pre_download_screenshot": null,
+    "selected_only_archive_check": null,
+    "chinese_manifest_check": null,
+    "same_name_collision_check": null,
+    "missing_asset_error_check": null,
+    "note": "cec1722 新增的冒烟脚本使用 API，不构成真实页面选择与下载证据；没有对应截图。"
+  },
+  "historical_evidence": {
+    "verified_at": "2026-12-13T18:45:04.398569+00:00",
+    "applies_to_feature_commit": false,
+    "note": "历史记录对应更早版本，不能证明 cec1722 的 CI、门槛或真实页面验收。"
+  },
+  "reopen_condition": "只有在 P0 全套及 WorkBuddy 所有指定回放均有可核验的通过结果、时间和提交对应关系后，方可重新实施并提交新的功能验收证据。"
 }
