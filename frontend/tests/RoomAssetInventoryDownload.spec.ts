@@ -94,6 +94,10 @@ describe('房间设备原文件下载与上传', () => {
     expect(spatialApi.downloadAssetOriginalFilesBatch).toHaveBeenCalledTimes(1)
     expect(spatialApi.downloadAssetOriginalFilesBatch).toHaveBeenCalledWith(['EQ-102'])
     expect(wrapper.get('[role="status"]').text()).toContain('批量下载完成，共导出 1 个文件')
+    expect(wrapper.get('[role="status"]').text()).toContain(
+      '导出说明.csv 列出资产编号、资产名称、标签、来源房间、详情链接、归档文件名和导出状态',
+    )
+    expect(wrapper.get('button.download-link').text()).toBe('下载原文件')
     wrapper.unmount()
   })
 

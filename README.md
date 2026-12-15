@@ -10,7 +10,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
 - 在资产详情查看和管理资产标签，并在房间设备清单按标签筛选；标签保存在 SQLite 中，应用重启后仍会保留。
 - 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表。
-- 在资产清单逐项上传或替换原文件，并勾选多项资产打包下载；支持任意扩展名，批量导出会列出缺失文件并自动区分重名文件。
+- 在资产清单逐项上传或替换原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
 - 在“资产借还与到期”看板通过“登记借还”打开资产详情，并登记借出和归还：记录借用人、联系方式或备注、借出时间、预计归还日期，以及归还说明。
 - 资产列表显示当前借用人和应还日期，支持“可借用”“借出中”“已逾期”筛选；空间筛选仍然可以叠加使用。
 - 预计归还日期可以在借期间修改，用于登记延期；归还后当前状态恢复为可借用，完整借还历史按时间倒序保留。
@@ -189,27 +189,44 @@ python scripts/smoke_asset_model_preview_ui.py
 
 也可从资产详情页打开单台设备的标签打印窗口。版式支持 A4、Letter 和单张标签，单张默认尺寸为 50 × 30 毫米。“标签尺寸”提供 40 × 20、50 × 30、70 × 40 毫米预设，也可自定义宽高。资产名称和编号可按需显示。
 
-## 上传与批量下载资产原文件
+## 上传、单项下载与批量素材归档
 
-1. 登录 `admin` 或 `manager` 账号，打开资产清单。在对应设备行点击“上传/替换”，选择该设备的原文件；再次上传会替换该设备已保存的文件。后端不按扩展名限制上传，按原始字节保存文件。
-2. 勾选一项或多项设备，点击“下载所选原文件”获取 ZIP。请至少勾选一项；没有选择时按钮不可用，空选择请求也会被拒绝。
-3. ZIP 中的 `导出说明.csv` 会逐项说明导出结果，并列出资产不存在或尚未上传原文件的项目。多个原文件同名时，导出会在文件名前加序号和资产编号，避免重名覆盖。
+在首页打开“房间设备清单”，按需选择房间、设备状态或标签，使用设备行内的原文件操作：
+
+1. `admin` 或 `manager` 可点击“上传/替换”选择设备原文件；再次上传会替换该设备已保存的文件。单个文件上限为 50 MiB，不限制扩展名，应用按原始字节保存。
+2. 已登录的 `admin`、`manager`、`requester` 和 `auditor` 可点击“下载原文件”直接下载单台设备文件。没有原文件时会提示无法下载。
+3. 勾选要归档的设备，再点“下载所选原文件”获取 `asset-original-files.zip`。表头复选框“选择当前可见设备”可快速选择当前显示的设备；行级复选框用于逐项调整。请至少选择一项；空选择时按钮不可用，接口也会拒绝空请求。批量接口最多接收 1000 个资产编号。
+
+归档 ZIP 内含有原始文件的资产文件及 `导出说明.csv`。文件内容保持上传时的原始字节；文件名采用 `序号-资产编号-原文件名`（例如 `0001-EQ-STK-101-001-inspection.obj`），同名原文件也不会互相覆盖。CSV 使用 UTF-8 编码并包含每个请求资产的一行，列如下：
+
+| CSV 列 | 内容 |
+| --- | --- |
+| `资产编号` | 请求归档的资产编号。 |
+| `资产名称` | 当前资产名称；资产不存在时留空。 |
+| `标签` | 当前资产标签，以顿号分隔；无标签时留空。 |
+| `来源/房间` | 当前房间编码和名称，格式为“编码 · 名称”；未分配房间时为“未分配”。 |
+| `详情链接` | 应用内相对链接 `/assets/{资产编号}`，资产编号经过 URL 编码。 |
+| `归档文件名` | 已写入 ZIP 的文件名；未导出时留空。 |
+| `导出状态` | `已导出`、`尚未上传原文件` 或 `资产不存在`。 |
+
+因此，可根据 `导出状态` 找出缺失文件；“尚未上传原文件”和“资产不存在”的项目也会保留在 CSV 中。批量下载完成后，页面会显示已导出数量和未导出的资产编号。筛选或切换房间后，已勾选但暂时隐藏的设备仍会包含在批量下载中。
+
+对应的登录后 HTTP 接口为：`PUT /api/assets/{asset_id}/original-file`（multipart 字段 `file`，仅 `admin`、`manager` 可上传或替换）、`GET /api/assets/{asset_id}/original-file`（下载单项文件），以及 `POST /api/assets/original-files/batch-download`（JSON 请求体 `{"asset_ids":["EQ-STK-101-001"]}`，返回 ZIP）。批量响应的 `X-Exported-Count` 和 `X-Missing-Asset-Ids` 标头分别提供导出数量和未导出的资产编号；空选择会返回 HTTP 400。
 
 `examples/asset_download/` 提供三个不含真实资产信息的最小几何示例，可用于演示上传和下载：`sample-triangle.obj`、ASCII 格式的 `sample-triangle.stl`，以及 glTF 2.0 JSON 格式的 `sample-triangle.gltf`。这些示例展示常见格式，不构成扩展名限制。
 
-可用真实浏览器复现批量下载验收。脚本会启动临时数据库上的 FastAPI 和已构建的 Vue 前端，通过“房间设备清单”上传脱敏样例、勾选资产并下载 ZIP，核对解压后的原始字节、格式、同名文件区分和未上传提示，同时检查空选择会被拒绝。运行结果写入 `$TMPDIR/asset-original-file-download/verification.json`：
+可运行 HTTP 冒烟脚本验收上传、单项下载和批量归档。脚本会启动使用临时数据库的 FastAPI，通过接口上传脱敏样例并下载 ZIP，核对原始字节、格式、同名文件区分、`导出说明.csv` 七列内容及缺失状态，同时检查空选择会被拒绝。脚本默认将验证报告打印到标准输出；使用 `--output` 可另存 JSON 报告：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-mkdir -p "$TMPDIR/venv/asset-original-download"
-python3 -m venv "$TMPDIR/venv/asset-original-download"
-source "$TMPDIR/venv/asset-original-download/bin/activate"
-python -m pip install -r backend/requirements.txt playwright
-(cd frontend && npm ci && npm run build)
-python scripts/smoke_asset_original_file_download_ui.py --output "$TMPDIR/asset-original-file-download/verification.json"
+mkdir -p "$TMPDIR/venv/asset-bundle-download"
+python3 -m venv "$TMPDIR/venv/asset-bundle-download"
+source "$TMPDIR/venv/asset-bundle-download/bin/activate"
+python -m pip install -r backend/requirements.txt
+python scripts/smoke_asset_bundle_download.py --output "$TMPDIR/asset-bundle-download/verification.json"
 ```
 
-复用已安装的 Playwright Chromium；若缓存不在默认位置，可设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。
+该脚本不需要构建前端或安装浏览器；其 JSON 报告会写入 `$TMPDIR/asset-bundle-download/verification.json`。
 
 ## 借出、延期与归还
 
