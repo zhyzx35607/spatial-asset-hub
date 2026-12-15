@@ -104,10 +104,10 @@ python scripts/smoke_linked_comparison_ci_recovery.py --output-dir "$TMPDIR/link
 
 2026 年 12 月 14 日核对了两次失败运行及其提交 SHA：[#114 `b5c8681`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49347251155) 的浏览器烟测错误地拿详情页预览与联系表 PNG 比较；它们不是同一数据源。修复后测试从上传响应的 `thumbnail_url` 读取预期缩略图，并保留联系表内嵌 PNG 字节相等、原文件下载字节相等和联系表离线打开断言。随后 [#115 `42fe790`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49358668684) 的浏览器步骤尚未进入测试，就因 `playwright install --with-deps chromium` 在 apt 系统包下载阶段耗尽 6 分钟 job 限时而取消；现改为只安装 Chromium 浏览器，不在该 job 更新系统包。没有删除 CI job、测试、失败阻断或 Pages 对四个检查的依赖。完整日志链接、各 job 结果和 SHA 见[验证记录](docs/linked-model-comparison-validation.md)。
 
-从仓库根目录按 `.github/workflows/ci.yml` 复现全部 CI 命令（需 Python、Node/npm 和 Playwright 支持的 Chromium 环境）：
+从仓库根目录按 `.github/workflows/ci.yml` 复现当前分支适用的四个 CI job（需 Python、Node/npm 和 Playwright 支持的 Chromium 环境；Pages 部署仅在 `main` 推送且启用 `ENABLE_GITHUB_PAGES` 时适用）：
 
 ```bash
-pip install -r backend/requirements.txt
+(cd backend && pip install -r requirements.txt)
 (cd backend && pytest -v)
 python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
 pip install -r examples/asset_labels/requirements-smoke.txt
@@ -116,7 +116,7 @@ python scripts/smoke-asset-labels.py
 (cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json)
 (cd frontend && npm ci)
 (cd frontend && npm run test)
-(cd frontend && npm run build)
+(cd frontend && GITHUB_ACTIONS=true npm run build)
 (cd spatial_backend/triangle_bvh && python -m compileall -q bvh_core)
 (cd spatial_backend/triangle_bvh && python -m unittest discover -s tests -v)
 (cd spatial_backend/triangle_bvh && python -m bvh_core verify --seed 55 --triangles 20000 --queries 2000)
@@ -125,9 +125,10 @@ python -m playwright install chromium
 (cd frontend && npm ci)
 (cd frontend && env -u GITHUB_ACTIONS npm run build)
 SMOKE_SKIP_BUILD=1 TMPDIR="${RUNNER_TEMP:-/tmp}" scripts/smoke_linked_model_comparison.sh "${RUNNER_TEMP:-/tmp}/linked-model-comparison"
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_contact_sheet.py
 ```
 
-本次本地按上述工作流命令实跑：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；联动浏览器烟测报告为 `passed`（15/15），其中包含缩略图字节相等、原文件下载字节相等、离线联系表、零外部请求、零浏览器错误及证据脱敏。此为本地结果，不代表最终推送 SHA 的 GitHub Actions 检查成功；远端验收状态以[该 SHA 的 Actions 结果](docs/linked-model-comparison-validation.md)为准。
+此前联动恢复验证实跑：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；联动浏览器烟测报告为 `passed`（15/15），其中包含缩略图字节相等、原文件下载字节相等、离线联系表、零外部请求、零浏览器错误及证据脱敏。此为此前的本地结果，不代表最终推送 SHA 的 GitHub Actions 检查成功；远端验收状态以[该 SHA 的 Actions 结果](docs/linked-model-comparison-validation.md)为准。
 
 ### 生成模型联系表
 
@@ -155,6 +156,55 @@ python scripts/smoke_asset_contact_sheet.py
 ```
 
 已安装 Playwright Chromium 时可跳过浏览器安装；若缓存不在默认位置，先设置 `PLAYWRIGHT_BROWSERS_PATH`。依赖和前端代码未变时，再次运行只需最后一条 Python 命令，不需要配置 `SMOKE_PLAYWRIGHT_MODULE` 或单独安装 Node 版 Playwright。界面下载格式仍为 SVG。
+
+脚本使用 STK-101 的五台演示设备，通过真实详情页表单上传以下仓库素材，不使用模拟 API 或替代图片：
+
+| 资产入口 | 真实上传的脱敏样例 | 联系表预期 |
+| --- | --- | --- |
+| `/assets/EQ-STK-101-001`（研发工作站） | [workstation.obj](backend/sample_data/models/workstation.obj)，6523 字节 | 真实 PNG 缩略图、预览及详情链接 |
+| `/assets/EQ-STK-101-002`（热成像巡检仪） | [camera.ply](backend/sample_data/models/camera.ply)，1523 字节，原样上传、不转换 OBJ | “模型格式 PLY 暂不支持预览。”及详情链接 |
+| `/assets/EQ-STK-101-003`、`/assets/EQ-STK-101-004`、`/assets/EQ-STK-101-005` | 不上传模型 | “尚未上传模型文件，无法生成预览。”及各自详情链接 |
+
+这些文件是真正进入应用上传流程的虚构几何样例，并非真实资产资料。脚本自动启动临时 SQLite 数据库与仅监听本机的应用，生成随机登录凭据和会话密钥，退出时清理数据库、日志和下载文件。它实际打开全部五个详情新窗口并核对资产编号，解码预览 PNG，下载并离线打开五卡 SVG，检查中文文本可见、内嵌图片与源缩略图字节相等、零外部请求，并逐字节核对原文件上传/下载。
+
+2026 年 12 月 15 日本地执行 `python scripts/smoke_asset_contact_sheet.py` 退出码为 0，成功标准输出如下（仅摘录验收字段，省略时间、资产清单及原文件校验字段）：
+
+```json
+{
+  "status": "passed",
+  "checks": [
+    "real_form_obj_and_unsupported_ply_uploads",
+    "bulk_select_and_deselect_all_five_visible_assets_including_fallbacks",
+    "obj_thumbnail_metadata_and_ply_or_missing_model_placeholders",
+    "model_preview_link_opens_valid_png",
+    "all_five_contact_sheet_detail_links_open_matching_assets",
+    "svg_contains_all_cards_embedded_png_and_four_placeholders",
+    "svg_renders_offline_with_visible_text_and_zero_external_requests",
+    "original_file_upload_and_download_match_source_bytes",
+    "zero_console_page_and_server_errors"
+  ],
+  "thumbnail": {
+    "width": 200,
+    "height": 150,
+    "bytes": 8807
+  },
+  "svg": {
+    "cards": 5,
+    "embedded_pngs": 1,
+    "placeholders": 4,
+    "offline_external_requests": 0
+  },
+  "browser_errors": {
+    "console_errors": [],
+    "page_errors": [],
+    "server_errors": []
+  }
+}
+```
+
+本轮按工作流原样执行四个适用 job 的全部 19 条 `run` 命令，退出码均为 0：后端 197 项、标签测试 9 项、前端 109 项、BVH 6 项通过，PDF/二维码烟测、DXF 基准、BVH 查询、两种前端构建、联动模型及联系表浏览器烟测均成功。此为本地验证，不宣称远端 Actions 或条件不适用的 Pages 部署通过。
+
+检查完整性以任务前提交 `fe36c56` 为基线：工作流仅增加联系表烟测四行，保留 `main`/`ai/**` 推送触发、既有命令、超时、失败阻断及 Pages 依赖；联动对比测试仅将刷新按钮定位改为稳定的 `data-testid`，行为断言未变；原有 SVG 下载和失败阻断断言区块逐字节保留，旧的统一占位提示断言改为三个更精确的中文提示断言，并新增全选、筛选、详情和预览链接检查。其余测试及既有联系表、联动浏览器烟测脚本均未修改。原任务完整差异可用 `git diff --binary fe36c56 e38ef40` 查看；含本轮审查补证的完整差异使用 `git diff --binary fe36c56 HEAD`。
 
 原有的单设备模型预览冒烟测试仍可在同一虚拟环境中单独运行：
 
