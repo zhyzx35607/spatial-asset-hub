@@ -332,7 +332,7 @@ async function downloadSelectedOriginalFiles() {
     const missingMessage = result.missingAssetIds.length
       ? `未导出的资产编号：${result.missingAssetIds.join('、')}。`
       : '未发现未导出的资产。'
-    fileOperationMessage.value = `批量下载完成，共导出 ${result.exportedCount} 个文件。ZIP 内的导出说明.csv 列出资产编号、资产名称、标签、来源房间、详情链接、归档文件名和导出状态，并记录同名文件重命名及缺失资产。${missingMessage}`
+    fileOperationMessage.value = `批量下载完成，共导出 ${result.exportedCount} 个文件。ZIP 内含同名文件重命名说明和缺失资产清单（导出说明.csv）。${missingMessage}`
   } catch (err) {
     fileOperationError.value = (err as Error).message || '无法批量下载所选资产的原文件。'
   } finally {

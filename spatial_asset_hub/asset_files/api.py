@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 import re
 import sqlite3
 import unicodedata
@@ -79,11 +78,8 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
         requested_ids = list(dict.fromkeys(_safe_asset_id(asset_id) for asset_id in request.asset_ids))
         placeholders = ",".join("?" for _ in requested_ids)
         rows = conn.execute(
-            f"""SELECT a.asset_id, a.name, a.tags,
-                       r.room_code, r.room_name,
-                       f.file_name, f.content_type, f.file_data
+            f"""SELECT a.asset_id, f.file_name, f.content_type, f.file_data
                 FROM room_assets AS a
-                LEFT JOIN rooms AS r ON r.id = a.assigned_room_id
                 LEFT JOIN asset_original_files AS f ON f.asset_id = a.asset_id
                 WHERE a.asset_id IN ({placeholders})""",
             requested_ids,
@@ -104,17 +100,7 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
         with ZipFile(archive_buffer, "w", compression=ZIP_DEFLATED) as archive:
             report_buffer = io.StringIO(newline="")
             report = csv.writer(report_buffer)
-            report.writerow(
-                [
-                    "资产编号",
-                    "资产名称",
-                    "标签",
-                    "来源/房间",
-                    "详情链接",
-                    "归档文件名",
-                    "导出状态",
-                ]
-            )
+            report.writerow(["资产编号", "导出结果"])
             exported_names: dict[str, str] = {}
             for index, (asset_id, row) in enumerate(exported, start=1):
                 filename = _safe_filename(str(row["file_name"]))
@@ -122,50 +108,13 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
                 exported_names[asset_id] = archive_name
                 archive.writestr(archive_name, bytes(row["file_data"]))
             for asset_id in requested_ids:
-                row = records.get(asset_id)
                 if asset_id in exported_names:
-                    status = "已导出"
+                    result = f"已导出：{exported_names[asset_id]}"
                 elif asset_id not in records:
-                    status = "资产不存在"
+                    result = "资产不存在"
                 else:
-                    status = "尚未上传原文件"
-
-                if row is None:
-                    name = ""
-                    tags = ""
-                    source_room = ""
-                else:
-                    name = str(row["name"] or "")
-                    try:
-                        parsed_tags = json.loads(str(row["tags"] or "[]"))
-                    except (TypeError, ValueError):
-                        parsed_tags = []
-                    if isinstance(parsed_tags, str):
-                        parsed_tags = [parsed_tags]
-                    if not isinstance(parsed_tags, list):
-                        parsed_tags = []
-                    tags = "、".join(
-                        tag.strip()
-                        for tag in parsed_tags
-                        if isinstance(tag, str) and tag.strip()
-                    )
-                    source_room = (
-                        f"{row['room_code']} · {row['room_name']}"
-                        if row["room_code"] and row["room_name"]
-                        else str(row["room_code"] or row["room_name"] or "未分配")
-                    )
-
-                report.writerow(
-                    [
-                        asset_id,
-                        name,
-                        tags,
-                        source_room,
-                        f"/assets/{quote(asset_id, safe='')}",
-                        exported_names.get(asset_id, ""),
-                        status,
-                    ]
-                )
+                    result = "尚未上传原文件"
+                report.writerow([asset_id, result])
             archive.writestr("导出说明.csv", "\ufeff" + report_buffer.getvalue())
 
         headers = {

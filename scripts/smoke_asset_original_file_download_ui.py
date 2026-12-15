@@ -84,8 +84,7 @@ def verify(output_path: Path) -> dict:
         raise RuntimeError(f"缺少脱敏示例文件：{', '.join(missing_samples)}")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-    temp_parent.mkdir(parents=True, exist_ok=True)
+    (ROOT / ".tmp").mkdir(exist_ok=True)
     password = secrets.token_urlsafe(32)
     users = {"original-file-smoke-admin": {"password": password, "role": "admin"}}
     with socket.socket() as listener:
@@ -95,9 +94,7 @@ def verify(output_path: Path) -> dict:
     checks: list[str] = []
     batch_responses: list[dict[str, str | int]] = []
     exported_files: list[dict[str, str | int | bool]] = []
-    with tempfile.TemporaryDirectory(
-        prefix="asset-original-download-", dir=temp_parent
-    ) as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="asset-original-download-", dir=ROOT / ".tmp") as temp_dir:
         work_dir = Path(temp_dir)
         env = {
             **os.environ,
@@ -261,30 +258,12 @@ def verify(output_path: Path) -> dict:
                             raise AssertionError("未能验证两个同名 OBJ 原文件均被保留。")
 
                         report_rows = list(
-                            csv.DictReader(
-                                io.StringIO(
-                                    archive.read("导出说明.csv").decode("utf-8-sig")
-                                )
-                            )
+                            csv.reader(io.StringIO(archive.read("导出说明.csv").decode("utf-8-sig")))
                         )
-                        expected_columns = [
-                            "资产编号",
-                            "资产名称",
-                            "标签",
-                            "来源/房间",
-                            "详情链接",
-                            "归档文件名",
-                            "导出状态",
-                        ]
-                        if not report_rows or list(report_rows[0]) != expected_columns:
-                            raise AssertionError("导出说明 CSV 列不符合当前清单契约。")
-                        report = {row["资产编号"]: row for row in report_rows}
-                        if report.get(ASSET_IDS[4], {}).get("导出状态") != "尚未上传原文件":
+                        report = {row[0]: row[1] for row in report_rows[1:]}
+                        if report.get(ASSET_IDS[4]) != "尚未上传原文件":
                             raise AssertionError("导出说明 CSV 未列出缺失原文件。")
-                        if any(
-                            report.get(asset_id, {}).get("导出状态") != "已导出"
-                            for asset_id in expected
-                        ):
+                        if any(not report.get(asset_id, "").startswith("已导出：") for asset_id in expected):
                             raise AssertionError("导出说明 CSV 未列出所有已导出原文件。")
 
                     checks.append("解压核对 OBJ/STL/glTF 文件名、格式及原始字节，确认不是 PNG 缩略图")
@@ -309,13 +288,13 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=ROOT / "artifacts/asset-original-file-download/verification.json",
+    )
     args = parser.parse_args()
-    output_path = args.output
-    if output_path is None:
-        temp_parent = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
-        output_path = temp_parent / "asset-original-file-download" / "verification.json"
-    result = verify(output_path)
+    result = verify(args.output)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
