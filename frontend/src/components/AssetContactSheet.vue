@@ -25,6 +25,13 @@ function markThumbnailFailed(assetId: string) {
   failedAssetIds.value = new Set([...failedAssetIds.value, assetId])
 }
 
+function thumbnailMessage(asset: RoomInventoryAsset) {
+  if (!asset.model_preview) return '尚未上传模型文件，无法生成预览。'
+  if (isThumbnailFailed(asset.asset_id)) return '预览图加载失败，请前往资产详情查看模型文件。'
+  if (!asset.model_preview.thumbnail_url) return `模型格式 ${asset.model_preview.format} 暂不支持预览。`
+  return ''
+}
+
 function escapeXml(value: string) {
   return value.replace(/[<>&'\"]/g, (character) => {
     const entities: Record<string, string> = {
@@ -162,10 +169,17 @@ async function downloadContactSheet() {
             loading="lazy"
             @error="markThumbnailFailed(asset.asset_id)"
           >
-          <span v-else class="thumbnail-placeholder">暂无预览图</span>
+          <span v-else class="thumbnail-placeholder">{{ thumbnailMessage(asset) }}</span>
         </div>
         <strong>{{ asset.name }}</strong>
         <span class="asset-id">{{ asset.asset_id }}</span>
+        <div v-if="asset.model_preview" class="model-metadata">
+          <span class="model-filename" :title="asset.model_preview.filename">{{ asset.model_preview.filename }}</span>
+          <span>{{ asset.model_preview.format }}</span>
+          <span v-if="asset.model_preview.triangle_count !== null">三角形 {{ asset.model_preview.triangle_count.toLocaleString() }}</span>
+        </div>
+        <a v-if="asset.model_preview?.preview_url" class="model-preview-link" :href="`${API_BASE}${asset.model_preview.preview_url}`" target="_blank" rel="noopener">打开模型预览</a>
+        <a class="asset-detail-link" :href="asset.asset_url" target="_blank" rel="noopener">查看资产详情</a>
       </article>
     </div>
     <p v-else class="contact-sheet-empty">尚未选择设备。使用清单中的“联系表”勾选框添加设备。</p>
@@ -183,9 +197,13 @@ async function downloadContactSheet() {
 .contact-sheet-card { display: grid; gap: 5px; min-width: 0; padding: 9px; border: 1px solid #e1e9e4; border-radius: 9px; background: #fff; }
 .thumbnail-frame { display: grid; place-items: center; height: 116px; overflow: hidden; border-radius: 6px; background: #f4f7f5; }
 .thumbnail-frame img { width: 100%; height: 100%; object-fit: contain; }
-.thumbnail-placeholder { color: #829088; font-size: 11px; }
+.thumbnail-placeholder { padding: 0 8px; color: #829088; font-size: 11px; text-align: center; }
 .contact-sheet-card strong { overflow-wrap: anywhere; color: #30483b; font-size: 12px; }
 .asset-id { overflow: hidden; color: #71827a; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.model-metadata { display: grid; gap: 2px; min-width: 0; color: #60736b; font-size: 10px; }
+.model-filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-detail-link, .model-preview-link { width: fit-content; color: #317257; font-size: 11px; text-decoration: none; }
+.asset-detail-link:hover, .model-preview-link:hover { text-decoration: underline; }
 .contact-sheet-empty { margin: 0; padding: 14px; border: 1px dashed #dce6e0; border-radius: 8px; color: #74847d; text-align: center; font-size: 12px; }
 .download-error { margin: 0; color: #a84238; font-size: 12px; }
 @media (max-width: 600px) { .contact-sheet-heading { align-items: stretch; flex-direction: column; } .download-button { width: 100%; } }

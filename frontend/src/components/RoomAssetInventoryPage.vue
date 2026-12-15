@@ -85,6 +85,9 @@ const selectedAssets = computed(() =>
 const selectedContactSheetAssets = computed(() =>
   visibleAssets.value.filter((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
 )
+const allVisibleContactSheetAssetsSelected = computed(() =>
+  Boolean(visibleAssets.value.length && visibleAssets.value.every((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id))),
+)
 const allComparableAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) =>
     Boolean(asset.model_preview && isSupportedModelFilename(asset.model_preview.filename)),
@@ -243,6 +246,13 @@ function toggleContactSheetAsset(assetId: string, checked: boolean) {
   selectedContactSheetAssetIds.value = checked
     ? [...new Set([...selectedContactSheetAssetIds.value, assetId])]
     : selectedContactSheetAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleVisibleContactSheetAssets() {
+  const visibleIds = visibleAssets.value.map((asset) => asset.asset_id)
+  selectedContactSheetAssetIds.value = allVisibleContactSheetAssetsSelected.value
+    ? selectedContactSheetAssetIds.value.filter((id) => !visibleIds.includes(id))
+    : [...new Set([...selectedContactSheetAssetIds.value, ...visibleIds])]
 }
 
 function toggleComparisonAsset(assetId: string, checked: boolean) {
@@ -446,6 +456,13 @@ async function confirmMove() {
         </button>
         <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
         <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
+        <div class="contact-sheet-selection-actions" role="group" aria-label="联系表选择">
+          <span class="selection-count">联系表 {{ selectedContactSheetAssets.length }} / {{ visibleAssets.length }} 台可见设备</span>
+          <button data-testid="select-visible-contact-sheet-assets" type="button" class="refresh-button" :disabled="!visibleAssets.length" @click="toggleVisibleContactSheetAssets">
+            {{ allVisibleContactSheetAssetsSelected ? '取消当前可见项' : '全选可见项（含无预览）' }}
+          </button>
+          <button data-testid="clear-contact-sheet-selection" type="button" class="refresh-button" :disabled="!selectedContactSheetAssetIds.length" @click="selectedContactSheetAssetIds = []">清空联系表选择</button>
+        </div>
         <span v-if="selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
         <button v-if="live" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedOriginalFiles">
           {{ batchDownloading ? '正在打包下载…' : '下载所选原文件' }}
@@ -453,7 +470,7 @@ async function confirmMove() {
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
         </button>
-        <button v-if="live" type="button" class="refresh-button" :disabled="loading" @click="loadInventory">
+        <button v-if="live" data-testid="refresh-room-inventory" type="button" class="refresh-button" :disabled="loading" @click="loadInventory">
           {{ loading ? '正在刷新…' : '刷新清单' }}
         </button>
       </div>
@@ -691,6 +708,7 @@ h2 { margin: 0; font-size: 22px; }
 .refresh-button { border-radius: 7px; white-space: nowrap; }
 .refresh-button:disabled { opacity: .55; cursor: wait; }
 .toolbar-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.contact-sheet-selection-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
 .selection-count { color: #61776c; font-size: 12px; white-space: nowrap; }
 .move-button, .comparison-start-button, .cancel-button { min-height: 38px; padding: 0 14px; border: 1px solid #317257; border-radius: 8px; background: #34785a; color: white; font: inherit; font-size: 12px; font-weight: 650; cursor: pointer; white-space: nowrap; }
 .download-button, .upload-button { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 10px; border: 1px solid #d4e3da; border-radius: 7px; background: #f5faf7; color: #347257; font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; }

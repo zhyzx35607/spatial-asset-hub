@@ -163,7 +163,7 @@ describe('房间设备联动模型对比选择', () => {
     expect(wrapper.find('[data-testid="linked-model-comparison"]').exists()).toBe(true)
 
     if (change === 'refresh') {
-      await wrapper.get('.inventory-toolbar .toolbar-actions button.refresh-button:last-child').trigger('click')
+      await wrapper.get('[data-testid="refresh-room-inventory"]').trigger('click')
     } else if (change === 'status') {
       await wrapper.get('.status-filters button:nth-child(2)').trigger('click')
     } else if (change === 'room') {

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'ai/**']
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -132,6 +132,10 @@ jobs:
           SMOKE_SKIP_BUILD: '1'
           TMPDIR: ${{ runner.temp }}
         run: scripts/smoke_linked_model_comparison.sh "${{ runner.temp }}/linked-model-comparison"
+      - name: Verify asset contact sheet, preview and original file downloads
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_asset_contact_sheet.py
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -32,6 +32,26 @@ function asset(assetId: string, name: string, modelId?: number): RoomInventoryAs
   }
 }
 
+async function mountInventory(assets: RoomInventoryAsset[]) {
+  const inventory: RoomInventoryView = {
+    room: {
+      id: 1, room_code: 'A101', room_name: '设备间', room_type: 'workroom', usable_area_sqm: 24,
+      building_code: 'A', building_name: '一号楼', floor_label: '一层',
+    },
+    counts: { total: assets.length, available: assets.length, checked_out: 0, overdue: 0, upcoming: 0, maintenance: 0, unavailable: 0 },
+    status: 'all', assets,
+  }
+  vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory)
+  const wrapper = mount(RoomAssetInventoryPage, {
+    props: {
+      live: true, rooms: [{ id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as Room],
+      floors: [], currentRole: 'admin', currentActor: 'admin.lin',
+    },
+  })
+  await flushPromises()
+  return wrapper
+}
+
 function readBlob(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -45,22 +65,7 @@ describe('设备模型联系表', () => {
   it('从清单选择多个设备并让名称与各自模型预览对应', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
     const assets = [asset('EQ-001', '工作站', 41), asset('EQ-002', '相机', 42), asset('EQ-003', '未选择的显示器', 43)]
-    const inventory: RoomInventoryView = {
-      room: {
-        id: 1, room_code: 'A101', room_name: '设备间', room_type: 'workroom', usable_area_sqm: 24,
-        building_code: 'A', building_name: '一号楼', floor_label: '一层',
-      },
-      counts: { total: 3, available: 3, checked_out: 0, overdue: 0, upcoming: 0, maintenance: 0, unavailable: 0 },
-      status: 'all', assets,
-    }
-    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory)
-    const wrapper = mount(RoomAssetInventoryPage, {
-      props: {
-        live: true, rooms: [{ id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as Room],
-        floors: [], currentRole: 'admin', currentActor: 'admin.lin',
-      },
-    })
-    await flushPromises()
+    const wrapper = await mountInventory(assets)
     const sheet = wrapper.get('[data-testid="asset-contact-sheet"]')
     expect((sheet.get('button').element as HTMLButtonElement).disabled).toBe(true)
 
@@ -83,17 +88,130 @@ describe('设备模型联系表', () => {
     wrapper.unmount()
   })
 
-  it('空选择禁用下载，缺失或加载失败的缩略图保留名称和占位提示', async () => {
+  it('全选可见设备包含无预览项，并可清空联系表选择', async () => {
+    const assets = [asset('EQ-001', '工作站', 41), asset('EQ-002', '相机', 42), asset('EQ-003', '没有模型')]
+    const wrapper = await mountInventory(assets)
+    const sheet = wrapper.get('[data-testid="asset-contact-sheet"]')
+    const selectVisible = wrapper.get('[data-testid="select-visible-contact-sheet-assets"]')
+    const clearSelection = wrapper.get('[data-testid="clear-contact-sheet-selection"]')
+
+    expect(selectVisible.text()).toBe('全选可见项（含无预览）')
+    expect((clearSelection.element as HTMLButtonElement).disabled).toBe(true)
+    await selectVisible.trigger('click')
+
+    const cards = sheet.findAll('.contact-sheet-card')
+    expect(cards.map((card) => card.get('strong').text())).toEqual(assets.map((selectedAsset) => selectedAsset.name))
+    expect(cards[2].get('.thumbnail-placeholder').text()).toBe('尚未上传模型文件，无法生成预览。')
+    expect(wrapper.get('.contact-sheet-selection-actions .selection-count').text()).toBe('联系表 3 / 3 台可见设备')
+    expect(selectVisible.text()).toBe('取消当前可见项')
+    for (const selectedAsset of assets) {
+      expect((wrapper.get(`[data-testid="asset-contact-sheet-select-${selectedAsset.asset_id}"]`).element as HTMLInputElement).checked).toBe(true)
+    }
+
+    await clearSelection.trigger('click')
+
+    expect(sheet.findAll('.contact-sheet-card')).toHaveLength(0)
+    expect((sheet.get('[data-testid="download-asset-contact-sheet"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect((clearSelection.element as HTMLButtonElement).disabled).toBe(true)
+    expect(selectVisible.text()).toBe('全选可见项（含无预览）')
+    for (const selectedAsset of assets) {
+      expect((wrapper.get(`[data-testid="asset-contact-sheet-select-${selectedAsset.asset_id}"]`).element as HTMLInputElement).checked).toBe(false)
+    }
+    wrapper.unmount()
+  })
+
+  it('标签筛选后只全选可见项，取消可见项保留隐藏选择，清空则移除全部选择', async () => {
+    const assets = [
+      { ...asset('EQ-001', '相机', 41), tags: ['摄影'] },
+      { ...asset('EQ-002', '没有模型的三脚架'), tags: ['摄影'] },
+      { ...asset('EQ-003', '工作站', 43), tags: ['计算'] },
+    ]
+    const wrapper = await mountInventory(assets)
+    const sheet = wrapper.get('[data-testid="asset-contact-sheet"]')
+    const selectVisible = wrapper.get('[data-testid="select-visible-contact-sheet-assets"]')
+    const clearSelection = wrapper.get('[data-testid="clear-contact-sheet-selection"]')
+    const photographyFilter = wrapper.findAll('.tag-filter-option').find((option) => option.text() === '摄影')!.get('input')
+
+    await photographyFilter.setValue(true)
+    await selectVisible.trigger('click')
+
+    expect(sheet.findAll('.contact-sheet-card').map((card) => card.get('strong').text())).toEqual(['相机', '没有模型的三脚架'])
+    expect(wrapper.get('.contact-sheet-selection-actions .selection-count').text()).toBe('联系表 2 / 2 台可见设备')
+    await photographyFilter.setValue(false)
+    expect((wrapper.get('[data-testid="asset-contact-sheet-select-EQ-003"]').element as HTMLInputElement).checked).toBe(false)
+    expect(sheet.findAll('.contact-sheet-card')).toHaveLength(2)
+
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-003"]').setValue(true)
+    await photographyFilter.setValue(true)
+    await selectVisible.trigger('click')
+
+    expect(sheet.findAll('.contact-sheet-card')).toHaveLength(0)
+    expect((clearSelection.element as HTMLButtonElement).disabled).toBe(false)
+    await photographyFilter.setValue(false)
+    expect(sheet.findAll('.contact-sheet-card').map((card) => card.get('strong').text())).toEqual(['工作站'])
+    expect((wrapper.get('[data-testid="asset-contact-sheet-select-EQ-003"]').element as HTMLInputElement).checked).toBe(true)
+
+    await photographyFilter.setValue(true)
+    await clearSelection.trigger('click')
+    expect((clearSelection.element as HTMLButtonElement).disabled).toBe(true)
+    await photographyFilter.setValue(false)
+
+    expect(sheet.findAll('.contact-sheet-card')).toHaveLength(0)
+    for (const selectedAsset of assets) {
+      expect((wrapper.get(`[data-testid="asset-contact-sheet-select-${selectedAsset.asset_id}"]`).element as HTMLInputElement).checked).toBe(false)
+    }
+    wrapper.unmount()
+  })
+
+  it('为设备卡片提供详情链接并展示模型文件信息', () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
+    const selectedAsset = asset('EQ-001', '工作站', 41)
+    const wrapper = mount(AssetContactSheet, { props: { assets: [selectedAsset] } })
+    const card = wrapper.get('.contact-sheet-card')
+
+    expect(card.get('.asset-detail-link').text()).toBe('查看资产详情')
+    expect(card.get('.asset-detail-link').attributes()).toMatchObject({
+      href: selectedAsset.asset_url,
+      target: '_blank',
+      rel: 'noopener',
+    })
+    expect(card.get('.model-preview-link').text()).toBe('打开模型预览')
+    expect(card.get('.model-preview-link').attributes()).toMatchObject({
+      href: 'https://api.example.test/spatial/api/asset-models/41/preview',
+      target: '_blank',
+      rel: 'noopener',
+    })
+    expect(card.get('.model-metadata').text()).toContain('EQ-001.obj')
+    expect(card.get('.model-metadata').text()).toContain('OBJ')
+    expect(card.get('.model-metadata').text()).toContain('三角形 12')
+    wrapper.unmount()
+  })
+
+  it('空选择禁用下载，并用中文说明缺失模型、不支持格式和预览加载失败', async () => {
     const wrapper = mount(AssetContactSheet, { props: { assets: [] } })
     expect((wrapper.get('button').element as HTMLButtonElement).disabled).toBe(true)
     expect(wrapper.findAll('.contact-sheet-card')).toHaveLength(0)
 
-    await wrapper.setProps({ assets: [asset('EQ-001', '没有模型'), asset('EQ-002', '加载失败', 42)] })
+    const failedPreviewAsset = asset('EQ-003', '加载失败', 43)
+    const unsupportedPreviewAsset = asset('EQ-002', '不支持预览', 42)
+    unsupportedPreviewAsset.model_preview = {
+      ...unsupportedPreviewAsset.model_preview!,
+      format: '3MF',
+      thumbnail_url: null,
+      preview_url: null,
+    }
+    await wrapper.setProps({ assets: [asset('EQ-001', '没有模型'), unsupportedPreviewAsset, failedPreviewAsset] })
     await wrapper.get('img').trigger('error')
 
     const cards = wrapper.findAll('.contact-sheet-card')
-    expect(cards.map((card) => card.get('strong').text())).toEqual(['没有模型', '加载失败'])
-    expect(cards.map((card) => card.get('.thumbnail-placeholder').text())).toEqual(['暂无预览图', '暂无预览图'])
+    expect(cards.map((card) => card.get('strong').text())).toEqual(['没有模型', '不支持预览', '加载失败'])
+    expect(cards.map((card) => card.get('.thumbnail-placeholder').text())).toEqual([
+      '尚未上传模型文件，无法生成预览。',
+      '模型格式 3MF 暂不支持预览。',
+      '预览图加载失败，请前往资产详情查看模型文件。',
+    ])
+    expect(cards[0].find('.model-preview-link').exists()).toBe(false)
+    expect(cards[1].find('.model-preview-link').exists()).toBe(false)
     expect(wrapper.findAll('img')).toHaveLength(0)
     wrapper.unmount()
   })

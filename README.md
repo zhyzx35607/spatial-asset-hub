@@ -131,32 +131,30 @@ SMOKE_SKIP_BUILD=1 TMPDIR="${RUNNER_TEMP:-/tmp}" scripts/smoke_linked_model_comp
 
 ### 生成模型联系表
 
+“设备联系表”可作为当前房间设备的缩略图索引：先在“房间设备清单”按状态或标签筛选，再选择当前可见的设备，集中浏览模型预览、文件信息并打开资产详情；没有可用预览的设备也可加入。
+
 在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面的 A105 人工操作示例用同一份仓库内的虚构 OBJ 样例准备两台设备，仅验证批量生成，不用于外观或尺寸对照，也不需要真实资产资料。
 
 1. 在“资产借还与到期”的“设备登记与二维码标签”中，分别搜索 `EQ-A105-001`（Edge AI Workstation）和 `EQ-A105-002`（Thermal Inspection Camera），点击设备名称进入资产详情。
 2. 为这两台设备分别选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”或“替换模型”，确认详情页均出现预览图。若之前给第二台设备导入过 `camera.ply`，本示例需要将它替换为 `workstation.obj`；两个设备共用同一份演示模型仅用于验证联系表。
-3. 回到首页，打开顶部“房间设备清单”，将“当前房间”设为 A105，并选择“全部设备”。在表格的“联系表”列分别勾选 `EQ-A105-001` 和 `EQ-A105-002`，不要使用打印标签或批量移动的勾选框。
-4. 清单下方的“设备联系表”随选择立即显示两张卡片，包含模型缩略图、设备名称和资产编号，无需再点击生成按钮。点击“下载 SVG 联系表”，保存 `设备联系表.svg`；图片内嵌在 SVG 中，可在浏览器离线打开查看。
+3. 回到首页，打开顶部“房间设备清单”，将“当前房间”设为 A105，并选择“全部设备”。在表格的“联系表”列分别勾选 `EQ-A105-001` 和 `EQ-A105-002`；也可用“全选可见项（含无预览）”选择筛选后显示的所有设备（包括未上传模型或不支持预览的设备），再用“取消当前可见项”或“清空联系表选择”调整。此选择与打印标签、批量下载/移动和联动模型对比的勾选相互独立。
+4. 清单下方的“设备联系表”随选择立即显示卡片，无需再点击生成按钮。卡片包含模型缩略图、设备名称和资产编号；已上传模型时还显示文件名、格式和可用的三角形数量。可预览模型提供“打开模型预览”，在新页打开原生 PNG 大图；点击“查看资产详情”可定位到对应设备详情并下载原文件。
+5. 点击“下载 SVG 联系表”，保存 `设备联系表.svg`。导出的联系表包含缩略图、设备名称和资产编号，图片内嵌在 SVG 中，可在浏览器离线打开查看。
 
-没有模型或模型格式不支持预览的设备仍可加入联系表，卡片以“暂无预览图”占位；OBJ 或 STL 才能提供模型缩略图。未选择设备时不能下载。联系表选择仅作用于当前清单，切换房间或状态筛选会清空选择。
+卡片会区分“尚未上传模型文件，无法生成预览”、模型格式（如 PLY）“暂不支持预览”和“预览图加载失败”，不会用无关图片代替。OBJ 或 STL 可生成模型缩略图；不支持预览的文件仍保留文件名、格式及详情入口。导出 SVG 时，没有预览的设备显示“暂无预览图”占位。
 
-真实浏览器联系表冒烟测试（在仓库根目录运行，使用隔离的临时数据库，并自动构建前端和启动后端）：
+联系表和下载仅包含当前可见且已勾选的设备；标签筛选隐藏的设备暂不加入联系表，取消标签筛选后保留的勾选会重新显示。切换房间或状态筛选会清空联系表选择。没有可见的已选设备时不能下载。
+
+真实浏览器端到端验收：在仓库根目录、已激活的 Python 虚拟环境中运行以下命令，准备后端依赖、Playwright Chromium 和 API 模式前端构建，再通过 Python 入口验收联系表、模型预览与原文件下载：
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-mkdir -p "$TMPDIR/venv/spatial-hub-ui-smoke"
-python3 -m venv "$TMPDIR/venv/spatial-hub-ui-smoke"
-source "$TMPDIR/venv/spatial-hub-ui-smoke/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
-(cd frontend && npm ci)
-export PYTHON="$(command -v python)"
-export SMOKE_PLAYWRIGHT_MODULE="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package/index.mjs")')"
-node frontend/smoke/asset-contact-sheet.mjs "$TMPDIR/asset-contact-sheet-smoke"
+python -m playwright install chromium
+(cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
+python scripts/smoke_asset_contact_sheet.py
 ```
 
-复用本机已安装的 Playwright Chromium，不重复下载浏览器；若缓存不在默认位置，可先设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `SMOKE_CHROMIUM` 指向已安装的 Chromium。`SMOKE_PLAYWRIGHT_MODULE` 复用 Python Playwright 自带的 JavaScript 模块，无需另装前端 Playwright 依赖。再次运行时只需激活同一虚拟环境并设置上述变量；依赖未变时可跳过安装。
-
-自动烟测与上述 A105 人工示例不同：脚本通过真实上传表单为 `EQ-STK-101-001` 和 `EQ-STK-101-002` 导入不同的可预览模型，使用 `backend/sample_data/models/workstation.obj` 和由 `camera.ply` 临时转换的 OBJ，而非新增的 `comparison-*.obj` 对照样例。随后勾选联系表并下载，再离线打开 SVG，验证内嵌缩略图、设备名称和编号；不验证统一比例下的模型尺寸。构建、数据库和全部验证产物均写入 `$TMPDIR/asset-contact-sheet-smoke/`，包括下载的 `contact-sheet.svg`、离线渲染证据 `contact-sheet.png`、页面截图 `contact-sheet-ui.png` 和 `report.json`；PNG 仅为测试证据，界面下载格式仍为 SVG。前端未变时，可设置 `SMOKE_STATIC_DIR` 指向已有生产构建目录来跳过构建。
+已安装 Playwright Chromium 时可跳过浏览器安装；若缓存不在默认位置，先设置 `PLAYWRIGHT_BROWSERS_PATH`。依赖和前端代码未变时，再次运行只需最后一条 Python 命令，不需要配置 `SMOKE_PLAYWRIGHT_MODULE` 或单独安装 Node 版 Playwright。界面下载格式仍为 SVG。
 
 原有的单设备模型预览冒烟测试仍可在同一虚拟环境中单独运行：
 
