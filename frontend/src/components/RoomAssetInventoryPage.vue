@@ -7,6 +7,7 @@ import type { Floor, Role, Room } from '../types/spatial'
 import AssetContactSheet from './AssetContactSheet.vue'
 import AssetModelPreview from './AssetModelPreview.vue'
 import LinkedModelComparison from './LinkedModelComparison.vue'
+import SceneAssetGallery from './SceneAssetGallery.vue'
 import { isSupportedModelFilename } from '../utils/modelGeometry'
 
 const props = defineProps<{
@@ -458,7 +459,14 @@ async function confirmMove() {
         </button>
       </div>
     </div>
-    <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响清单和对比候选项的显示，不会清除选择；批量下载和移动仍包含被隐藏但仍选中的设备。</p>
+    <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响画廊、清单和对比候选项的显示，不会清除选择；批量下载和移动仍包含被隐藏但仍选中的设备。</p>
+
+    <SceneAssetGallery
+      v-if="live && inventory && !loading && !error"
+      :assets="visibleAssets"
+      :room-label="selectedRoom ? `${selectedRoom.room_code} · ${selectedRoom.room_name}` : '当前房间'"
+      :empty-message="inventory.counts.total ? '当前筛选下暂无关联资产，请调整设备状态或标签筛选。' : '当前房间场景暂无关联资产。'"
+    />
 
     <section v-if="live && inventory" class="comparison-selection" aria-labelledby="comparison-selection-title">
       <div class="comparison-selection-heading">
