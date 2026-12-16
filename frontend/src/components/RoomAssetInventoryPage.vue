@@ -447,7 +447,7 @@ async function confirmMove() {
         <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
         <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
         <span v-if="selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
-        <button v-if="live" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedOriginalFiles">
+        <button v-if="live" data-testid="download-selected-original-files" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedOriginalFiles">
           {{ batchDownloading ? '正在打包下载…' : '下载所选原文件' }}
         </button>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">

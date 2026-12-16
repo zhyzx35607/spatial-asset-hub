@@ -179,6 +179,14 @@ class Verification:
         self.check("upload_and_single_model_preview", {"asset_id": asset_id, "triangles": triangle_count})
         if asset_id == MODELS[0][0]:
             self.screenshot(preview, "01-single-model-preview")
+        self.phase("download_model_original")
+        with page.expect_download() as downloaded:
+            preview.get_by_role("link", name="下载原文件", exact=True).click()
+        destination = fixtures / f"download-{asset_id}.obj"
+        downloaded.value.save_as(str(destination))
+        assert downloaded.value.failure() is None
+        assert destination.read_bytes() == source.read_bytes()
+        self.check("model_original_download_matches_uploaded_bytes", {"asset_id": asset_id})
         return source, thumbnail.body()
 
     def verify_scale(self, initial, fixtures):
@@ -326,7 +334,7 @@ class Verification:
                             expect(start).to_be_disabled()
                     expect(start).to_be_enabled()
                     expect(page.get_by_test_id("download-asset-contact-sheet")).to_be_disabled()
-                    expect(page.get_by_role("button", name="下载所选原文件", exact=True)).to_be_disabled()
+                    expect(page.get_by_test_id("download-selected-original-files")).to_be_disabled()
                     self.screenshot(page.locator(".comparison-selection"), "02-existing-entry-two-selected")
                     self.check("existing_entry_requires_exactly_two_independent_selections")
                     start.click()
