@@ -9,8 +9,8 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 解析 ASCII DXF 图纸，维护园区、楼栋、楼层、房间和设备层级，可按空间和属性筛选。
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
 - 在资产详情查看和管理资产标签，并在房间设备清单按标签筛选；标签保存在 SQLite 中，应用重启后仍会保留。
-- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表。
-- 在资产清单逐项上传或替换原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
+- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载模型原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表。
+- 在房间设备清单另行逐项上传或替换资产原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
 - 在“资产借还与到期”看板通过“登记借还”打开资产详情，并登记借出和归还：记录借用人、联系方式或备注、借出时间、预计归还日期，以及归还说明。
 - 资产列表显示当前借用人和应还日期，支持“可借用”“借出中”“已逾期”筛选；空间筛选仍然可以叠加使用。
 - 预计归还日期可以在借期间修改，用于登记延期；归还后当前状态恢复为可借用，完整借还历史按时间倒序保留。
@@ -65,7 +65,7 @@ bash scripts/smoke_model_dimensions.sh
 | `EQ-STK-101-001`（研发工作站） | [comparison-workstation.obj](frontend/public/sample-data/models/comparison-workstation.obj) | 1.60 × 1.35 × 0.80 |
 | `EQ-STK-101-002`（热成像巡检仪） | [comparison-inspection-camera.obj](frontend/public/sample-data/models/comparison-inspection-camera.obj) | 0.32 × 0.30 × 0.40 |
 
-按上方的资产详情导入流程，为这两台设备分别上传对应的 OBJ 文件，再到“房间设备清单”选择 STK-101，即可查看不同轮廓的缩略图；也可按下节操作在“联系表”列勾选它们，预览并下载联系表。静态样例文件不会自动绑定或覆盖设备模型。开发服务器和正式构建均提供 `/sample-data/models/` 下的文件，无需远程 CDN。
+按下节的资产详情导入流程，为这两台设备分别上传对应的 OBJ 文件，再到“房间设备清单”选择 STK-101，即可查看不同轮廓的缩略图；也可在“联系表”列勾选它们，预览并下载联系表。静态样例文件不会自动绑定或覆盖设备模型。开发服务器和正式构建均提供 `/sample-data/models/` 下的文件，无需远程 CDN。
 
 [model-comparison.json](frontend/public/sample-data/models/model-comparison.json) 记录建议资产编号、文件 URL、顶点与三角面数量、包围盒及尺寸。两份模型的作者约定以米为单位，Y 轴向上、XZ 为地面，宽、高、深分别对应 X、Y、Z；这是虚构样例的设计说明，不是 OBJ 自带的单位信息。应用不会自动读取该清单或据此判定上传模型的真实单位；未知单位仍显示为“模型单位”，不能直接当作米或毫米。
 
@@ -73,7 +73,12 @@ bash scripts/smoke_model_dimensions.sh
 
 ### 联动模型对比
 
-在首页打开“房间设备清单”，为恰好两台已上传原始 OBJ 或 STL 模型的设备勾选对比项，再点“开始联动对比”；可使用上表 STK-101 两台设备及其样例模型。窗口默认联动旋转和缩放；切换为“独立视角”可分别操作，点击“重置视角”可恢复视角。两个模型按共享世界尺度显示，保留原始尺寸差异，不会分别归一化；文件未注明单位时仍标为“单位未知”，不会推断米或毫米。此功能仅供视觉观察，不自动检测几何差异，也不证明模型对应的实际物理尺寸。原有单设备预览和原文件下载不变。
+按顺序准备、关联模型并进行对比：
+
+1. 以 `admin` 或 `manager` 登录，在“资产借还与到期”→“设备登记与二维码标签”搜索 `EQ-STK-101-001` 和 `EQ-STK-101-002`，点击各自的设备名称进入详情（不要点“登记借还”）。在“三维模型”区域分别选择上表对应的 OBJ 样例，点击“导入模型”或“替换模型”。静态样例不会自动绑定；OBJ、STL 可预览，PLY 仅保留原文件，不能用于联动对比。
+2. 回到首页打开“房间设备清单”，选择 STK-101，在独立的“联动模型对比”候选区恰好勾选这两台设备，再点“开始联动对比”。对比勾选与资产原文件批量下载／移动、联系表勾选相互独立。
+3. 对比窗口默认显示“已联动视角”，旋转或缩放任一模型会同时调整两侧；切换“独立视角”可分别操作，重新联动时以左侧当前视角为准，“重置视角”恢复默认视角。两个模型共享世界尺度，不会分别归一化；文件未注明单位时不会推断米或毫米。此功能仅用于视觉观察，不自动检测几何差异，也不证明模型对应的实际物理尺寸。
+4. 按需选择相应下载，注意三类文件不同：资产详情“三维模型”区域的“下载原文件”是导入的**模型原文件**；房间设备清单的“上传/替换”“下载原文件”及批量 ZIP 针对**另行上传的资产原文件**，导入模型不会替代这项上传；表格“联系表”列勾选后，在下方预览并点“下载 SVG 联系表”，得到内嵌缩略图、可离线打开的 `设备联系表.svg`，它不是模型或资产原文件归档，也不是等比例测量图。
 
 可在仓库根目录运行浏览器冒烟测试：
 
@@ -85,20 +90,21 @@ scripts/smoke_linked_model_comparison.sh
 
 ### 联动模型对比恢复验证
 
-从仓库根目录执行以下命令，需要 Python 3.11+、Node.js/npm 和已安装的 Chromium。虚拟环境、pip/npm 缓存及烟测的临时数据和证据均放在 `$TMPDIR`；无需先手动启动应用：
+从仓库根目录执行恢复烟测，需要 Python 3.11+、`backend/requirements.txt` 和 Python Playwright 依赖、已有前端构建（默认 `frontend/dist`），以及已安装且可启动的 Playwright Chromium。Node.js/npm 仅在需要安装前端依赖并重新构建时需要。恢复入口本身不安装 Python/Node 依赖、不构建前端、不下载浏览器；它自动启动并清理隔离后端，无需手动启动应用。以下示例将虚拟环境、pip/npm 缓存、临时数据及证据放在 `$TMPDIR`，并复用已有 Chromium 缓存：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
 export PIP_CACHE_DIR="$TMPDIR/spatial-hub-ci-recovery/pip-cache"
 export npm_config_cache="$TMPDIR/spatial-hub-ci-recovery/npm-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 python3 -m venv "$TMPDIR/venv/spatial-hub-ci-recovery"
 source "$TMPDIR/venv/spatial-hub-ci-recovery/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
 (cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
-python scripts/smoke_linked_comparison_ci_recovery.py --output-dir "$TMPDIR/linked-comparison-ci-recovery"
+python scripts/smoke_linked_comparison_recovery.py --output-dir "$TMPDIR/linked-comparison-recovery"
 ```
 
-恢复脚本默认使用已构建的 `frontend/dist`，自动启动并清理后端，复用已安装的 Chromium，不下载浏览器。若需指定浏览器，在运行前将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 或兼容变量 `SMOKE_CHROMIUM` 设为现有 Chromium 可执行文件的路径。可用 `--static-dir` 或 `SMOKE_STATIC_DIR` 指向其他前端构建目录；完整参数见 `python scripts/smoke_linked_comparison_ci_recovery.py --help`。依赖和前端均未变化时，可激活同一虚拟环境后直接重跑烟测。
+若 Chromium 缓存不在默认的 `$HOME/.cache/ms-playwright`，请将 `PLAYWRIGHT_BROWSERS_PATH` 设为已有缓存路径，或将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`（兼容变量 `SMOKE_CHROMIUM`）设为已有 Chromium 可执行文件；此恢复步骤不下载浏览器。输出目录可用 `--output-dir` 指定，也可用 `SMOKE_OUTPUT_DIR` 设置，或省略参数让脚本在 `$TMPDIR` 创建目录；支持兼容的位置输出目录，但不能与 `--output-dir` 同时使用。可用 `--static-dir` 或 `SMOKE_STATIC_DIR` 指向其他现有前端构建目录。完整参数见 `python scripts/smoke_linked_comparison_recovery.py --help`。结果目录包含脱敏的 `report.json`、`exit-code.txt` 和局部页面截图，不包含 shell 入口写出的 `run.log`；依赖、浏览器和构建未变化时，可激活同一虚拟环境并保留浏览器缓存设置后直接重跑烟测。
 
 ### 联动模型对比 CI 失败复盘
 
@@ -127,7 +133,9 @@ python -m playwright install chromium
 SMOKE_SKIP_BUILD=1 TMPDIR="${RUNNER_TEMP:-/tmp}" scripts/smoke_linked_model_comparison.sh "${RUNNER_TEMP:-/tmp}/linked-model-comparison"
 ```
 
-本次本地按上述工作流命令实跑：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；联动浏览器烟测报告为 `passed`（15/15），其中包含缩略图字节相等、原文件下载字节相等、离线联系表、零外部请求、零浏览器错误及证据脱敏。此为本地结果，不代表最终推送 SHA 的 GitHub Actions 检查成功；远端验收状态以[该 SHA 的 Actions 结果](docs/linked-model-comparison-validation.md)为准。
+历史 PR #19 的本地完整工作流记录为：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；当时的联动浏览器烟测报告为 `passed`（15/15）。这些数字属于历史 #19，不是本次任务的完整 CI 结果，也不证明 GitHub Actions 全绿。
+
+2026 年 12 月 16 日，在当前主线基线提交 `e8b6844` 上另用上述恢复入口完成一次本地浏览器烟测：`$TMPDIR/linked-comparison-recovery-baseline/report.json` 为 `passed`，15 项检查全部通过。这只记录该基线的本地烟测结果；完整 CI 及远端检查状态仍以[验证记录](docs/linked-model-comparison-validation.md)和对应 SHA 的 GitHub Actions 为准。
 
 ### 生成模型联系表
 
