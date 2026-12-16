@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { spatialApi } from '../services/api'
+import { spatialApi, type SelectedPackageErrorDetail } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
 import type { Floor, Role, Room } from '../types/spatial'
@@ -108,6 +108,9 @@ const comparisonSelectionStatus = computed(() => {
 const selectedLabelAssetIds = computed(() => selectedLabelAssets.value.map((asset) => asset.asset_id))
 const allVisibleSelected = computed(() =>
   Boolean(visibleAssets.value.length && visibleAssets.value.every((asset) => selectedAssetIds.value.includes(asset.asset_id))),
+)
+const someVisibleSelected = computed(() =>
+  visibleAssets.value.some((asset) => selectedAssetIds.value.includes(asset.asset_id)),
 )
 const allVisibleLabelsSelected = computed(() =>
   Boolean(visibleAssets.value.length && visibleAssets.value.every((asset) => selectedLabelAssetIds.value.includes(asset.asset_id))),
@@ -277,6 +280,24 @@ function saveBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
+function selectedPackageErrorMessage(err: unknown) {
+  const requestError = err as Error & { status?: number; detail?: unknown }
+  const fallback = requestError?.message || '无法下载所选交付包。'
+  if (requestError?.status !== 409 || !requestError.detail || typeof requestError.detail !== 'object') {
+    return fallback
+  }
+
+  const detail = requestError.detail as SelectedPackageErrorDetail
+  const problems = [
+    ...(detail.missing_assets ?? []).map((item) => `${item.asset_id}：${item.error}`),
+    ...(detail.missing_files ?? []).map((item) =>
+      `${item.asset_name}（${item.asset_id}）的${item.file_type}${item.file_name ? `“${item.file_name}”` : ''}：${item.error}`,
+    ),
+  ]
+  const message = detail.message || fallback
+  return problems.length ? `${message} 缺失项：${problems.join('；')}` : message
+}
+
 async function uploadOriginalFile(assetId: string, event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -316,10 +337,10 @@ async function downloadOriginalFile(assetId: string) {
   }
 }
 
-async function downloadSelectedOriginalFiles() {
+async function downloadSelectedPackage() {
   if (batchDownloading.value) return
   if (!selectedAssetIds.value.length) {
-    fileOperationError.value = '请先选择要批量下载原文件的资产。'
+    fileOperationError.value = '请先选择要下载交付包的资产。'
     return
   }
   const assetIds = [...selectedAssetIds.value]
@@ -327,14 +348,11 @@ async function downloadSelectedOriginalFiles() {
   fileOperationMessage.value = ''
   batchDownloading.value = true
   try {
-    const result = await spatialApi.downloadAssetOriginalFilesBatch(assetIds)
-    saveBlob(result.blob, '资产原文件.zip')
-    const missingMessage = result.missingAssetIds.length
-      ? `未导出的资产编号：${result.missingAssetIds.join('、')}。`
-      : '未发现未导出的资产。'
-    fileOperationMessage.value = `批量下载完成，共导出 ${result.exportedCount} 个文件。ZIP 内含同名文件重命名说明和缺失资产清单（导出说明.csv）。${missingMessage}`
+    const result = await spatialApi.downloadSelectedAssetPackage(assetIds)
+    saveBlob(result.blob, result.filename)
+    fileOperationMessage.value = `已下载所选交付包：${result.filename}。`
   } catch (err) {
-    fileOperationError.value = (err as Error).message || '无法批量下载所选资产的原文件。'
+    fileOperationError.value = selectedPackageErrorMessage(err)
   } finally {
     batchDownloading.value = false
   }
@@ -446,9 +464,9 @@ async function confirmMove() {
         </button>
         <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
         <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
-        <span v-if="selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
-        <button v-if="live" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedOriginalFiles">
-          {{ batchDownloading ? '正在打包下载…' : '下载所选原文件' }}
+        <span data-testid="selected-asset-count" class="selection-count" aria-live="polite">已选择 {{ selectedAssetIds.length }} 台资产</span>
+        <button v-if="live" data-testid="download-selected-package" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedPackage">
+          {{ batchDownloading ? '正在打包下载…' : '下载所选交付包' }}
         </button>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
@@ -510,6 +528,7 @@ async function confirmMove() {
                 type="checkbox"
                 aria-label="选择当前可见设备"
                 :checked="allVisibleSelected"
+                :indeterminate="someVisibleSelected && !allVisibleSelected"
                 @change="toggleVisibleAssets(($event.target as HTMLInputElement).checked)"
               >
             </th>

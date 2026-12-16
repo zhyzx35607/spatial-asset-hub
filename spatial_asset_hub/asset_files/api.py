@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import sqlite3
 import unicodedata
@@ -62,7 +63,162 @@ def _attachment_header(filename: str) -> str:
     return f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
 
 
+def _package_component(value: str) -> str:
+    """Encode a path component so it is safe to extract on common platforms."""
+    encoded = quote(value, safe="-_~").replace(".", "%2E")
+    return encoded or "_"
+
+
+def _package_filename(filename: str | None) -> str:
+    filename = _safe_filename(filename)
+    cleaned = "".join("_" if character in '<>:"|?*' else character for character in filename)
+    cleaned = cleaned.rstrip(" .")
+    if not cleaned:
+        return "原文件"
+    if re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$", cleaned, re.IGNORECASE):
+        cleaned = f"_{cleaned}"
+    return cleaned
+
+
 def register_asset_original_file_routes(app, get_db, auth) -> None:
+    @app.post(
+        "/api/assets/selected-package",
+        tags=["Asset files"],
+    )
+    def download_selected_package(
+        request: BatchDownloadRequest,
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> Response:
+        if not request.asset_ids:
+            raise HTTPException(400, "请至少选择一项资产。")
+
+        requested_ids = list(
+            dict.fromkeys(_safe_asset_id(asset_id) for asset_id in request.asset_ids)
+        )
+        placeholders = ",".join("?" for _ in requested_ids)
+        rows = conn.execute(
+            f"""SELECT a.asset_id, a.name, a.asset_type,
+                       f.file_name AS original_file_name,
+                       f.content_type AS original_content_type,
+                       f.file_data AS original_file_data,
+                       m.filename AS model_file_name,
+                       m.original AS model_file_data
+                FROM room_assets AS a
+                LEFT JOIN asset_original_files AS f ON f.asset_id = a.asset_id
+                LEFT JOIN asset_models AS m ON m.asset_id = a.asset_id
+                WHERE a.asset_id IN ({placeholders})""",
+            requested_ids,
+        ).fetchall()
+        records = {str(row["asset_id"]): row for row in rows}
+
+        missing_assets: list[dict[str, str]] = []
+        missing_files: list[dict[str, str]] = []
+        for asset_id in requested_ids:
+            row = records.get(asset_id)
+            if row is None:
+                missing_assets.append(
+                    {
+                        "asset_id": asset_id,
+                        "error": f"资产 {asset_id} 不存在。",
+                    }
+                )
+                continue
+            asset_name = str(row["name"])
+            if row["original_file_data"] is None:
+                missing_files.append(
+                    {
+                        "asset_id": asset_id,
+                        "asset_name": asset_name,
+                        "file_type": "原文件",
+                        "error": f"资产“{asset_name}”（{asset_id}）尚未登记原文件。",
+                    }
+                )
+            if row["model_file_name"] is not None and row["model_file_data"] is None:
+                missing_files.append(
+                    {
+                        "asset_id": asset_id,
+                        "asset_name": asset_name,
+                        "file_name": _safe_filename(str(row["model_file_name"])),
+                        "file_type": "关联模型",
+                        "error": f"资产“{asset_name}”（{asset_id}）的关联模型缺少文件内容。",
+                    }
+                )
+
+        if missing_assets or missing_files:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "部分选中资产或关联文件缺失，无法生成离线交付包。",
+                    "missing_assets": missing_assets,
+                    "missing_files": missing_files,
+                },
+            )
+
+        manifest_assets: list[dict[str, object]] = []
+        archive_buffer = io.BytesIO()
+        with ZipFile(archive_buffer, "w", compression=ZIP_DEFLATED) as archive:
+            for asset_id in requested_ids:
+                row = records[asset_id]
+                asset_path = f"assets/asset-{_package_component(asset_id)}"
+                manifest_files: list[dict[str, object]] = []
+
+                original_name = _package_filename(str(row["original_file_name"]))
+                original_path = f"{asset_path}/原文件/{original_name}"
+                original_data = bytes(row["original_file_data"])
+                archive.writestr(original_path, original_data)
+                manifest_files.append(
+                    {
+                        "文件类型": "原文件",
+                        "文件名": _safe_filename(str(row["original_file_name"])),
+                        "包内相对路径": original_path,
+                        "媒体类型": _safe_content_type(str(row["original_content_type"])),
+                        "字节数": len(original_data),
+                    }
+                )
+
+                if row["model_file_name"] is not None:
+                    model_name = _package_filename(str(row["model_file_name"]))
+                    model_path = f"{asset_path}/关联文件/{model_name}"
+                    model_data = bytes(row["model_file_data"])
+                    archive.writestr(model_path, model_data)
+                    manifest_files.append(
+                        {
+                            "文件类型": "关联模型",
+                            "文件名": _safe_filename(str(row["model_file_name"])),
+                            "包内相对路径": model_path,
+                            "媒体类型": "application/octet-stream",
+                            "字节数": len(model_data),
+                        }
+                    )
+
+                manifest_assets.append(
+                    {
+                        "资产编号": asset_id,
+                        "名称": str(row["name"]),
+                        "资产类型": str(row["asset_type"]),
+                        "文件列表": manifest_files,
+                    }
+                )
+
+            manifest = {
+                "格式版本": 1,
+                "资产列表": manifest_assets,
+            }
+            archive.writestr(
+                "资产清单.json",
+                json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            )
+
+        return Response(
+            content=archive_buffer.getvalue(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": _attachment_header("asset-selected-package.zip"),
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.post(
         "/api/assets/original-files/batch-download",
         tags=["Asset files"],

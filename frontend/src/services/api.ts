@@ -91,6 +91,25 @@ function responseFilename(headers: Headers, fallback: string): string {
   return filename.replace(/\\/g, '/').split('/').pop() || fallback
 }
 
+type SelectedPackageMissingAsset = {
+  asset_id: string
+  error: string
+}
+
+type SelectedPackageMissingFile = {
+  asset_id: string
+  asset_name: string
+  file_type: string
+  file_name?: string
+  error: string
+}
+
+export type SelectedPackageErrorDetail = {
+  message: string
+  missing_assets: SelectedPackageMissingAsset[]
+  missing_files: SelectedPackageMissingFile[]
+}
+
 async function requestPdf(path: string, payload: AssetLabelRequest): Promise<Blob> {
   const resp = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
@@ -187,6 +206,14 @@ export const spatialApi = {
     const exportedCountHeader = headers.get('X-Exported-Count')
     const exportedCount = exportedCountHeader === null ? 0 : Number.parseInt(exportedCountHeader, 10)
     return { blob, missingAssetIds, exportedCount: Number.isFinite(exportedCount) ? exportedCount : 0 }
+  },
+  downloadSelectedAssetPackage: async (assetIds: string[]) => {
+    const { blob, headers } = await requestBlob('/api/assets/selected-package', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: assetIds }),
+    })
+    return { blob, filename: responseFilename(headers, 'asset-selected-package.zip') }
   },
   getQuotas: () => requestJson<QuotaSummary>('/api/quotas'),
   getOverview: () => requestJson<DashboardOverview>('/api/analytics/overview'),

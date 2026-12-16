@@ -9,7 +9,7 @@ vi.mock('../src/services/api', () => ({
   spatialApi: {
     getRoomInventory: vi.fn(),
     moveAssets: vi.fn(),
-    downloadAssetOriginalFilesBatch: vi.fn(),
+    downloadSelectedAssetPackage: vi.fn(),
   },
 }))
 
@@ -67,8 +67,8 @@ async function openComparison(wrapper: ReturnType<typeof mountInventory>) {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory)
-  vi.mocked(spatialApi.downloadAssetOriginalFilesBatch).mockResolvedValue({
-    blob: new Blob(['zip'], { type: 'application/zip' }), missingAssetIds: [], exportedCount: 1,
+  vi.mocked(spatialApi.downloadSelectedAssetPackage).mockResolvedValue({
+    blob: new Blob(['zip'], { type: 'application/zip' }), filename: 'asset-selected-package.zip',
   })
   vi.stubGlobal('URL', {
     createObjectURL: vi.fn(() => 'blob:download'),
@@ -125,7 +125,7 @@ describe('房间设备联动模型对比选择', () => {
     wrapper.unmount()
   })
 
-  it('申请人可以比较但没有搬迁入口，比较下载与原文件批量下载互不影响', async () => {
+  it('申请人可以比较但没有搬迁入口，比较下载与所选交付包下载互不影响', async () => {
     const wrapper = mountInventory()
     await flushPromises()
 
@@ -138,19 +138,19 @@ describe('房间设备联动模型对比选择', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(fetch).toHaveBeenNthCalledWith(1, '/models/first.OBJ')
     expect(fetch).toHaveBeenNthCalledWith(2, '/models/second.stl')
-    expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
+    expect(spatialApi.downloadSelectedAssetPackage).not.toHaveBeenCalled()
     expect((batchSelection.element as HTMLInputElement).checked).toBe(true)
     expect(wrapper.findAll('input[aria-label^="选择设备 "]:checked')).toHaveLength(1)
 
     await wrapper.get('[data-testid="close-model-comparison"]').trigger('click')
     expect(wrapper.find('[data-testid="linked-model-comparison"]').exists()).toBe(false)
     expect(wrapper.findAll('.comparison-asset-options input:checked')).toHaveLength(2)
-    await wrapper.get('.inventory-toolbar button.download-button').trigger('click')
+    await wrapper.get('[data-testid="download-selected-package"]').trigger('click')
     await flushPromises()
 
-    expect(spatialApi.downloadAssetOriginalFilesBatch).toHaveBeenCalledTimes(1)
-    expect(spatialApi.downloadAssetOriginalFilesBatch).toHaveBeenCalledWith(['EQ-4'])
-    expect(wrapper.get('[role="status"]').text()).toContain('批量下载完成，共导出 1 个文件')
+    expect(spatialApi.downloadSelectedAssetPackage).toHaveBeenCalledTimes(1)
+    expect(spatialApi.downloadSelectedAssetPackage).toHaveBeenCalledWith(['EQ-4'])
+    expect(wrapper.get('[role="status"]').text()).toContain('已下载所选交付包：asset-selected-package.zip')
     expect(wrapper.get('[data-testid="model-comparison-selection-status"]').text()).toContain('已选 2 台设备')
     expect(spatialApi.moveAssets).not.toHaveBeenCalled()
     wrapper.unmount()

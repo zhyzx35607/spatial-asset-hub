@@ -175,7 +175,7 @@ python scripts/smoke_asset_model_preview_ui.py
 
 在首页打开“房间设备清单”，选择房间；先按需选择设备状态，再在“按标签筛选”中勾选一个或多个标签。多标签采用任一匹配：设备带有至少一个已选标签就会显示；取消所有标签后恢复当前清单。房间设备清单没有文本搜索框；如需按名称、编号或借用人查找，可在“资产借还与到期”的“设备登记与二维码标签”区域使用“搜索设备”。
 
-筛选后可在设备行点击“下载原文件”下载单台文件，或勾选要导出的资产后点击“下载所选原文件”批量打包下载。二维码标签打印使用独立的标签勾选框和“打印所选标签”按钮。
+筛选后可在设备行点击“下载原文件”下载单台文件，或勾选需要交付的资产后点击“下载所选资产交付包”生成 ZIP。交付包要求每项所选资产均已登记原文件。二维码标签打印使用独立的标签勾选框和“打印所选标签”按钮。
 
 ## 批量打印资产二维码标签
 
@@ -189,27 +189,35 @@ python scripts/smoke_asset_model_preview_ui.py
 
 也可从资产详情页打开单台设备的标签打印窗口。版式支持 A4、Letter 和单张标签，单张默认尺寸为 50 × 30 毫米。“标签尺寸”提供 40 × 20、50 × 30、70 × 40 毫米预设，也可自定义宽高。资产名称和编号可按需显示。
 
-## 上传与批量下载资产原文件
+## 上传与下载资产原文件
 
 1. 登录 `admin` 或 `manager` 账号，打开资产清单。在对应设备行点击“上传/替换”，选择该设备的原文件；再次上传会替换该设备已保存的文件。后端不按扩展名限制上传，按原始字节保存文件。
-2. 勾选一项或多项设备，点击“下载所选原文件”获取 ZIP。请至少勾选一项；没有选择时按钮不可用，空选择请求也会被拒绝。
-3. ZIP 中的 `导出说明.csv` 会逐项说明导出结果，并列出资产不存在或尚未上传原文件的项目。多个原文件同名时，导出会在文件名前加序号和资产编号，避免重名覆盖。
+2. 在设备行点击“下载原文件”可下载单台资产的文件。需要批量移交资产时，请按下文“下载所选资产离线交付包”操作。交付包会按资产编号归档原文件，并要求每项所选资产都已登记原文件。
 
 `examples/asset_download/` 提供三个不含真实资产信息的最小几何示例，可用于演示上传和下载：`sample-triangle.obj`、ASCII 格式的 `sample-triangle.stl`，以及 glTF 2.0 JSON 格式的 `sample-triangle.gltf`。这些示例展示常见格式，不构成扩展名限制。
 
-可用真实浏览器复现批量下载验收。脚本会启动临时数据库上的 FastAPI 和已构建的 Vue 前端，通过“房间设备清单”上传脱敏样例、勾选资产并下载 ZIP，核对解压后的原始字节、格式、同名文件区分和未上传提示，同时检查空选择会被拒绝。运行结果写入 `$TMPDIR/asset-original-file-download/verification.json`：
+## 下载所选资产离线交付包
+
+交付包适合按资产编号整理原文件并离线移交。先按“安装与一键运行”启动应用并以 `demo-admin` 登录，再打开“房间设备清单”，选择 A105 房间。可用仓库中的 [sample-triangle.obj](examples/asset_download/sample-triangle.obj) 和 [sample-triangle.stl](examples/asset_download/sample-triangle.stl) 演示：在两台设备各自行点击“上传/替换”，为每项所选资产登记一个原文件。
+
+在需要交付的设备行勾选资产选择框（位于“联系表”列左侧），至少选择一项，再点击“下载所选资产交付包”。每项所选资产都必须已登记原文件；如有缺失，下载会被拒绝，并提示对应资产及缺失原因。请先补齐文件后再下载。切换房间或设备状态筛选会清除当前选择。
+
+下载的 ZIP 包含 `资产清单.json` 和按资产编号归档的文件。原文件位于 `assets/asset-{资产编号的 URL 百分号编码}/原文件/`，已登记的三维模型原始字节会放在同一资产目录的 `关联文件/`。清单记录资产编号、名称、文件路径、文件名、类型及大小。使用说明中的 URL 不会被下载，也不写入清单。生成交付包前会检查每项资产的原文件，缺少原文件或已登记模型缺少内容时，下载会被拒绝。
+
+可运行真实浏览器冒烟测试，验证选择范围、ZIP 清单、关联模型原始字节和缺少原文件时的拒绝行为。脚本会创建临时 SQLite 数据库并填入测试用户、资产及确定性文件样例，启动 FastAPI 服务，再用 Chromium 操作已构建的 Vue 前端。测试需要 Python 3.11+、Node.js/npm、后端依赖、Python Playwright 和 Chromium，并需先构建前端。报告写入 `$TMPDIR/selected-asset-package/verification.json`，同目录还会保存页面截图 `selected-asset-package.png`、临时数据库、服务日志和下载的 ZIP：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-mkdir -p "$TMPDIR/venv/asset-original-download"
-python3 -m venv "$TMPDIR/venv/asset-original-download"
-source "$TMPDIR/venv/asset-original-download/bin/activate"
+mkdir -p "$TMPDIR/venv/selected-asset-package"
+python3 -m venv "$TMPDIR/venv/selected-asset-package"
+source "$TMPDIR/venv/selected-asset-package/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
 (cd frontend && npm ci && npm run build)
-python scripts/smoke_asset_original_file_download_ui.py --output "$TMPDIR/asset-original-file-download/verification.json"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/root/.cache/ms-playwright}"
+python scripts/smoke_selected_asset_package.py --output "$TMPDIR/selected-asset-package/verification.json"
 ```
 
-复用已安装的 Playwright Chromium；若缓存不在默认位置，可设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。
+脚本复用 Playwright 缓存中的 Chromium，默认位置为 `/root/.cache/ms-playwright`，不会重新下载浏览器。若缓存位于其他目录，可设置 `PLAYWRIGHT_BROWSERS_PATH`；也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定 Chromium 可执行文件路径。
 
 ## 借出、延期与归还
 
