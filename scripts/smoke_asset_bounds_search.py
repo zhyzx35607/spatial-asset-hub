@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -26,6 +27,42 @@ INTERIOR_ID = "bounds-interior-point"
 BOUNDARY_ID = "bounds-boundary-polygon"
 DISTANT_ID = "bounds-distant-point"
 UNKNOWN_ID = "bounds-unknown-geometry"
+
+
+def fingerprint(paths: list[Path]) -> dict:
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(path.relative_to(ROOT).as_posix().encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return {"sha256": digest.hexdigest(), "files": len(paths)}
+
+
+def provenance() -> dict:
+    def git(*arguments: str) -> str:
+        return subprocess.check_output(["git", *arguments], cwd=ROOT, text=True).strip()
+
+    tracked = git("ls-files", "-z", "--", "backend", "frontend", "scripts", "spatial_backend/triangle_bvh", ".github/workflows")
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    event = json.loads(Path(event_path).read_text()) if event_path else {}
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    run_id = os.environ.get("GITHUB_RUN_ID")
+    return {
+        "git_commit": git("rev-parse", "HEAD"),
+        "git_tree": git("rev-parse", "HEAD^{tree}"),
+        "git_parents": git("show", "-s", "--format=%P", "HEAD").split(),
+        "worktree_changes": git("status", "--porcelain").splitlines(),
+        "source": fingerprint([ROOT / name for name in tracked.split("\0") if name]),
+        "source_scope": "git ls-files -- backend frontend scripts spatial_backend/triangle_bvh .github/workflows；按路径和文件 SHA-256 聚合，不含审计材料，避免自引用",
+        "workflow_sha256": hashlib.sha256((ROOT / ".github/workflows/ci.yml").read_bytes()).hexdigest(),
+        "ci": {
+            "checkout_sha": os.environ.get("GITHUB_SHA"),
+            "pull_request_head_sha": event.get("pull_request", {}).get("head", {}).get("sha"),
+            "event": os.environ.get("GITHUB_EVENT_NAME"),
+            "run_id": run_id,
+            "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+            "run_url": f"https://github.com/{repository}/actions/runs/{run_id}" if repository and run_id else None,
+        },
+    }
 
 
 class ChineseParser(argparse.ArgumentParser):
@@ -177,6 +214,29 @@ def fixture_collection() -> dict:
     }
 
 
+def explicit_crs_collection() -> dict:
+    def named_crs(name: str) -> dict:
+        return {"type": "name", "properties": {"name": name}}
+
+    point = {"type": "Point", "coordinates": [120, 30.5]}
+    cases = [
+        ("crs84-boundary", "明确 CRS84 的西界接触点", {"crs": named_crs("OGC:CRS84"), "geometry": point}),
+        ("epsg4326-feature", "轴序未确认的 EPSG4326", {"crs": named_crs("EPSG:4326"), "geometry": point}),
+        ("epsg3857-geometry", "几何声明 EPSG3857", {"geometry": {**point, "crs": named_crs("EPSG:3857")}}),
+        ("ambiguous-crs", "不明确的坐标系", {"crs": None, "geometry": point}),
+        ("missing-geometry", "缺少几何的资产", {}),
+        ("invalid-coordinate", "非法坐标的资产", {"geometry": {"type": "Point", "coordinates": [181, 30.5]}}),
+        ("unsupported-line", "不支持的线几何", {"geometry": {"type": "LineString", "coordinates": [[120, 30], [121, 31]]}}),
+    ]
+    return {
+        "type": "FeatureCollection", "crs": named_crs("urn:ogc:def:crs:OGC:1.3:CRS84"),
+        "features": [
+            {"type": "Feature", "properties": {"asset_id": asset_id, "name": name}, **members}
+            for asset_id, name, members in cases
+        ],
+    }
+
+
 def attach_monitors(context, failures: dict[str, list[str]]) -> None:
     def watch_page(page) -> None:
         page.on("console", lambda message: failures["console_errors"].append(message.text) if message.type == "error" else None)
@@ -192,7 +252,7 @@ def verify_browser(playwright, env: dict[str, str], work_dir: Path, output_dir: 
     from playwright.sync_api import expect
 
     fixture = fixture_collection()
-    fixture_path = work_dir / "bounds-fixture.geojson"
+    fixture_path = output_dir / "bounds-fixture.geojson"
     fixture_path.write_text(json.dumps(fixture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     by_id = {feature["properties"]["asset_id"]: feature for feature in fixture["features"]}
     executable = cached_chromium(playwright)
@@ -245,8 +305,11 @@ def verify_browser(playwright, env: dict[str, str], work_dir: Path, output_dir: 
             if actual != ids:
                 raise AssertionError(f"地图记录不符：预期 {sorted(ids)}，实际 {sorted(actual)}")
 
-        def open_original(asset_id: str) -> None:
-            page.get_by_test_id(f"asset-card-{asset_id}").locator(".asset-card-main").click()
+        def open_original(asset_id: str, *, from_map: bool = False) -> None:
+            if from_map:
+                page.get_by_test_id("asset-map").locator(f'.map-feature[data-asset-id="{asset_id}"]').click()
+            else:
+                page.get_by_test_id(f"asset-card-{asset_id}").locator(".asset-card-main").click()
             panel = page.get_by_test_id("source-record")
             expect(panel.get_by_role("heading", name=by_id[asset_id]["properties"]["name"], exact=True)).to_be_visible()
             details = panel.locator("details.raw-record")
@@ -280,11 +343,13 @@ def verify_browser(playwright, env: dict[str, str], work_dir: Path, output_dir: 
             assert_map_ids({INTERIOR_ID, BOUNDARY_ID})
             expect(page.get_by_test_id(f"asset-card-{DISTANT_ID}")).to_have_count(0)
             report["classification"] = {"bounds": BOUNDS, "intersecting": [INTERIOR_ID, BOUNDARY_ID], "outside": [DISTANT_ID], "unknown": [UNKNOWN_ID]}
-            report["checks"].append("WGS84/CRS84 经度纬度范围查询精确分为相交 2、范围外 1、空间未知 1；接触东边界的多边形被计入")
+            report["checks"].append("未声明 CRS 按 RFC 7946 经度纬度查询，精确分为相交 2、范围外 1、空间未知 1；接触东边界的多边形被计入")
             open_original(INTERIOR_ID)
             screenshot("01-范围查询结果.png")
             open_original(BOUNDARY_ID)
-            report["checks"].append("从两个相交结果打开原始记录，内容与导入的 Point 和边界 Polygon 完全一致")
+            open_original(INTERIOR_ID, from_map=True)
+            open_original(BOUNDARY_ID, from_map=True)
+            report["checks"].append("分别从列表及地图打开 Point 和边界 Polygon 的既有详情入口，原始 JSON 均与导入记录完全一致")
 
             open_original(UNKNOWN_ID)
             expect(unknown_results).to_contain_text("未知")
@@ -318,6 +383,49 @@ def verify_browser(playwright, env: dict[str, str], work_dir: Path, output_dir: 
             report["checks"].append("无相交结果时计数为 0/3/1，空间未知不会被误算成范围外")
             apply_bounds(BOUNDS)
             assert_counts(2, 1, 1)
+
+            fixture = explicit_crs_collection()
+            fixture_path = output_dir / "explicit-crs-fixture.geojson"
+            fixture_path.write_text(json.dumps(fixture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            by_id = {feature["properties"]["asset_id"]: feature for feature in fixture["features"]}
+            page.get_by_test_id("asset-file-input").set_input_files(str(fixture_path))
+            apply_bounds(BOUNDS)
+            unknown_reasons = {
+                "epsg4326-feature": "坐标系无法确认",
+                "epsg3857-geometry": "坐标系无法确认",
+                "ambiguous-crs": "坐标系无法确认",
+                "missing-geometry": "缺少几何信息",
+                "invalid-coordinate": "坐标超出",
+                "unsupported-line": "暂不支持此几何类型：LineString",
+            }
+            assert_counts(1, 0, len(unknown_reasons))
+            assert_card_ids(main_results, {"crs84-boundary"})
+            assert_card_ids(unknown_results, set(unknown_reasons))
+            assert_map_ids({"crs84-boundary"})
+            open_original("crs84-boundary", from_map=True)
+            for asset_id, reason in unknown_reasons.items():
+                expect(page.get_by_test_id(f"asset-card-{asset_id}").locator(".unknown-reason")).to_contain_text(reason)
+                open_original(asset_id)
+            report["explicit_crs_classification"] = {
+                "bounds": BOUNDS, "intersecting": ["crs84-boundary"], "outside": [], "unknown_reasons": unknown_reasons,
+            }
+            screenshot("04-明确坐标系与不可判定分类.png")
+            report["checks"].append("集合及 Feature 明确 CRS84 的西界点相交；Feature EPSG4326、Geometry EPSG3857、不明 CRS、缺失几何、非法坐标、不支持几何逐条显示中文原因、仅列为空间未知且原始 JSON 全等，未知不绘制上图")
+
+            fixture["crs"] = {"type": "name", "properties": {"name": "EPSG:4326"}}
+            fixture["features"] = [by_id["crs84-boundary"]]
+            fixture_path = output_dir / "ambiguous-collection-fixture.geojson"
+            fixture_path.write_text(json.dumps(fixture, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            page.get_by_test_id("asset-file-input").set_input_files(str(fixture_path))
+            apply_bounds(BOUNDS)
+            assert_counts(0, 0, 1)
+            assert_card_ids(main_results, set())
+            assert_card_ids(unknown_results, {"crs84-boundary"})
+            assert_map_ids(set())
+            expect(unknown_results.locator(".unknown-reason")).to_contain_text("坐标系无法确认")
+            open_original("crs84-boundary")
+            screenshot("05-集合坐标系不可被覆盖.png")
+            report["checks"].append("集合 EPSG4326 不因 Feature 声明 CRS84 被覆盖：0/0/1，地图无伪造位置，既有列表详情仍保留原始记录")
             page.wait_for_load_state("networkidle")
     except Exception:
         if page is not None and not page.is_closed():
@@ -355,6 +463,7 @@ def main() -> int:
     try:
         from playwright.sync_api import sync_playwright
 
+        report["provenance"] = provenance()
         with tempfile.TemporaryDirectory(prefix="asset-bounds-private-", dir=temporary_root) as temporary:
             work_dir = Path(temporary)
             env = {
@@ -372,6 +481,7 @@ def main() -> int:
                 build_frontend(env, output_dir)
             if not (ROOT / "frontend/dist/index.html").is_file():
                 raise RuntimeError("缺少 frontend/dist/index.html，请去掉 --skip-build 先构建前端。")
+            report["provenance"]["frontend_dist"] = fingerprint([path for path in (ROOT / "frontend/dist").rglob("*") if path.is_file()])
             with sync_playwright() as playwright:
                 verify_browser(playwright, env, work_dir, output_dir, report)
         if any(report["browser_errors"].values()):
@@ -383,6 +493,10 @@ def main() -> int:
         report["error"] = str(error).replace(password, "[已隐藏]")
     finally:
         report["error_counts"] = {name: len(errors) for name, errors in report["browser_errors"].items()}
+        report["evidence_sha256"] = {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(output_dir.iterdir()) if path.suffix in {".png", ".geojson"}
+        }
         report_path = output_dir / "report.json"
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"验收报告：{report_path}", flush=True)

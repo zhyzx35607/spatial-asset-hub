@@ -1,0 +1,334 @@
+{
+  "status": "passed",
+  "baseline_commit": "e8b68440b0725defaf27a672c57f8e8d5001ccf2",
+  "first_feature_commit": "3c0074dd5eaad017693eea7741234aba70cedec9",
+  "scope": "比较基线与当前工作树；不以新增用例替换既有检查，不以通过本报告作为业务批准",
+  "workflow": {
+    "sha256": "168760a91f21dc8dbefc8d6cc966f3ed0684b3ab257777630d19bf9050dd3703",
+    "added_steps_only": [
+      {
+        "name": "验证空间资产范围筛选与详情",
+        "env": {
+          "TMPDIR": "${{ runner.temp }}"
+        },
+        "run": "python scripts/smoke_asset_bounds_search.py --skip-build --output-dir \"${{ runner.temp }}/asset-bounds-search\""
+      },
+      {
+        "name": "上传范围筛选浏览器证据",
+        "if": "always()",
+        "uses": "actions/upload-artifact@v4",
+        "with": {
+          "name": "asset-bounds-search-evidence",
+          "path": "${{ runner.temp }}/asset-bounds-search",
+          "retention-days": 7
+        }
+      }
+    ],
+    "all_original_structure_preserved_after_removing_added_steps": true,
+    "round3_workflow_unchanged": true
+  },
+  "asset_geojson_tests": {
+    "original_cases_retained": 3,
+    "original_expect_lines_retained_verbatim_with_multiplicity": 9,
+    "demo_loading_change": "JSON.parse(demoAssetsText) as AssetFeatureCollection → parseAssetCollection(JSON.parse(demoAssetsText))",
+    "other_changes": "中文化标题；增加精确几何、CRS、未知及边界用例；原 CSV 断言逐字保留",
+    "round3_unit_tests_unchanged": true
+  },
+  "pages_smoke": {
+    "only_replacements": [
+      [
+        "LOCAL MAP · NO TILES REQUIRED",
+        "本地地图 · 无需底图"
+      ],
+      [
+        "sourceRecord.getByText('Open original GeoJSON record')",
+        "sourceRecord.getByTestId('asset-raw-record')"
+      ],
+      [
+        "page.getByTestId('asset-card-pressure-monitor-north').getByRole('button', { name: 'Open North Pressure Monitor record' })",
+        "page.getByTestId('asset-card-pressure-monitor-north').getByTestId('asset-open-pressure-monitor-north')"
+      ]
+    ],
+    "otherwise_byte_equivalent": true
+  },
+  "existing_test_files_compared": 71,
+  "other_existing_test_files_byte_identical": [
+    {
+      "path": "backend/tests/conftest.py",
+      "sha256": "09d099445f27a382d7ff56de5150bdd33f1ac492d53e07edcc85c7d56f7b17dd"
+    },
+    {
+      "path": "backend/tests/test_asset_checkout_smoke.py",
+      "sha256": "4bbb58bc1e591fb485a575715885f6a7a6b81e403d5e8e9e8b3b675beda56d98"
+    },
+    {
+      "path": "backend/tests/test_asset_labels.py",
+      "sha256": "113fb301c848ce2b3738a22d592499855ca3b3ad40e8f940acb830abdc72e9f4"
+    },
+    {
+      "path": "backend/tests/test_asset_models.py",
+      "sha256": "bd127a6d5d34bd28e03e0cb80201c43b1bcbf3159a4e778d307f52f627398d15"
+    },
+    {
+      "path": "backend/tests/test_asset_movements.py",
+      "sha256": "74bd783b733afbc4b7227de40eb80ef126150865bab15a5e83af0e032b8db85a"
+    },
+    {
+      "path": "backend/tests/test_asset_original_files.py",
+      "sha256": "1a0e7111ebeeb763bdfa34349262404d79425c415f8f47525f5f383002982a5b"
+    },
+    {
+      "path": "backend/tests/test_asset_quick_guides.py",
+      "sha256": "473f1fa7dd5ee122974e74b0261f2c6a6d9d21cf357a842481097fda5af28513"
+    },
+    {
+      "path": "backend/tests/test_asset_tags.py",
+      "sha256": "a4443988009a97a03a1f4e656a6b10bec664e6882fbde7a9c9764d85357699a9"
+    },
+    {
+      "path": "backend/tests/test_asset_warranty.py",
+      "sha256": "5ca690d34a34ba2cddda66230742e7d3acf6bf111101d774cb9dcb274a2d47bb"
+    },
+    {
+      "path": "backend/tests/test_checkout.py",
+      "sha256": "41f060aa9a814cdbf6df92981a3804167d21dfb68a8085e3ad2e57a6ce6b3a48"
+    },
+    {
+      "path": "backend/tests/test_dxf_parser.py",
+      "sha256": "8dd1e185c7c119bc4c5c4d4f8b933a19fdc7c64e8a1365c677171523007abd9d"
+    },
+    {
+      "path": "backend/tests/test_equipment_checkout.py",
+      "sha256": "37292692e9bad7d0368623a962b2f6d63e63684c943ba4aabb235039f8950635"
+    },
+    {
+      "path": "backend/tests/test_equipment_reservations.py",
+      "sha256": "cd2acada43ea13b259b5773a0d95af66649f590c1395e7044db6d0552f792a28"
+    },
+    {
+      "path": "backend/tests/test_floorplan_map.py",
+      "sha256": "fbeb6c55b56ce146c91db3766863b25729d8d3e5a9cfde5ef9d1f1873646a549"
+    },
+    {
+      "path": "backend/tests/test_floorplans.py",
+      "sha256": "9def4a43e50ed431a3c84e0b93169d9c9e01239ed4489a8be3ef72ecbfde0eee"
+    },
+    {
+      "path": "backend/tests/test_maintenance_calendar.py",
+      "sha256": "fdc2fa6dc3462d0f8a28fa4c2bfb30d7b4680be0b59eea0afb07210628f532ab"
+    },
+    {
+      "path": "backend/tests/test_maintenance_history.py",
+      "sha256": "fa9694653e65ae09e973546f98bab2312b173cc8b0b5ad2b74204a646b2e82dc"
+    },
+    {
+      "path": "backend/tests/test_maintenance_orders.py",
+      "sha256": "17993ff02023a28eb916b6426c0238ded576e7d93f0d2ec96b79985e697de3b7"
+    },
+    {
+      "path": "backend/tests/test_quota_engine.py",
+      "sha256": "9ddcb58d1857d1a41181993851ad5fae337a32e2edd0149619f5b92e6e0ed4db"
+    },
+    {
+      "path": "backend/tests/test_repair_requests.py",
+      "sha256": "16fdccc97213b9de3d668a714ae8a8dd025281380ef1e753bf16e4b2ce4b19f4"
+    },
+    {
+      "path": "backend/tests/test_room_audits.py",
+      "sha256": "fb3737af0f83762487a5bdb2d39c23d0918be28555252585475274424fc78d7f"
+    },
+    {
+      "path": "backend/tests/test_room_inventories.py",
+      "sha256": "edb616bab18826856adb9004727904be2499884183599e4b05eb8bbbcb876f58"
+    },
+    {
+      "path": "backend/tests/test_room_inventory_view.py",
+      "sha256": "db04b094431dea7066b8bf40022229794e7853ecf49e078e3f8c69e2603935c4"
+    },
+    {
+      "path": "backend/tests/test_v2_features.py",
+      "sha256": "52dd50fdfea9e5135d1efb957acf8adb473f7508e3c6912c009a11094693c648"
+    },
+    {
+      "path": "backend/tests/test_workflows_and_api.py",
+      "sha256": "92e36c434666b6e3e8a95c89378015e462898cb4d77dab63acae92b579eeed1d"
+    },
+    {
+      "path": "frontend/tests/RoomAssetInventoryDownload.spec.ts",
+      "sha256": "89c0206d9a7fc8dda4cddf172928e7eae4aed0f2edfc22970a327bf0537a6b02"
+    },
+    {
+      "path": "frontend/tests/assetContactSheet.spec.ts",
+      "sha256": "ad87db195481abba2c39303777e0796cf8ea519afe72900ff7ad7b2f6a13c574"
+    },
+    {
+      "path": "frontend/tests/assetLabels.spec.ts",
+      "sha256": "c46c4d0673198e4693e214a6ae2eb400b7f0794011934c6b849550411b9c210b"
+    },
+    {
+      "path": "frontend/tests/assetModelPreview.spec.ts",
+      "sha256": "d119bf64f8c320556f35f70e4f0517f5c5612d803a0b9197bfed89ea3871d330"
+    },
+    {
+      "path": "frontend/tests/assetMovementApi.spec.ts",
+      "sha256": "eed8bcc5c5e9c948b31a71217d79c3e7fc8d7f5bc5fe60ad4ab0bba998a0a0b5"
+    },
+    {
+      "path": "frontend/tests/assetOriginalFilesApi.spec.ts",
+      "sha256": "07f24fee8c7f551e5437ad69959f61b5932c23b7206c5ab3549c67cac36b36ca"
+    },
+    {
+      "path": "frontend/tests/depreciationReport.spec.ts",
+      "sha256": "0e72cb7d889143a034f328ee9acd2d460aac44da5a2a77840bcdf8592b08d199"
+    },
+    {
+      "path": "frontend/tests/equipmentCheckout.spec.ts",
+      "sha256": "8813e686a3a06ef5695a13d7e5c274d8159f5c5eb7cea7c1a434e49718bcd025"
+    },
+    {
+      "path": "frontend/tests/floorplanLocator.spec.ts",
+      "sha256": "e2a020647b4f10e1990aad4733f75bf95ce85f924a47c6f3b7300545fbae926d"
+    },
+    {
+      "path": "frontend/tests/linkedModelComparison.spec.ts",
+      "sha256": "8d0f5077be65d034d97c5f916998a6abb54bb6cf388ae683d0a417caf2e9c4d2"
+    },
+    {
+      "path": "frontend/tests/maintenanceCalendar.spec.ts",
+      "sha256": "39914314d4bd98fee318a7c76f5d43e54d6048e4ff55af40285be2496d9bfa29"
+    },
+    {
+      "path": "frontend/tests/modelGeometry.spec.ts",
+      "sha256": "605e97c7b6500bbc7cb79852c0adbfe3a4e15ed43e7c160dc97c35528daf81ea"
+    },
+    {
+      "path": "frontend/tests/planning.spec.ts",
+      "sha256": "7d12bd0ca3cd4ce15202c77695ef3f8d2aebd4a943d4c376c809934aecf9aebe"
+    },
+    {
+      "path": "frontend/tests/roomAssetComparison.spec.ts",
+      "sha256": "1d6fe2025168334bdecbaad2ac64a7b6a03efe88112672e0391720a3418b4a89"
+    },
+    {
+      "path": "frontend/tests/roomAssetLabels.spec.ts",
+      "sha256": "25e92e0f112123da7a7644ff112d95cc8d25a91eeeef936e3b21d16180d71e67"
+    },
+    {
+      "path": "frontend/tests/roomAssetMovement.spec.ts",
+      "sha256": "dccebc44358d59ad9d36bd710a8124785c507dcac81baf0096fd3449b3def405"
+    },
+    {
+      "path": "frontend/tests/spatial.spec.ts",
+      "sha256": "895919db968764e433bb24119884c836f61582d0b584f0c7f5bf4644433e1ebe"
+    },
+    {
+      "path": "scripts/smoke-asset-labels.py",
+      "sha256": "4ab4250278da1449c6918b071076517eb73a4b4613bdfb9db49c80363a170451"
+    },
+    {
+      "path": "scripts/smoke-equipment-checkout.py",
+      "sha256": "d72f3ae2164b39845c1d98d31beb43c8e3825a95a7a9fa45d8c2cc801b358b74"
+    },
+    {
+      "path": "scripts/smoke-equipment-reservations.mjs",
+      "sha256": "4a15013a70d16762571aa700c083bb7fc40b52138c3c123c6bae1a613230dee8"
+    },
+    {
+      "path": "scripts/smoke-room-stocktake.mjs",
+      "sha256": "7b14199c2fd1033942cd17dd2121a3e705ae6cc363f1c80bed6b71a4cd48d03e"
+    },
+    {
+      "path": "scripts/smoke_asset_bundle_download.py",
+      "sha256": "427ce3782d16003d43301336c016f74fd7a1c3a32b02d304c62d09abdc5506fa"
+    },
+    {
+      "path": "scripts/smoke_asset_depreciation.py",
+      "sha256": "445143b6fd49e88c6f0c184ef62b8ca407f0d392d7be2b817626bad8dc510048"
+    },
+    {
+      "path": "scripts/smoke_asset_model_preview_ui.py",
+      "sha256": "680dddfb17f7b678ca656cd741ba6441f74f9dd3536ea6a700773af408676f36"
+    },
+    {
+      "path": "scripts/smoke_asset_movements_ui.py",
+      "sha256": "e2f9b3fdc2540fcb58a7ff03ec13be43e072d414a242d3ad6100b19b6863fdee"
+    },
+    {
+      "path": "scripts/smoke_asset_original_file_download_ui.py",
+      "sha256": "eaea798c266eca470396d99f68e5d44002c46e17c162de067120f8ba1bc169e9"
+    },
+    {
+      "path": "scripts/smoke_asset_quick_guides_ui.py",
+      "sha256": "567805663ee4f681401277bfb021489b35eb7e6f3b40d1652a06df4303ff40bb"
+    },
+    {
+      "path": "scripts/smoke_asset_tags.py",
+      "sha256": "b37ff128a351d79615c5011023e5438769f47fd1cd51c0372af2fc5b982440ba"
+    },
+    {
+      "path": "scripts/smoke_asset_warranty_ui.py",
+      "sha256": "b8b9267f7feaf7d170f97f4c7af49fca70566d84372ccd41055de1f28c8e0bcb"
+    },
+    {
+      "path": "scripts/smoke_equipment_checkout_ui.py",
+      "sha256": "af6a7a776b20d4b2be1e4baf42ded6deb816186567e6cbb53a37ce7a4afb8249"
+    },
+    {
+      "path": "scripts/smoke_floorplan_map.py",
+      "sha256": "33241fd46fa41888ba0ebf71ac782f865aecc33a6b73c557868f18a1a7f33a20"
+    },
+    {
+      "path": "scripts/smoke_linked_comparison_ci_recovery.py",
+      "sha256": "88b8a34429951902cbc32b005b82c2e06ce0d35d7d2cae44532f46071c2cf0a4"
+    },
+    {
+      "path": "scripts/smoke_linked_model_comparison.py",
+      "sha256": "7ac5c22d6d56382864babd5721c3cdb74bd95bf2ae66e65f5c8e15d669236bbc"
+    },
+    {
+      "path": "scripts/smoke_linked_model_comparison.sh",
+      "sha256": "0dd94ab6b6f132cd9224efd4cd5c62ecccfc272b326ffd0cd2c4da250ba007f9"
+    },
+    {
+      "path": "scripts/smoke_maintenance_history_ui.py",
+      "sha256": "bf94c1fefd6768c6b5508543350dec43c4893960df54df93097f47addbe7e952"
+    },
+    {
+      "path": "scripts/smoke_maintenance_schedule.py",
+      "sha256": "ae795322adbb6a303bbe09abcb0be01f126cef139ff18a886fcda1479e66f085"
+    },
+    {
+      "path": "scripts/smoke_model_dimensions.py",
+      "sha256": "668e94a449db8884baa2cbd43e74e3ea5497aec665e0857149eb353b592af61e"
+    },
+    {
+      "path": "scripts/smoke_model_dimensions.sh",
+      "sha256": "1292fae8711002331ad2ef59d035adf765c6e776ff9efd37e022c76726a33a83"
+    },
+    {
+      "path": "scripts/smoke_repair_requests.py",
+      "sha256": "4f0ab525d41b1d0ed6a1c130946a5ef4aa1ca7fd33df1efc0bdf5d92f7a72ed9"
+    },
+    {
+      "path": "scripts/smoke_room_inventory.py",
+      "sha256": "1b480c37f7c4ed8024d7de6361effb565e525b76f74d7a40493209aa6fac70ee"
+    },
+    {
+      "path": "scripts/smoke_room_inventory_ui.py",
+      "sha256": "8b572d639bed8e1787149d2ae31e5b5a23f321e3679cb69b0b2d287b87cb061d"
+    },
+    {
+      "path": "spatial_backend/triangle_bvh/tests/test_bvh.py",
+      "sha256": "a7092c7791d35be4ddeb59241369f990945ffef160aad32ee05c64fd7adccc96"
+    },
+    {
+      "path": "tests/test_asset_labels.py",
+      "sha256": "d8afacbe726502c63ae257e6a679a9ac29a38f95d91b97e83d1f2845d9741355"
+    },
+    {
+      "path": "tests/test_label_sheet.py",
+      "sha256": "d25b4869236a57cb16357cae061babae47878c564cba1ca2ccf3509217ed3595"
+    }
+  ],
+  "round3_scope": "仅增强范围浏览器烟测和来源元数据；不改功能、工作流、单元测试或原 linked-model 烟测"
+}
