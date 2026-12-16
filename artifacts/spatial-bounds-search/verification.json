@@ -1,0 +1,20 @@
+{
+  "status": "passed",
+  "application": "真实 FastAPI、临时 SQLite、生产构建 Vue 前端与 Chromium",
+  "commands": [
+    "python -B scripts/smoke_asset_bounds_search.py --output-dir \"$TMPDIR/asset-bounds-search-default-final\"",
+    "python -B scripts/smoke_asset_bounds_search.py --skip-build --output-dir \"$TMPDIR/asset-bounds-search-skip-final\""
+  ],
+  "checks": [
+    "两种运行模式均通过真实 GeoJSON 上传、登录与范围查询",
+    "查询结果相交 2、范围外 1、空间未知 1；边界接触多边形计为相交",
+    "原始 Point、Polygon 和 geometry:null 记录保留；未知位置不绘制到地图",
+    "无效范围、清空范围和无相交结果通过验证",
+    "控制台错误、页面异常、HTTP 5xx 均为 0；服务和临时目录均清理"
+  ],
+  "screenshots": ["范围查询结果.png"],
+  "runtime_reports": [
+    "$TMPDIR/asset-bounds-search-default-final/report.json",
+    "$TMPDIR/asset-bounds-search-skip-final/report.json"
+  ]
+}

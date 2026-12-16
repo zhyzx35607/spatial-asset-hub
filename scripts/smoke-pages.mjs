@@ -48,7 +48,7 @@ async function verifyAssetShortlist(page) {
   assert.equal(await page.getByTestId('asset-card-greenbelt-riverside').count(), 0, 'property filter should hide Open Space records');
 
   const map = page.getByTestId('asset-map');
-  assert.equal(await map.locator('.map-caption').textContent(), 'LOCAL MAP · NO TILES REQUIRED', 'map must render locally while the browser is offline');
+  assert.equal(await map.locator('.map-caption').textContent(), '本地地图 · 无需底图', 'map must render locally while the browser is offline');
   const mapBox = await map.boundingBox();
   assert.ok(mapBox, 'asset map must be visible');
   const viewBox = await map.getAttribute('viewBox');
@@ -71,12 +71,12 @@ async function verifyAssetShortlist(page) {
   await map.locator('[data-asset-id="water-main-west"]').click();
   const sourceRecord = page.getByTestId('source-record');
   await sourceRecord.getByRole('heading', { name: 'Canal Water Main' }).waitFor();
-  await sourceRecord.getByText('Open original GeoJSON record').click();
+  await sourceRecord.getByTestId('asset-raw-record').click();
   const originalRecord = sourceRecord.locator('pre');
   await originalRecord.waitFor();
   assert.match(await originalRecord.innerText(), /"id": "water-main-west"/, 'map marker must open the original imported record');
 
-  await page.getByTestId('asset-card-pressure-monitor-north').getByRole('button', { name: 'Open North Pressure Monitor record' }).click();
+  await page.getByTestId('asset-card-pressure-monitor-north').getByTestId('asset-open-pressure-monitor-north').click();
   await sourceRecord.getByRole('heading', { name: 'North Pressure Monitor' }).waitFor();
   assert.match(await originalRecord.innerText(), /"id": "pressure-monitor-north"/, 'result row must open its original imported record');
 

@@ -132,12 +132,23 @@ jobs:
           SMOKE_SKIP_BUILD: '1'
           TMPDIR: ${{ runner.temp }}
         run: scripts/smoke_linked_model_comparison.sh "${{ runner.temp }}/linked-model-comparison"
+      - name: 验证空间资产范围筛选与详情
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_asset_bounds_search.py --skip-build --output-dir "${{ runner.temp }}/asset-bounds-search"
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: linked-model-comparison-evidence
           path: ${{ runner.temp }}/linked-model-comparison
+          retention-days: 7
+      - name: 上传范围筛选浏览器证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-bounds-search-evidence
+          path: ${{ runner.temp }}/asset-bounds-search
           retention-days: 7
 
   deploy-pages:
