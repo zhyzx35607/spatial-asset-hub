@@ -200,24 +200,27 @@ python scripts/smoke_asset_model_preview_ui.py
 
 交付包适合按资产编号整理原文件并离线移交。先按“安装与一键运行”启动应用并以 `demo-admin` 登录，再打开“房间设备清单”，选择 A105 房间。可用仓库中的 [sample-triangle.obj](examples/asset_download/sample-triangle.obj) 和 [sample-triangle.stl](examples/asset_download/sample-triangle.stl) 演示：在两台设备各自行点击“上传/替换”，为每项所选资产登记一个原文件。
 
-在需要交付的设备行勾选资产选择框（位于“联系表”列左侧），至少选择一项，再点击“下载所选资产交付包”。每项所选资产都必须已登记原文件；如有缺失，下载会被拒绝，并提示对应资产及缺失原因。请先补齐文件后再下载。切换房间或设备状态筛选会清除当前选择。
+在需要交付的设备行勾选资产选择框（位于“联系表”列左侧），至少选择一项，再点击“下载所选资产交付包”。页面会显示“已选择 X 台资产”。每项所选资产都必须已登记原文件；如有缺失，下载会被拒绝，并提示对应资产及缺失原因。请先补齐文件后再下载。切换房间或设备状态筛选会清空当前选择。标签筛选隐藏不匹配的设备时会保留这些设备的选择状态，因此被隐藏但仍选中的设备也会包含在交付包中。
 
 下载的 ZIP 包含 `资产清单.json` 和按资产编号归档的文件。原文件位于 `assets/asset-{资产编号的 URL 百分号编码}/原文件/`，已登记的三维模型原始字节会放在同一资产目录的 `关联文件/`。清单记录资产编号、名称、文件路径、文件名、类型及大小。使用说明中的 URL 不会被下载，也不写入清单。生成交付包前会检查每项资产的原文件，缺少原文件或已登记模型缺少内容时，下载会被拒绝。
 
-可运行真实浏览器冒烟测试，验证选择范围、ZIP 清单、关联模型原始字节和缺少原文件时的拒绝行为。脚本会创建临时 SQLite 数据库并填入测试用户、资产及确定性文件样例，启动 FastAPI 服务，再用 Chromium 操作已构建的 Vue 前端。测试需要 Python 3.11+、Node.js/npm、后端依赖、Python Playwright 和 Chromium，并需先构建前端。报告写入 `$TMPDIR/selected-asset-package/verification.json`，同目录还会保存页面截图 `selected-asset-package.png`、临时数据库、服务日志和下载的 ZIP：
+可运行真实 Chromium 浏览器烟测，验证页面筛选和选择、原文件与关联模型上传、交付 ZIP 内容，以及缺少原文件时的提示。烟测会创建临时 SQLite 数据库和测试账号，启动 FastAPI 并操作已构建的前端，退出时清理数据库和服务日志。运行环境需 Python 3.11+、Node.js/npm，并安装后端依赖、Playwright 和 Chromium，再构建前端：
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-mkdir -p "$TMPDIR/venv/selected-asset-package"
-python3 -m venv "$TMPDIR/venv/selected-asset-package"
-source "$TMPDIR/venv/selected-asset-package/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
+python -m playwright install chromium
 (cd frontend && npm ci && npm run build)
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-/root/.cache/ms-playwright}"
-python scripts/smoke_selected_asset_package.py --output "$TMPDIR/selected-asset-package/verification.json"
+python scripts/smoke_selected_asset_package.py
 ```
 
-脚本复用 Playwright 缓存中的 Chromium，默认位置为 `/root/.cache/ms-playwright`，不会重新下载浏览器。若缓存位于其他目录，可设置 `PLAYWRIGHT_BROWSERS_PATH`；也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定 Chromium 可执行文件路径。
+脚本从仓库根目录运行且不接受输出路径参数。报告和下载的 ZIP 默认写入 `$TMPDIR/selected-asset-package/`，未设置 `TMPDIR` 时写入系统临时目录。该目录还会保存 `screenshots/package-selection.png` 和 `screenshots/missing-original-error.png`。Playwright 使用其默认 Chromium 缓存，也可设置 `PLAYWRIGHT_BROWSERS_PATH` 指向浏览器缓存，或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`（兼容变量 `SMOKE_CHROMIUM`）指定 Chromium 可执行文件。
+
+后端和前端自动化测试也可分别运行，分别核对 ZIP 内容及界面选择行为。运行前需安装后端依赖，并在 `frontend/` 中安装 npm 依赖：
+
+```bash
+(cd backend && python -m pytest tests/test_asset_selected_package.py -q)
+(cd frontend && npm run test -- tests/RoomAssetInventoryDownload.spec.ts)
+```
 
 ## 借出、延期与归还
 
