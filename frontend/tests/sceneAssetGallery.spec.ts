@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RoomAssetInventoryPage from '../src/components/RoomAssetInventoryPage.vue'
+import SceneAssetGallery from '../src/components/SceneAssetGallery.vue'
 import { spatialApi } from '../src/services/api'
 import type { RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../src/types/roomAssets'
 import type { Room } from '../src/types/spatial'
@@ -294,6 +295,7 @@ describe('房间场景资产画廊', () => {
     const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
 
     expect(gallery.findAll('input[type="checkbox"]')).toHaveLength(2)
+    expect(gallery.text()).toContain('请选择要下载的模型')
     expect(gallery.get('[data-testid="scene-asset-download-selected-models"]').attributes('disabled')).toBeDefined()
     await gallery.get('[data-testid="scene-asset-select-model-EQ-STL"]').setValue(true)
     expect(gallery.text()).toContain('已选 1 / 2 个可见关联模型')
@@ -327,6 +329,96 @@ describe('房间场景资产画廊', () => {
     expect(gallery.get('[data-testid="scene-asset-download-selected-models"]').attributes('disabled')).toBeDefined()
     await gallery.get('[data-testid="scene-asset-download-selected-models"]').trigger('click')
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('保留批量下载接口返回的中文错误详情', async () => {
+    const apiMessage = '所选模型不属于当前房间，无法打包下载。'
+    const response = {
+      ok: false,
+      status: 409,
+      json: vi.fn().mockResolvedValue({ detail: apiMessage }),
+    } as unknown as Response
+    const fetchMock = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetchMock)
+    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory([asset('EQ-OBJ', '房间模型', 41)]))
+
+    const wrapper = mountInventory()
+    await flushPromises()
+    const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
+    await gallery.get('[data-testid="scene-asset-select-model-EQ-OBJ"]').setValue(true)
+    await gallery.get('[data-testid="scene-asset-download-selected-models"]').trigger('click')
+    await flushPromises()
+
+    expect(gallery.get('[data-testid="scene-asset-batch-download-error"]').text()).toBe(apiMessage)
+  })
+
+  it('忽略旧场景的批量下载错误，且新场景不继承旧选择或反馈', async () => {
+    let rejectRequest!: (reason?: unknown) => void
+    const fetchMock = vi.fn(() => new Promise<Response>((_resolve, reject) => {
+      rejectRequest = reject
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const oldAsset = asset('EQ-OLD', '旧房间模型', 41)
+    const nextAsset = { ...asset('EQ-NEW', '新房间模型', 42), assigned_room_id: 2 }
+    const wrapper = mount(SceneAssetGallery, {
+      props: {
+        assets: [oldAsset], roomLabel: 'A101 · 设备间', roomId: 1,
+        emptyMessage: '当前房间场景暂无关联资产。',
+      },
+    })
+    const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
+    await gallery.get('[data-testid="scene-asset-select-model-EQ-OLD"]').setValue(true)
+    await gallery.get('[data-testid="scene-asset-download-selected-models"]').trigger('click')
+    expect(fetchMock).toHaveBeenCalledWith('/api/rooms/1/model-files/batch-download', expect.objectContaining({
+      body: JSON.stringify({ asset_ids: ['EQ-OLD'] }),
+    }))
+
+    await wrapper.setProps({ assets: [nextAsset], roomLabel: 'A102 · 检测间', roomId: 2 })
+    rejectRequest(new Error('旧房间模型下载失败'))
+    await flushPromises()
+
+    expect(gallery.text()).toContain('请选择要下载的模型')
+    expect(gallery.text()).not.toContain('旧房间模型')
+    expect(gallery.text()).not.toContain('旧房间模型下载失败')
+    expect(gallery.find('[data-testid="scene-asset-batch-download-error"]').exists()).toBe(false)
+    expect((gallery.get('[data-testid="scene-asset-select-model-EQ-NEW"]').element as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('场景切换后不保存旧场景的批量下载结果', async () => {
+    let resolveBlob!: (blob: Blob) => void
+    const archive = new Blob(['old room archive'], { type: 'application/zip' })
+    const response = {
+      ok: true,
+      headers: new Headers(),
+      blob: vi.fn(() => new Promise<Blob>((resolve) => {
+        resolveBlob = resolve
+      })),
+    } as unknown as Response
+    const fetchMock = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(SceneAssetGallery, {
+      props: {
+        assets: [asset('EQ-OLD', '旧房间模型', 41)], roomLabel: 'A101 · 设备间', roomId: 1,
+        emptyMessage: '当前房间场景暂无关联资产。',
+      },
+    })
+    const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
+    await gallery.get('[data-testid="scene-asset-select-model-EQ-OLD"]').setValue(true)
+    await gallery.get('[data-testid="scene-asset-download-selected-models"]').trigger('click')
+    await flushPromises()
+
+    await wrapper.setProps({
+      assets: [{ ...asset('EQ-NEW', '新房间模型', 42), assigned_room_id: 2 }],
+      roomLabel: 'A102 · 检测间', roomId: 2,
+    })
+    resolveBlob(archive)
+    await flushPromises()
+
+    expect(URL.createObjectURL).not.toHaveBeenCalled()
+    expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
+    expect(gallery.find('p[role="status"]').exists()).toBe(false)
   })
 
   it('无模型资产禁用画廊模型下载，但仍能从表格独立下载资产原文件', async () => {

@@ -16,11 +16,20 @@ const downloadingRoomModels = ref(false)
 const batchDownloadError = ref('')
 const batchDownloadMessage = ref('')
 const modelAssets = computed(() => props.assets.filter((asset) => asset.model_preview?.download_url))
+let activeDownloadToken = 0
 
-watch(() => props.assets, () => {
+function downloadScope() {
+  return JSON.stringify([props.roomId, modelAssets.value.map((asset) => asset.asset_id)])
+}
+
+watch(() => [props.roomId, props.assets] as const, () => {
   failedThumbnailIds.value = new Set()
   const visibleModelAssetIds = new Set(modelAssets.value.map((asset) => asset.asset_id))
   selectedModelAssetIds.value = new Set([...selectedModelAssetIds.value].filter((assetId) => visibleModelAssetIds.has(assetId)))
+  batchDownloadError.value = ''
+  batchDownloadMessage.value = ''
+  activeDownloadToken += 1
+  downloadingRoomModels.value = false
 })
 
 function mediaUrl(path: string) {
@@ -115,26 +124,45 @@ function saveBlob(blob: Blob, filename: string) {
 }
 
 async function downloadRoomModels() {
-  if (downloadingRoomModels.value || !selectedModelAssetIds.value.size) return
+  if (downloadingRoomModels.value) return
+  const visibleModelAssetIds = new Set(modelAssets.value.map((asset) => asset.asset_id))
+  const assetIds = [...selectedModelAssetIds.value].filter((assetId) => visibleModelAssetIds.has(assetId))
+  if (!assetIds.length) {
+    selectedModelAssetIds.value = new Set()
+    batchDownloadError.value = modelAssets.value.length ? '请先选择当前筛选下可下载的模型。' : ''
+    batchDownloadMessage.value = ''
+    return
+  }
+
+  selectedModelAssetIds.value = new Set(assetIds)
   downloadingRoomModels.value = true
   batchDownloadError.value = ''
   batchDownloadMessage.value = ''
+  const requestToken = ++activeDownloadToken
+  const requestScope = downloadScope()
+  const roomId = props.roomId
   try {
-    const assetIds = [...selectedModelAssetIds.value]
-    const response = await fetch(`${API_BASE}/api/rooms/${props.roomId}/model-files/batch-download`, {
+    const response = await fetch(`${API_BASE}/api/rooms/${roomId}/model-files/batch-download`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ asset_ids: assetIds }),
     })
     if (!response.ok) throw await responseError(response)
     const blob = await response.blob()
-    const filename = responseFilename(response.headers, `房间${props.roomId}-模型文件.zip`)
+    const filename = responseFilename(response.headers, `房间${roomId}-模型文件.zip`)
+    if (requestToken !== activeDownloadToken || requestScope !== downloadScope()) return
     saveBlob(blob, filename)
-    batchDownloadMessage.value = `已下载所选 ${assetIds.length} 个可见关联模型：${filename}。`
+    if (requestToken === activeDownloadToken && requestScope === downloadScope()) {
+      batchDownloadMessage.value = `已下载所选 ${assetIds.length} 个可见关联模型：${filename}。`
+    }
   } catch (error) {
-    batchDownloadError.value = (error as Error).message || '无法下载当前房间的模型文件。'
+    if (requestToken === activeDownloadToken && requestScope === downloadScope()) {
+      batchDownloadError.value = (error as Error).message || '无法下载当前房间的模型文件。'
+    }
   } finally {
-    downloadingRoomModels.value = false
+    if (requestToken === activeDownloadToken && requestScope === downloadScope()) {
+      downloadingRoomModels.value = false
+    }
   }
 }
 </script>
@@ -151,7 +179,7 @@ async function downloadRoomModels() {
     </header>
 
     <div class="gallery-batch-download">
-      <span v-if="modelAssets.length" class="gallery-batch-download-hint">已选 {{ selectedModelAssetIds.size }} / {{ modelAssets.length }} 个可见关联模型</span>
+      <span v-if="modelAssets.length" class="gallery-batch-download-hint">{{ selectedModelAssetIds.size ? `已选 ${selectedModelAssetIds.size} / ${modelAssets.length} 个可见关联模型` : `请选择要下载的模型 · 已选 0 / ${modelAssets.length} 个可见关联模型` }}</span>
       <span v-else class="gallery-batch-download-hint" data-testid="scene-asset-no-downloadable-models">当前筛选下没有可下载的关联模型</span>
       <button v-if="modelAssets.length" type="button" class="gallery-selection-action" :disabled="selectedModelAssetIds.size === modelAssets.length" @click="selectAllModels">全选模型</button>
       <button v-if="selectedModelAssetIds.size" type="button" class="gallery-selection-action" @click="clearModelSelection">清空选择</button>

@@ -122,7 +122,7 @@ def register_asset_model_routes(app, get_db, auth) -> None:
         _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
     ) -> Response:
         if conn.execute("SELECT 1 FROM rooms WHERE id = ?", (room_id,)).fetchone() is None:
-            raise HTTPException(404, f"Room {room_id} not found.")
+            raise HTTPException(404, "房间不存在。")
         if not request.asset_ids:
             raise HTTPException(400, "请至少选择一项资产。")
 

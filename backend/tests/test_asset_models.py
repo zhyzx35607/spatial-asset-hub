@@ -536,6 +536,7 @@ def test_room_model_batch_download_rejects_empty_unknown_and_other_room_assets(c
         json={"asset_ids": [valid_asset]},
     )
     assert nonexistent_room.status_code == 404
+    assert nonexistent_room.json()["detail"] == "房间不存在。"
 
 
 def test_room_model_batch_download_requires_login_and_allows_reader_roles(
