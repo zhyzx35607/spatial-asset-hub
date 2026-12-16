@@ -462,9 +462,10 @@ async function confirmMove() {
     <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响画廊、清单和对比候选项的显示，不会清除选择；批量下载和移动仍包含被隐藏但仍选中的设备。</p>
 
     <SceneAssetGallery
-      v-if="live && inventory && !loading && !error"
+      v-if="live && selectedRoom && inventory && !loading && !error"
       :assets="visibleAssets"
-      :room-label="selectedRoom ? `${selectedRoom.room_code} · ${selectedRoom.room_name}` : '当前房间'"
+      :room-id="selectedRoom.id"
+      :room-label="`${selectedRoom.room_code} · ${selectedRoom.room_name}`"
       :empty-message="inventory.counts.total ? '当前筛选下暂无关联资产，请调整设备状态或标签筛选。' : '当前房间场景暂无关联资产。'"
     />
 

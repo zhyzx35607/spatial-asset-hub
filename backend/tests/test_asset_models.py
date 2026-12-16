@@ -8,6 +8,7 @@ from html import unescape
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import pytest
 from app.database import db_session, init_schema
@@ -465,3 +466,110 @@ def test_only_thumbnail_is_public_and_only_managers_or_admins_can_upload(
             _png_size(reader, model["preview_url"])
             assert reader.get(model["download_url"]).content == QUAD
             _upload(reader, status=403)
+
+
+def test_room_model_batch_download_exports_selected_room_assets_and_manifest(client):
+    room = next(
+        room for room in client.get("/api/rooms").json()
+        if room["room_code"] == "STK-101"
+    )
+    selected_asset = "EQ-STK-101-001"
+    unselected_asset = "EQ-STK-101-005"
+    source = QUAD
+    for asset_id in (selected_asset, unselected_asset):
+        response = client.put(
+            f"/api/assets/{asset_id}/model",
+            files={"file": (f"{asset_id}.obj", source)},
+        )
+        assert response.status_code == 200, response.text
+
+    response = client.post(
+        f"/api/rooms/{room['id']}/model-files/batch-download",
+        json={"asset_ids": [selected_asset, "EQ-STK-101-002"]},
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    with ZipFile(BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        model_names = [name for name in names if name != "导出说明.json"]
+        assert len(model_names) == 1
+        assert selected_asset in model_names[0]
+        assert unselected_asset not in "\n".join(names)
+        assert archive.read(model_names[0]) == source
+        manifest = json.loads(archive.read("导出说明.json"))
+
+    assets = {item["asset_id"]: item for item in manifest["assets"]}
+    assert manifest["room_id"] == room["id"]
+    assert assets[selected_asset]["status"] == "已导出"
+    assert assets[selected_asset]["archive_filename"] == model_names[0]
+    assert assets["EQ-STK-101-002"]["status"] == "模型不存在"
+    assert assets["EQ-STK-101-002"]["archive_filename"] is None
+
+
+def test_room_model_batch_download_rejects_empty_unknown_and_other_room_assets(client):
+    room = next(
+        room for room in client.get("/api/rooms").json()
+        if room["room_code"] == "STK-101"
+    )
+    endpoint = f"/api/rooms/{room['id']}/model-files/batch-download"
+    valid_asset = "EQ-STK-101-001"
+
+    empty = client.post(endpoint, json={"asset_ids": []})
+    assert empty.status_code == 400
+    assert "至少选择" in empty.json()["detail"]
+
+    missing_model = client.post(endpoint, json={"asset_ids": ["EQ-STK-101-002"]})
+    assert missing_model.status_code == 404
+    assert "没有可下载的模型原文件" in missing_model.json()["detail"]
+
+    unknown = client.post(endpoint, json={"asset_ids": [valid_asset, "UNKNOWN"]})
+    assert unknown.status_code == 400
+    assert "不存在或当前未关联" in unknown.json()["detail"]
+
+    other_room = client.post(endpoint, json={"asset_ids": [valid_asset, "EQ-A102-001"]})
+    assert other_room.status_code == 400
+    assert "不存在或当前未关联" in other_room.json()["detail"]
+
+    nonexistent_room = client.post(
+        "/api/rooms/999999/model-files/batch-download",
+        json={"asset_ids": [valid_asset]},
+    )
+    assert nonexistent_room.status_code == 404
+
+
+def test_room_model_batch_download_requires_login_and_allows_reader_roles(
+    tmp_path, authenticated_client_factory, monkeypatch
+):
+    users = json.loads(os.environ["SPATIAL_HUB_AUTH_USERS_JSON"])
+    users["manager.test"] = {"role": "manager", "password": "synthetic-manager-pass"}
+    monkeypatch.setenv("SPATIAL_HUB_AUTH_USERS_JSON", json.dumps(users))
+    app = create_app(tmp_path / "room-model-batch-access.db")
+    room_asset = "EQ-STK-101-001"
+    with authenticated_client_factory(app) as admin:
+        room = next(
+            room for room in admin.get("/api/rooms").json()
+            if room["room_code"] == "STK-101"
+        )
+        uploaded = admin.put(
+            f"/api/assets/{room_asset}/model",
+            files={"file": ("panel.obj", QUAD)},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+
+    endpoint = f"/api/rooms/{room['id']}/model-files/batch-download"
+    payload = {"asset_ids": [room_asset]}
+    with TestClient(app) as anonymous:
+        assert anonymous.post(endpoint, json=payload).status_code == 401
+
+    for role in ("admin", "manager", "requester", "auditor"):
+        with authenticated_client_factory(
+            app, f"{role}.test", f"synthetic-{role}-pass"
+        ) as reader:
+            response = reader.post(endpoint, json=payload)
+            assert response.status_code == 200, response.text
+            with ZipFile(BytesIO(response.content)) as archive:
+                model_name = next(
+                    name for name in archive.namelist() if name != "导出说明.json"
+                )
+                assert archive.read(model_name) == QUAD

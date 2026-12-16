@@ -156,7 +156,8 @@ describe('房间场景资产画廊', () => {
     expect(gallery.findAll('[data-testid="scene-asset-card"]')).toHaveLength(0)
     expect(gallery.text()).toMatch(/暂无.*(?:资产|设备)|没有.*(?:资产|设备)/)
     expect(gallery.find('img').exists()).toBe(false)
-    expect(gallery.find('button').exists()).toBe(false)
+    expect(gallery.get('[data-testid="scene-asset-no-downloadable-models"]').text()).toContain('没有可下载的关联模型')
+    expect(gallery.get('[data-testid="scene-asset-download-selected-models"]').attributes('disabled')).toBeDefined()
   })
 
   it('标签筛选同时更新画廊和表格，清除筛选后恢复各自的预览', async () => {
@@ -168,14 +169,20 @@ describe('房间场景资产画廊', () => {
     await flushPromises()
 
     const tagFilter = wrapper.findAll('.tag-filter-option').find((label) => label.text() === '设计')!.get('input')
-    await tagFilter.setValue(true)
     const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
+    await gallery.get('[data-testid="scene-asset-select-model-EQ-CAMERA"]').setValue(true)
+    expect(gallery.text()).toContain('已选 1 / 2 个可见关联模型')
+
+    await tagFilter.setValue(true)
     expect(gallery.findAll('[data-testid="scene-asset-card"]').map((card) => card.attributes('data-asset-id'))).toEqual(['EQ-WORKSTATION'])
     expect(wrapper.get('table.asset-table').findAll('tbody tr')).toHaveLength(1)
     expect(gallery.text()).not.toContain('检测相机')
+    expect(gallery.text()).toContain('已选 0 / 1 个可见关联模型')
 
     await tagFilter.setValue(false)
     expect(gallery.findAll('[data-testid="scene-asset-card"]').map((card) => card.attributes('data-asset-id'))).toEqual(['EQ-CAMERA', 'EQ-WORKSTATION'])
+    expect(gallery.text()).toContain('已选 0 / 2 个可见关联模型')
+    expect((gallery.get('[data-testid="scene-asset-select-model-EQ-CAMERA"]').element as HTMLInputElement).checked).toBe(false)
     expect(gallery.get('[data-asset-id="EQ-CAMERA"] img').attributes('src')).toBe('/api/asset-models/42/thumbnail')
     expect(wrapper.get('table.asset-table').findAll('tbody tr')).toHaveLength(2)
     expect(spatialApi.getRoomInventory).toHaveBeenCalledTimes(1)
@@ -259,6 +266,67 @@ describe('房间场景资产画廊', () => {
     expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
     expect(URL.createObjectURL).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="scene-asset-card"][data-asset-id="EQ-PLY"]').find('img').exists()).toBe(false)
+  })
+
+  it('批量下载只提交所选关联模型，并使用服务端 ZIP 文件名保存响应 Blob', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
+    const assets = [
+      asset('EQ-OBJ', '三角模型', 41),
+      asset('EQ-STL', '立体模型', 42),
+      asset('EQ-MANUAL', '仅有说明书的设备'),
+    ]
+    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory(assets))
+    const archive = new Blob(['zip archive'], { type: 'application/zip' })
+    const response = {
+      ok: true,
+      headers: new Headers({ 'Content-Disposition': "attachment; filename*=UTF-8''Room%20Models.zip" }),
+      blob: vi.fn().mockResolvedValue(archive),
+    } as unknown as Response
+    const fetchMock = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetchMock)
+    const savedFiles: Array<{ href: string; filename: string }> = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      savedFiles.push({ href: this.href, filename: this.download })
+    })
+
+    const wrapper = mountInventory()
+    await flushPromises()
+    const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
+
+    expect(gallery.findAll('input[type="checkbox"]')).toHaveLength(2)
+    expect(gallery.get('[data-testid="scene-asset-download-selected-models"]').attributes('disabled')).toBeDefined()
+    await gallery.get('[data-testid="scene-asset-select-model-EQ-STL"]').setValue(true)
+    expect(gallery.text()).toContain('已选 1 / 2 个可见关联模型')
+
+    await gallery.get('[data-testid="scene-asset-download-selected-models"]').trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith('https://api.example.test/spatial/api/rooms/1/model-files/batch-download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: ['EQ-STL'] }),
+    })
+    expect(response.blob).toHaveBeenCalledTimes(1)
+    expect(URL.createObjectURL).toHaveBeenCalledWith(archive)
+    expect(savedFiles).toEqual([{ href: 'blob:scene-asset-original', filename: 'Room Models.zip' }])
+    expect(gallery.get('[role="status"]').text()).toContain('Room Models.zip')
+    expect(spatialApi.downloadAssetOriginalFile).not.toHaveBeenCalled()
+    expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
+  })
+
+  it('没有关联模型时显示提示并禁用模型 ZIP 下载', async () => {
+    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory([asset('EQ-MANUAL', '仅有说明书的设备')]))
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountInventory()
+    await flushPromises()
+
+    const gallery = wrapper.get('[data-testid="scene-asset-gallery"]')
+    expect(gallery.get('[data-testid="scene-asset-no-downloadable-models"]').text()).toContain('没有可下载的关联模型')
+    expect(gallery.findAll('input[type="checkbox"]')).toHaveLength(0)
+    expect(gallery.get('[data-testid="scene-asset-download-selected-models"]').attributes('disabled')).toBeDefined()
+    await gallery.get('[data-testid="scene-asset-download-selected-models"]').trigger('click')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('无模型资产禁用画廊模型下载，但仍能从表格独立下载资产原文件', async () => {
