@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import secrets
@@ -144,7 +145,8 @@ def _assert_package(archive_path: Path, sample_bytes: bytes) -> list[dict[str, o
                 if not relative_path.startswith(f"assets/asset-{asset_id}/"):
                     raise AssertionError(f"{asset_id} 的文件没有放入对应资产目录。")
                 expected_folder = "原文件" if file_type == "原文件" else "关联文件"
-                if f"/{expected_folder}/{filename}" != relative_path:
+                expected_path = f"assets/asset-{asset_id}/{expected_folder}/{filename}"
+                if expected_path != relative_path:
                     raise AssertionError(f"{asset_id} 的包内相对路径与中文清单不匹配。")
                 if relative_path not in names:
                     raise AssertionError(f"ZIP 缺少中文清单声明的文件：{relative_path}")
@@ -161,6 +163,8 @@ def _assert_package(archive_path: Path, sample_bytes: bytes) -> list[dict[str, o
                         "archive_path": relative_path,
                         "filename": filename,
                         "bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "content_utf8": data.decode("utf-8"),
                         "matches_uploaded_bytes": True,
                     }
                 )
@@ -193,8 +197,10 @@ def verify(output_dir: Path) -> dict[str, object]:
     sample_bytes = SAMPLE_MODEL.read_bytes()
     package_responses: list[dict[str, object]] = []
     browser_errors: list[str] = []
+    browser_console_errors: list[dict[str, str]] = []
     checks: list[str] = []
     verified_files: list[dict[str, object]] = []
+    missing_original_audit: dict[str, object] = {}
 
     username = "selected-package-smoke-admin"
     password = secrets.token_urlsafe(32)
@@ -240,13 +246,17 @@ def verify(output_dir: Path) -> dict[str, object]:
                             }
                         )
 
+                def capture_console(message) -> None:
+                    if message.type == "error":
+                        browser_console_errors.append(
+                            {
+                                "text": message.text,
+                                "url": message.location.get("url", ""),
+                            }
+                        )
+
                 page.on("response", capture_response)
-                page.on(
-                    "console",
-                    lambda message: browser_errors.append(message.text)
-                    if message.type == "error"
-                    else None,
-                )
+                page.on("console", capture_console)
                 page.on("pageerror", lambda error: browser_errors.append(str(error)))
                 with running_app(port, env, work_dir / "app.log") as base_url:
                     page.goto(f"{base_url}/auth/login?{urlencode({'next': '/'})}")
@@ -297,8 +307,9 @@ def verify(output_dir: Path) -> dict[str, object]:
                     )
                     expect(selection_boxes).to_have_count(len(ASSET_IDS))
                     for asset_id in ASSET_IDS:
-                        checkbox = inventory.locator(
-                            f'input[type="checkbox"][aria-label*="{asset_id}"]'
+                        checkbox = inventory.get_by_label(
+                            f"选择设备 {ASSET_NAMES[asset_id]}（{asset_id}）",
+                            exact=True,
                         )
                         expect(checkbox).to_have_count(1)
                         if asset_id in SELECTED_ASSET_IDS:
@@ -307,8 +318,9 @@ def verify(output_dir: Path) -> dict[str, object]:
                         "已选择 2 台资产"
                     )
                     for asset_id in set(ASSET_IDS) - set(SELECTED_ASSET_IDS):
-                        checkbox = inventory.locator(
-                            f'input[type="checkbox"][aria-label*="{asset_id}"]'
+                        checkbox = inventory.get_by_label(
+                            f"选择设备 {ASSET_NAMES[asset_id]}（{asset_id}）",
+                            exact=True,
                         )
                         if checkbox.is_checked():
                             raise AssertionError(f"未选择的资产 {asset_id} 被勾选。")
@@ -327,6 +339,9 @@ def verify(output_dir: Path) -> dict[str, object]:
                     expect(inventory.locator(".move-message[role='status']")).to_contain_text(
                         "已下载所选交付包：asset-selected-package.zip"
                     )
+                    inventory.screenshot(
+                        path=str(screenshot_dir / "package-download-success.png")
+                    )
                     checks.append("从清单页面勾选两项资产并下载 ZIP 交付包")
 
                     if not package_responses or package_responses[-1]["status"] != 200:
@@ -337,6 +352,9 @@ def verify(output_dir: Path) -> dict[str, object]:
                         raise AssertionError("交付包 API 使用了非预期请求方法。")
 
                     verified_files = _assert_package(archive_path, sample_bytes)
+                    with ZipFile(archive_path) as archive:
+                        extracted_manifest = json.loads(archive.read("资产清单.json"))
+                        archive_members = archive.namelist()
                     checks.extend(
                         [
                             "解压核对原文件和关联模型字节、中文清单及包内相对路径",
@@ -345,8 +363,9 @@ def verify(output_dir: Path) -> dict[str, object]:
                     )
 
                     for asset_id in ASSET_IDS:
-                        checkbox = inventory.locator(
-                            f'input[type="checkbox"][aria-label*="{asset_id}"]'
+                        checkbox = inventory.get_by_label(
+                            f"选择设备 {ASSET_NAMES[asset_id]}（{asset_id}）",
+                            exact=True,
                         )
                         should_be_checked = asset_id == MISSING_ASSET_ID
                         if should_be_checked and not checkbox.is_checked():
@@ -365,6 +384,21 @@ def verify(output_dir: Path) -> dict[str, object]:
                     missing_response = missing_response_info.value
                     if missing_response.status != 409:
                         raise AssertionError("缺少原文件时交付包 API 未返回 HTTP 409。")
+                    missing_detail = missing_response.json().get("detail", {})
+                    missing_file_items = missing_detail.get("missing_files", [])
+                    matching_missing_items = [
+                        item
+                        for item in missing_file_items
+                        if item.get("asset_id") == MISSING_ASSET_ID
+                        and item.get("file_type") == "原文件"
+                    ]
+                    if len(matching_missing_items) != 1:
+                        raise AssertionError("缺失原文件 API 响应未提供唯一、可审计的资产记录。")
+                    missing_original_audit = {
+                        "http_status": missing_response.status,
+                        "message": missing_detail.get("message", ""),
+                        "missing_file": matching_missing_items[0],
+                    }
                     alert = inventory.get_by_role("alert")
                     expect(alert).to_contain_text(ASSET_NAMES[MISSING_ASSET_ID])
                     expect(alert).to_contain_text(MISSING_ASSET_ID)
@@ -372,12 +406,28 @@ def verify(output_dir: Path) -> dict[str, object]:
                     expect(alert).to_contain_text("尚未登记原文件")
                     inventory.screenshot(path=str(screenshot_dir / "missing-original-error.png"))
                     checks.append("缺少原文件时 UI 显示资产名称、编号、文件类型和缺失原因")
-                    if browser_errors:
-                        raise AssertionError(
-                            "浏览器运行期间出现 console.error、pageerror 或 HTTP 5xx："
-                            + "；".join(browser_errors)
+                    unexpected_console_errors = [
+                        error
+                        for error in browser_console_errors
+                        if not (
+                            error["text"]
+                            == "Failed to load resource: the server responded with a status of 409 (Conflict)"
+                            and urlsplit(error["url"]).path == PACKAGE_ENDPOINT
+                            and any(
+                                response["method"] == "POST" and response["status"] == 409
+                                for response in package_responses
+                            )
                         )
-                    checks.append("浏览器运行期间未出现 console.error、pageerror 或 HTTP 5xx")
+                    ]
+                    if browser_errors or unexpected_console_errors:
+                        raise AssertionError(
+                            "浏览器运行期间出现意外 console.error、pageerror 或 HTTP 5xx："
+                            + "；".join(
+                                [*browser_errors]
+                                + [error["text"] for error in unexpected_console_errors]
+                            )
+                        )
+                    checks.append("浏览器运行期间无意外 console.error、pageerror 或 HTTP 5xx")
                     context.close()
                 browser.close()
             finally:
@@ -395,12 +445,22 @@ def verify(output_dir: Path) -> dict[str, object]:
         "room_code": ROOM_CODE,
         "checks": checks,
         "selected_package_api": package_responses,
+        "archive_members": archive_members,
+        "extracted_manifest": extracted_manifest,
         "verified_files": verified_files,
+        "same_name_file_audit": {
+            "filename": SAMPLE_MODEL.name,
+            "count": 3,
+            "distinct_archive_paths": 3,
+            "no_overwrite": True,
+        },
+        "missing_original_audit": missing_original_audit,
         "screenshots": [
             "screenshots/package-selection.png",
+            "screenshots/package-download-success.png",
             "screenshots/missing-original-error.png",
         ],
-        "privacy": "No credentials, service URLs, absolute paths, or service logs retained",
+        "privacy": "Only synthetic demo asset data, package checks, and sanitized screenshots retained; no account, password, service URL, absolute path, or service log retained",
     }
     report_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return result

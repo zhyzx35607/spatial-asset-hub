@@ -1,0 +1,128 @@
+{
+  "verified_at": "2026-12-16T11:26:53.517978+00:00",
+  "status": "passed",
+  "application": "FastAPI with production-built Vue frontend",
+  "room_code": "STK-101",
+  "checks": [
+    "通过真实页面筛选 STK-101 未借出资产，并确认四项演示资产",
+    "通过资产清单的原文件上传入口为两项资产上传同名 OBJ",
+    "通过资产详情页的模型导入入口上传关联 OBJ",
+    "从清单页面勾选两项资产并下载 ZIP 交付包",
+    "解压核对原文件和关联模型字节、中文清单及包内相对路径",
+    "确认三个同名 OBJ 文件都被保留，未选择的资产未进入交付包",
+    "缺少原文件时 UI 显示资产名称、编号、文件类型和缺失原因",
+    "浏览器运行期间无意外 console.error、pageerror 或 HTTP 5xx"
+  ],
+  "selected_package_api": [
+    {
+      "method": "POST",
+      "status": 200,
+      "content_type": "application/zip"
+    },
+    {
+      "method": "POST",
+      "status": 409,
+      "content_type": "application/json"
+    }
+  ],
+  "archive_members": [
+    "assets/asset-EQ-STK-101-001/原文件/sample-triangle.obj",
+    "assets/asset-EQ-STK-101-001/关联文件/sample-triangle.obj",
+    "assets/asset-EQ-STK-101-003/原文件/sample-triangle.obj",
+    "资产清单.json"
+  ],
+  "extracted_manifest": {
+    "格式版本": 1,
+    "资产列表": [
+      {
+        "资产编号": "EQ-STK-101-001",
+        "名称": "研发工作站",
+        "资产类型": "工作站",
+        "文件列表": [
+          {
+            "文件类型": "原文件",
+            "文件名": "sample-triangle.obj",
+            "包内相对路径": "assets/asset-EQ-STK-101-001/原文件/sample-triangle.obj",
+            "媒体类型": "application/x-tgif",
+            "字节数": 49
+          },
+          {
+            "文件类型": "关联模型",
+            "文件名": "sample-triangle.obj",
+            "包内相对路径": "assets/asset-EQ-STK-101-001/关联文件/sample-triangle.obj",
+            "媒体类型": "application/octet-stream",
+            "字节数": 49
+          }
+        ]
+      },
+      {
+        "资产编号": "EQ-STK-101-003",
+        "名称": "便携校准平板",
+        "资产类型": "平板电脑",
+        "文件列表": [
+          {
+            "文件类型": "原文件",
+            "文件名": "sample-triangle.obj",
+            "包内相对路径": "assets/asset-EQ-STK-101-003/原文件/sample-triangle.obj",
+            "媒体类型": "application/x-tgif",
+            "字节数": 49
+          }
+        ]
+      }
+    ]
+  },
+  "verified_files": [
+    {
+      "asset_id": "EQ-STK-101-001",
+      "file_type": "原文件",
+      "archive_path": "assets/asset-EQ-STK-101-001/原文件/sample-triangle.obj",
+      "filename": "sample-triangle.obj",
+      "bytes": 49,
+      "sha256": "0cd093dc193546117fb2e4861bfee8a3a7b844e8ccc8345d6ce2cbf2ac2b90bf",
+      "content_utf8": "o SampleTriangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+      "matches_uploaded_bytes": true
+    },
+    {
+      "asset_id": "EQ-STK-101-001",
+      "file_type": "关联模型",
+      "archive_path": "assets/asset-EQ-STK-101-001/关联文件/sample-triangle.obj",
+      "filename": "sample-triangle.obj",
+      "bytes": 49,
+      "sha256": "0cd093dc193546117fb2e4861bfee8a3a7b844e8ccc8345d6ce2cbf2ac2b90bf",
+      "content_utf8": "o SampleTriangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+      "matches_uploaded_bytes": true
+    },
+    {
+      "asset_id": "EQ-STK-101-003",
+      "file_type": "原文件",
+      "archive_path": "assets/asset-EQ-STK-101-003/原文件/sample-triangle.obj",
+      "filename": "sample-triangle.obj",
+      "bytes": 49,
+      "sha256": "0cd093dc193546117fb2e4861bfee8a3a7b844e8ccc8345d6ce2cbf2ac2b90bf",
+      "content_utf8": "o SampleTriangle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+      "matches_uploaded_bytes": true
+    }
+  ],
+  "same_name_file_audit": {
+    "filename": "sample-triangle.obj",
+    "count": 3,
+    "distinct_archive_paths": 3,
+    "no_overwrite": true
+  },
+  "missing_original_audit": {
+    "http_status": 409,
+    "message": "部分选中资产或关联文件缺失，无法生成离线交付包。",
+    "missing_file": {
+      "asset_id": "EQ-STK-101-005",
+      "asset_name": "移动投影设备",
+      "file_type": "原文件",
+      "error": "资产“移动投影设备”（EQ-STK-101-005）尚未登记原文件。"
+    }
+  },
+  "screenshots": [
+    "screenshots/package-selection.png",
+    "screenshots/package-download-success.png",
+    "screenshots/missing-original-error.png"
+  ],
+  "privacy": "Only synthetic demo asset data, package checks, and sanitized screenshots retained; no account, password, service URL, absolute path, or service log retained"
+}

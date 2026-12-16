@@ -213,7 +213,7 @@ python -m playwright install chromium
 python scripts/smoke_selected_asset_package.py
 ```
 
-脚本从仓库根目录运行且不接受输出路径参数。报告和下载的 ZIP 默认写入 `$TMPDIR/selected-asset-package/`，未设置 `TMPDIR` 时写入系统临时目录。该目录还会保存 `screenshots/package-selection.png` 和 `screenshots/missing-original-error.png`。Playwright 使用其默认 Chromium 缓存，也可设置 `PLAYWRIGHT_BROWSERS_PATH` 指向浏览器缓存，或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`（兼容变量 `SMOKE_CHROMIUM`）指定 Chromium 可执行文件。
+脚本从仓库根目录运行且不接受输出路径参数。报告、下载 ZIP 和真实页面截图默认写入 `$TMPDIR/selected-asset-package/`，未设置 `TMPDIR` 时写入系统临时目录。截图包括筛选与选择数量、下载成功提示、缺失原文件错误；脱敏 JSON 报告包含解压后的中文清单、同名文件路径审计、文件 UTF-8 内容与 SHA-256，以及缺失原文件的 HTTP 409 响应。Playwright 使用其默认 Chromium 缓存，也可设置 `PLAYWRIGHT_BROWSERS_PATH` 指向浏览器缓存，或设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`（兼容变量 `SMOKE_CHROMIUM`）指定 Chromium 可执行文件。
 
 后端和前端自动化测试也可分别运行，分别核对 ZIP 内容及界面选择行为。运行前需安装后端依赖，并在 `frontend/` 中安装 npm 依赖：
 
