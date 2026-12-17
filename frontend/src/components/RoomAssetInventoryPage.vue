@@ -294,6 +294,7 @@ async function uploadOriginalFile(assetId: string, event: Event) {
   try {
     const result = await spatialApi.uploadAssetOriginalFile(assetId, file)
     fileOperationMessage.value = `资产 ${result.asset_id} 的原文件已上传：${result.file_name}（${result.size} 字节）。`
+    await loadInventory()
   } catch (err) {
     fileOperationError.value = (err as Error).message || `无法上传资产 ${assetId} 的原文件。`
   } finally {

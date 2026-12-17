@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AssetContactSheet from '../src/components/AssetContactSheet.vue'
 import RoomAssetInventoryPage from '../src/components/RoomAssetInventoryPage.vue'
 import { spatialApi } from '../src/services/api'
@@ -7,8 +7,12 @@ import type { RoomInventoryAsset, RoomInventoryView } from '../src/types/roomAss
 import type { Room } from '../src/types/spatial'
 
 vi.mock('../src/services/api', () => ({
-  spatialApi: { getRoomInventory: vi.fn() },
+  spatialApi: { getRoomInventory: vi.fn(), uploadAssetOriginalFile: vi.fn() },
 }))
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -32,6 +36,27 @@ function asset(assetId: string, name: string, modelId?: number): RoomInventoryAs
   }
 }
 
+function imageAsset(assetId: string, name: string, modelId?: number): RoomInventoryAsset {
+  return {
+    ...asset(assetId, name, modelId),
+    image_preview: {
+      filename: `${assetId}.png`,
+      thumbnail_url: `/api/assets/${encodeURIComponent(assetId)}/original-file/thumbnail`,
+    },
+  }
+}
+
+function roomInventory(assets: RoomInventoryAsset[]): RoomInventoryView {
+  return {
+    room: {
+      id: 1, room_code: 'A101', room_name: '设备间', room_type: 'workroom', usable_area_sqm: 24,
+      building_code: 'A', building_name: '一号楼', floor_label: '一层',
+    },
+    counts: { total: assets.length, available: assets.length, checked_out: 0, overdue: 0, upcoming: 0, maintenance: 0, unavailable: 0 },
+    status: 'all', assets,
+  }
+}
+
 function readBlob(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -41,19 +66,11 @@ function readBlob(blob: Blob): Promise<string> {
   })
 }
 
-describe('设备模型联系表', () => {
-  it('从清单选择多个设备并让名称与各自模型预览对应', async () => {
+describe('设备图片与模型联系表', () => {
+  it('从清单选择图片和模型设备并让名称与各自预览对应', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
-    const assets = [asset('EQ-001', '工作站', 41), asset('EQ-002', '相机', 42), asset('EQ-003', '未选择的显示器', 43)]
-    const inventory: RoomInventoryView = {
-      room: {
-        id: 1, room_code: 'A101', room_name: '设备间', room_type: 'workroom', usable_area_sqm: 24,
-        building_code: 'A', building_name: '一号楼', floor_label: '一层',
-      },
-      counts: { total: 3, available: 3, checked_out: 0, overdue: 0, upcoming: 0, maintenance: 0, unavailable: 0 },
-      status: 'all', assets,
-    }
-    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(inventory)
+    const assets = [asset('EQ-001', '工作站', 41), imageAsset('EQ-002', '相机'), asset('EQ-003', '未选择的显示器', 43)]
+    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(roomInventory(assets))
     const wrapper = mount(RoomAssetInventoryPage, {
       props: {
         live: true, rooms: [{ id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as Room],
@@ -71,7 +88,13 @@ describe('设备模型联系表', () => {
     expect(cards).toHaveLength(2)
     for (const [index, selectedAsset] of assets.slice(0, 2).entries()) {
       expect(cards[index].get('strong').text()).toBe(selectedAsset.name)
-      expect(cards[index].get('img').attributes('src')).toBe(`https://api.example.test/spatial${selectedAsset.model_preview?.thumbnail_url}`)
+      const thumbnailPath = selectedAsset.image_preview?.thumbnail_url || selectedAsset.model_preview?.thumbnail_url
+      const thumbnailSrc = cards[index].get('img').attributes('src')
+      if (selectedAsset.image_preview) {
+        expect(thumbnailSrc).toMatch(new RegExp(`^https://api.example.test/spatial${thumbnailPath}\\?contact_sheet_version=\\d+$`))
+      } else {
+        expect(thumbnailSrc).toBe(`https://api.example.test/spatial${thumbnailPath}`)
+      }
       expect(cards[index].get('img').attributes('alt')).toContain(selectedAsset.name)
       expect(cards[index].get('.asset-id').text()).toBe(selectedAsset.asset_id)
     }
@@ -80,6 +103,105 @@ describe('设备模型联系表', () => {
 
     await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-001"]').setValue(false)
     expect(sheet.findAll('.contact-sheet-card').map((card) => card.get('strong').text())).toEqual(['相机'])
+    wrapper.unmount()
+  })
+
+  it('缩略图和名称使用原生详情链接，并编码缺失详情地址的资产编号', () => {
+    const assets = [
+      { ...asset('EQ-001', '工作站', 41), asset_url: '/assets/catalog-entry?view=details&source=sheet' },
+      { ...imageAsset('图像/相机 2#&', '相机图片'), asset_url: '' },
+    ]
+    const wrapper = mount(AssetContactSheet, { props: { assets } })
+    const links = wrapper.findAll('.contact-sheet-link')
+
+    expect(links.map((link) => link.attributes('href'))).toEqual([
+      assets[0].asset_url,
+      `/assets/${encodeURIComponent(assets[1].asset_id)}`,
+    ])
+    for (const [index, link] of links.entries()) {
+      expect(link.element.tagName).toBe('A')
+      expect(link.attributes('target')).toBe('_blank')
+      expect(link.attributes('rel')).toBe('noopener')
+      expect(link.attributes('aria-label')).toContain(assets[index].asset_id)
+      expect(link.get('strong').text()).toBe(assets[index].name)
+      expect(link.get('img').attributes('alt')).toContain(assets[index].name)
+    }
+    wrapper.unmount()
+  })
+
+  it('优先图片原文件预览，替换失败图片后可恢复，并保留模型回退', async () => {
+    const selectedAsset = imageAsset('EQ-001', '相机', 41)
+    const wrapper = mount(AssetContactSheet, { props: { assets: [selectedAsset] } })
+    const originalSrc = wrapper.get('img').attributes('src')
+    expect(originalSrc).toMatch(/^\/api\/assets\/EQ-001\/original-file\/thumbnail\?contact_sheet_version=\d+$/)
+    await wrapper.get('img').trigger('error')
+    expect(wrapper.find('img').exists()).toBe(false)
+
+    const replacement = {
+      ...selectedAsset,
+      image_preview: { ...selectedAsset.image_preview!, filename: 'replacement.png' },
+    }
+    await wrapper.setProps({ assets: [replacement] })
+    const replacementSrc = wrapper.get('img').attributes('src')
+    expect(replacementSrc).not.toBe(originalSrc)
+    expect(replacementSrc).toMatch(/^\/api\/assets\/EQ-001\/original-file\/thumbnail\?contact_sheet_version=\d+$/)
+
+    await wrapper.get('img').trigger('error')
+    await wrapper.setProps({ assets: [{ ...replacement }] })
+    expect(wrapper.get('img').attributes('src')).not.toBe(replacementSrc)
+
+    await wrapper.setProps({ assets: [{ ...replacement, image_preview: { ...replacement.image_preview, thumbnail_url: `${replacement.image_preview.thumbnail_url}?size=small` } }] })
+    expect(wrapper.get('img').attributes('src')).toMatch(/\?size=small&contact_sheet_version=\d+$/)
+
+    await wrapper.setProps({ assets: [{ ...replacement, image_preview: null }] })
+    expect(wrapper.get('img').attributes('src')).toBe(selectedAsset.model_preview?.thumbnail_url)
+    wrapper.unmount()
+  })
+
+  it('上传替换图片后自动刷新清单并保留联系表勾选与标签筛选', async () => {
+    const original = { ...imageAsset('EQ-001', '相机图片'), tags: ['图片'] }
+    const model = { ...asset('EQ-002', '工作站', 42), tags: ['模型'] }
+    const replacement = {
+      ...original,
+      image_preview: { ...original.image_preview!, filename: 'replacement.png' },
+    }
+    vi.mocked(spatialApi.getRoomInventory)
+      .mockResolvedValueOnce(roomInventory([original, model]))
+      .mockResolvedValueOnce(roomInventory([replacement, model]))
+    const file = new File(['replacement'], 'replacement.png', { type: 'image/png' })
+    vi.mocked(spatialApi.uploadAssetOriginalFile).mockResolvedValue({
+      asset_id: original.asset_id, file_name: file.name, size: file.size,
+    })
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: {
+        live: true, rooms: [{ id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as Room],
+        floors: [], currentRole: 'admin', currentActor: 'admin.lin',
+      },
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-001"]').setValue(true)
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-002"]').setValue(true)
+    const imageTagInput = () => wrapper.findAll('.tag-filter-option').find((option) => option.text() === '图片')!.get('input')
+    await imageTagInput().setValue(true)
+    const originalSrc = wrapper.get('.contact-sheet-card img').attributes('src')
+    await wrapper.get('.contact-sheet-card img').trigger('error')
+
+    const uploadInput = wrapper.get('input[aria-label="上传或替换资产 EQ-001 的原文件"]')
+    Object.defineProperty(uploadInput.element, 'files', { configurable: true, value: [file] })
+    await uploadInput.trigger('change')
+    await flushPromises()
+
+    expect(spatialApi.uploadAssetOriginalFile).toHaveBeenCalledWith(original.asset_id, file)
+    expect(spatialApi.getRoomInventory).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('原文件已上传：replacement.png')
+    expect(wrapper.findAll('.contact-sheet-card')).toHaveLength(1)
+    const replacementSrc = wrapper.get('.contact-sheet-card img').attributes('src')
+    expect(replacementSrc).not.toBe(originalSrc)
+    expect(replacementSrc).toMatch(/^\/api\/assets\/EQ-001\/original-file\/thumbnail\?contact_sheet_version=\d+$/)
+    expect((wrapper.get('[data-testid="asset-contact-sheet-select-EQ-001"]').element as HTMLInputElement).checked).toBe(true)
+
+    await imageTagInput().setValue(false)
+    expect(wrapper.findAll('.contact-sheet-card').map((card) => card.get('strong').text())).toEqual([original.name, model.name])
     wrapper.unmount()
   })
 
@@ -98,11 +220,11 @@ describe('设备模型联系表', () => {
     wrapper.unmount()
   })
 
-  it('下载 SVG 将所选设备名称与真实缩略图数据成对内嵌', async () => {
+  it('下载 SVG 将图片和模型缩略图内嵌，并附带绝对详情链接', async () => {
     vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     const assets = [
-      asset('EQ-001', '相机 & 镜头 <A>', 41),
+      { ...imageAsset('EQ-001', '相机 & 镜头 <A>', 41), asset_url: '/assets/EQ-001?view=details&source=sheet' },
       asset('EQ-002', '工作站二号——用于三维空间设备资产管理与模型联合预览的超长名称完整显示回归测试', 42),
       asset('EQ-003', '没有预览的设备'),
     ]
@@ -122,9 +244,9 @@ describe('设备模型联系表', () => {
     await wrapper.get('[data-testid="download-asset-contact-sheet"]').trigger('click')
     await flushPromises()
 
-    expect(fetchThumbnail.mock.calls.map(([url]) => url)).toEqual([
-      'https://api.example.test/spatial/api/asset-models/41/thumbnail',
-      'https://api.example.test/spatial/api/asset-models/42/thumbnail',
+    expect(fetchThumbnail.mock.calls).toEqual([
+      [expect.stringMatching(/^https:\/\/api\.example\.test\/spatial\/api\/assets\/EQ-001\/original-file\/thumbnail\?contact_sheet_version=\d+$/), { cache: 'no-store' }],
+      ['https://api.example.test/spatial/api/asset-models/42/thumbnail', { cache: 'no-store' }],
     ])
     expect(createObjectUrl).toHaveBeenCalledTimes(1)
     const downloadedBlob = createObjectUrl.mock.calls[0][0]
@@ -133,6 +255,9 @@ describe('设备模型联系表', () => {
     expect(svg.querySelector('parsererror')).toBeNull()
     const cards = Array.from(svg.querySelectorAll('g'))
     expect(cards).toHaveLength(3)
+    const detailLinks = Array.from(svg.querySelectorAll('a'))
+    expect(detailLinks.map((link) => link.getAttribute('href'))).toEqual(assets.map((selectedAsset) => `${window.location.origin}${selectedAsset.asset_url}`))
+    expect(detailLinks.every((link) => link.getAttribute('target') === '_blank' && link.getAttribute('rel') === 'noopener')).toBe(true)
     expect(cards.map((card) => card.querySelector('title')?.textContent)).toEqual(assets.map((selectedAsset) => `${selectedAsset.name} · ${selectedAsset.asset_id}`))
     for (const [index, selectedAsset] of assets.entries()) {
       const visibleLabels = Array.from(cards[index].querySelectorAll('text')).map((label) => label.textContent)

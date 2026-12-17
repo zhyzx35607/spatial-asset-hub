@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import type { RoomInventoryAsset } from '../types/roomAssets'
 
 const props = defineProps<{
@@ -8,21 +8,41 @@ const props = defineProps<{
 }>()
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
-const failedAssetIds = ref(new Set<string>())
+const thumbnailVersion = ref(Date.now())
+const failedThumbnailUrls = ref(new Set<string>())
 const downloading = ref(false)
 const downloadError = ref('')
 
+watch(() => props.assets, () => {
+  thumbnailVersion.value += 1
+  failedThumbnailUrls.value = new Set()
+})
+
 function thumbnailUrl(asset: RoomInventoryAsset) {
-  const thumbnailPath = asset.model_preview?.thumbnail_url
-  return thumbnailPath ? `${API_BASE}${thumbnailPath}` : null
+  const thumbnailPath = asset.image_preview?.thumbnail_url || asset.model_preview?.thumbnail_url
+  if (!thumbnailPath) return null
+  const url = `${API_BASE}${thumbnailPath}`
+  if (!asset.image_preview) return url
+  return `${url}${url.includes('?') ? '&' : '?'}contact_sheet_version=${thumbnailVersion.value}`
 }
 
-function isThumbnailFailed(assetId: string) {
-  return failedAssetIds.value.has(assetId)
+function isThumbnailFailed(asset: RoomInventoryAsset) {
+  return failedThumbnailUrls.value.has(thumbnailUrl(asset) || '')
 }
 
-function markThumbnailFailed(assetId: string) {
-  failedAssetIds.value = new Set([...failedAssetIds.value, assetId])
+function markThumbnailFailed(asset: RoomInventoryAsset) {
+  const url = thumbnailUrl(asset)
+  if (url) failedThumbnailUrls.value = new Set([...failedThumbnailUrls.value, url])
+}
+
+function assetDetailUrl(asset: RoomInventoryAsset) {
+  return asset.asset_url || `/assets/${encodeURIComponent(asset.asset_id)}`
+}
+
+function absoluteAssetDetailUrl(asset: RoomInventoryAsset) {
+  const link = document.createElement('a')
+  link.href = assetDetailUrl(asset)
+  return link.href
 }
 
 function escapeXml(value: string) {
@@ -51,7 +71,7 @@ async function fetchThumbnailDataUri(asset: RoomInventoryAsset) {
   const url = thumbnailUrl(asset)
   if (!url) return null
 
-  const response = await fetch(url)
+  const response = await fetch(url, { cache: 'no-store' })
   if (!response.ok) throw new Error(`无法读取 ${asset.name} 的预览图。`)
 
   const blob = await response.blob()
@@ -102,7 +122,7 @@ function buildSvg(items: Array<{ asset: RoomInventoryAsset; imageDataUri: string
       ? `<image href="${imageDataUri}" x="${imageX}" y="${imageY}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="xMidYMid meet"/>`
       : `<text x="${x + cardWidth / 2}" y="${imageY + imageHeight / 2 + 5}" text-anchor="middle" fill="#829088" font-size="13">暂无预览图</text>`
 
-    return `<g><title>${escapeXml(asset.name)} · ${escapeXml(asset.asset_id)}</title><rect x="${x}" y="${y}" width="${cardWidth}" height="${cardHeight}" rx="12" fill="#ffffff" stroke="#dce7e0"/><rect x="${imageX}" y="${imageY}" width="${imageWidth}" height="${imageHeight}" rx="8" fill="#f4f7f5"/>${imageMarkup}<text x="${x + 12}" y="${y + 169}" fill="#263d33" font-family="Arial, sans-serif" font-size="14" font-weight="600">${nameText}</text><text x="${x + 12}" y="${y + cardHeight - 19}" fill="#60736b" font-family="Arial, sans-serif" font-size="11">${escapeXml(asset.asset_id)}</text></g>`
+    return `<a href="${escapeXml(absoluteAssetDetailUrl(asset))}" target="_blank" rel="noopener"><g><title>${escapeXml(asset.name)} · ${escapeXml(asset.asset_id)}</title><rect x="${x}" y="${y}" width="${cardWidth}" height="${cardHeight}" rx="12" fill="#ffffff" stroke="#dce7e0"/><rect x="${imageX}" y="${imageY}" width="${imageWidth}" height="${imageHeight}" rx="8" fill="#f4f7f5"/>${imageMarkup}<text x="${x + 12}" y="${y + 169}" fill="#263d33" font-family="Arial, sans-serif" font-size="14" font-weight="600">${nameText}</text><text x="${x + 12}" y="${y + cardHeight - 19}" fill="#60736b" font-family="Arial, sans-serif" font-size="11">${escapeXml(asset.asset_id)}</text></g></a>`
   }).join('')
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="#f7faf8"/><text x="${margin}" y="${margin + 25}" fill="#243a32" font-family="Arial, sans-serif" font-size="21" font-weight="700">设备联系表</text><text x="${margin}" y="${margin + 51}" fill="#60736b" font-family="Arial, sans-serif" font-size="12">${roomLabel} · ${items.length} 台设备</text>${cards}</svg>`
@@ -138,6 +158,7 @@ async function downloadContactSheet() {
       <div>
         <h3 id="contact-sheet-title">设备联系表</h3>
         <p>{{ assets.length ? `已选择 ${assets.length} 台设备，预览图将随 SVG 一起下载。` : '在清单中勾选设备，预览并生成可分享的联系表。' }}</p>
+        <p>支持图片原文件和模型预览；点击缩略图或名称可打开资产详情。</p>
       </div>
       <button
         data-testid="download-asset-contact-sheet"
@@ -154,17 +175,25 @@ async function downloadContactSheet() {
 
     <div v-if="assets.length" class="contact-sheet-grid">
       <article v-for="asset in assets" :key="asset.asset_id" class="contact-sheet-card">
-        <div class="thumbnail-frame">
-          <img
-            v-if="thumbnailUrl(asset) && !isThumbnailFailed(asset.asset_id)"
-            :src="thumbnailUrl(asset) || undefined"
-            :alt="`${asset.name} 预览图`"
-            loading="lazy"
-            @error="markThumbnailFailed(asset.asset_id)"
-          >
-          <span v-else class="thumbnail-placeholder">暂无预览图</span>
-        </div>
-        <strong>{{ asset.name }}</strong>
+        <a
+          class="contact-sheet-link"
+          :href="assetDetailUrl(asset)"
+          :aria-label="`打开 ${asset.name}（${asset.asset_id}）的资产详情`"
+          target="_blank"
+          rel="noopener"
+        >
+          <div class="thumbnail-frame">
+            <img
+              v-if="thumbnailUrl(asset) && !isThumbnailFailed(asset)"
+              :src="thumbnailUrl(asset) || undefined"
+              :alt="`${asset.name} 预览图`"
+              loading="lazy"
+              @error="markThumbnailFailed(asset)"
+            >
+            <span v-else class="thumbnail-placeholder">暂无预览图</span>
+          </div>
+          <strong>{{ asset.name }}</strong>
+        </a>
         <span class="asset-id">{{ asset.asset_id }}</span>
       </article>
     </div>
@@ -181,6 +210,9 @@ async function downloadContactSheet() {
 .download-button:disabled { opacity: .55; cursor: wait; }
 .contact-sheet-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
 .contact-sheet-card { display: grid; gap: 5px; min-width: 0; padding: 9px; border: 1px solid #e1e9e4; border-radius: 9px; background: #fff; }
+.contact-sheet-link { display: grid; gap: 5px; min-width: 0; color: inherit; text-decoration: none; }
+.contact-sheet-link:hover strong { text-decoration: underline; }
+.contact-sheet-link:focus-visible { outline: 2px solid #34785a; outline-offset: 3px; border-radius: 6px; }
 .thumbnail-frame { display: grid; place-items: center; height: 116px; overflow: hidden; border-radius: 6px; background: #f4f7f5; }
 .thumbnail-frame img { width: 100%; height: 100%; object-fit: contain; }
 .thumbnail-placeholder { color: #829088; font-size: 11px; }
