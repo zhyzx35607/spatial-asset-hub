@@ -106,6 +106,97 @@ describe('设备图片与模型联系表', () => {
     wrapper.unmount()
   })
 
+  it('表头批选仅包含图片、同步半选状态，并保留手选模型及其他操作的选择', async () => {
+    const assets = [imageAsset('EQ-001', '相机'), asset('EQ-002', '工作站', 42), imageAsset('EQ-003', '扫描仪', 43)]
+    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(roomInventory(assets))
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: {
+        live: true, rooms: [
+          { id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as Room,
+          { id: 2, room_code: 'A102', room_name: '库房', floor_id: 1 } as Room,
+        ],
+        floors: [], currentRole: 'admin', currentActor: 'admin.lin',
+      },
+    })
+    await flushPromises()
+    const selectImages = wrapper.get('[data-testid="asset-contact-sheet-select-visible-images"]')
+    const headerInput = selectImages.element as HTMLInputElement
+    expect(headerInput.disabled).toBe(false)
+    expect(headerInput.checked).toBe(false)
+    expect(headerInput.indeterminate).toBe(false)
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-002"]').setValue(true)
+    await wrapper.get('[aria-label="勾选 EQ-002 打印标签"]').setValue(true)
+    await wrapper.get('[aria-label="选择设备 工作站（EQ-002）"]').setValue(true)
+    expect(headerInput.checked).toBe(false)
+    expect(headerInput.indeterminate).toBe(false)
+
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-001"]').setValue(true)
+    expect(headerInput.checked).toBe(false)
+    expect(headerInput.indeterminate).toBe(true)
+    await selectImages.setValue(true)
+    expect(headerInput.checked).toBe(true)
+    expect(headerInput.indeterminate).toBe(false)
+    expect(wrapper.findAll('.contact-sheet-card .asset-id').map((element) => element.text())).toEqual(assets.map((selectedAsset) => selectedAsset.asset_id))
+
+    await selectImages.setValue(false)
+    expect(headerInput.checked).toBe(false)
+    expect(headerInput.indeterminate).toBe(false)
+    expect(wrapper.findAll('.contact-sheet-card .asset-id').map((element) => element.text())).toEqual(['EQ-002'])
+    for (const selectedAsset of assets) {
+      const isModelOnly = selectedAsset.asset_id === 'EQ-002'
+      expect((wrapper.get(`[data-testid="asset-contact-sheet-select-${selectedAsset.asset_id}"]`).element as HTMLInputElement).checked).toBe(isModelOnly)
+      expect((wrapper.get(`[aria-label="勾选 ${selectedAsset.asset_id} 打印标签"]`).element as HTMLInputElement).checked).toBe(isModelOnly)
+      expect((wrapper.get(`[aria-label="选择设备 ${selectedAsset.name}（${selectedAsset.asset_id}）"]`).element as HTMLInputElement).checked).toBe(isModelOnly)
+    }
+    expect((wrapper.get('[data-testid="print-room-asset-labels"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect((wrapper.get('[data-testid="download-selected-original-files"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect((wrapper.get('button.move-button').element as HTMLButtonElement).disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('标签筛选限制批选范围，取消保留隐藏图片，且无图片结果禁用批选', async () => {
+    const assets = [
+      { ...imageAsset('EQ-001', '相机'), tags: ['可见'] },
+      { ...imageAsset('EQ-002', '扫描仪'), tags: ['隐藏'] },
+      { ...asset('EQ-003', '工作站', 43), tags: ['可见'] },
+      { ...asset('EQ-004', '无预览设备'), tags: ['无图'] },
+    ]
+    vi.mocked(spatialApi.getRoomInventory).mockResolvedValue(roomInventory(assets))
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: {
+        live: true, rooms: [{ id: 1, room_code: 'A101', room_name: '设备间', floor_id: 1 } as Room],
+        floors: [], currentRole: 'requester', currentActor: 'requester.lin',
+      },
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-002"]').setValue(true)
+    await wrapper.get('[data-testid="asset-contact-sheet-select-EQ-003"]').setValue(true)
+    const tagInput = (tag: string) => wrapper.findAll('.tag-filter-option').find((option) => option.text() === tag)!.get('input')
+    const selectImages = wrapper.get('[data-testid="asset-contact-sheet-select-visible-images"]')
+    await tagInput('可见').setValue(true)
+    expect((selectImages.element as HTMLInputElement).checked).toBe(false)
+    expect((selectImages.element as HTMLInputElement).indeterminate).toBe(false)
+    await selectImages.setValue(true)
+    expect(wrapper.findAll('.contact-sheet-card .asset-id').map((element) => element.text())).toEqual(['EQ-001', 'EQ-003'])
+    await selectImages.setValue(false)
+    expect(wrapper.findAll('.contact-sheet-card .asset-id').map((element) => element.text())).toEqual(['EQ-003'])
+
+    await tagInput('可见').setValue(false)
+    expect(wrapper.findAll('.contact-sheet-card .asset-id').map((element) => element.text())).toEqual(['EQ-002', 'EQ-003'])
+    expect((wrapper.get('[data-testid="asset-contact-sheet-select-EQ-001"]').element as HTMLInputElement).checked).toBe(false)
+    expect((wrapper.get('[data-testid="asset-contact-sheet-select-EQ-002"]').element as HTMLInputElement).checked).toBe(true)
+    expect((selectImages.element as HTMLInputElement).indeterminate).toBe(true)
+
+    await tagInput('无图').setValue(true)
+    expect((selectImages.element as HTMLInputElement).disabled).toBe(true)
+    expect((selectImages.element as HTMLInputElement).checked).toBe(false)
+    expect((selectImages.element as HTMLInputElement).indeterminate).toBe(false)
+    expect((wrapper.get('[data-testid="download-asset-contact-sheet"]').element as HTMLButtonElement).disabled).toBe(true)
+    await tagInput('无图').setValue(false)
+    expect(wrapper.findAll('.contact-sheet-card .asset-id').map((element) => element.text())).toEqual(['EQ-002', 'EQ-003'])
+    wrapper.unmount()
+  })
+
   it('缩略图和名称使用原生详情链接，并编码缺失详情地址的资产编号', () => {
     const assets = [
       { ...asset('EQ-001', '工作站', 41), asset_url: '/assets/catalog-entry?view=details&source=sheet' },

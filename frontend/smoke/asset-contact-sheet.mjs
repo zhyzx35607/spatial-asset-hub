@@ -293,6 +293,26 @@ async function savePreview(asset, preview) {
   await writeFile(join(outputDir, `${asset.id}-thumbnail.png`), preview.bytes);
 }
 
+async function verifySvgPaint(page, element, canvas, label, screenshotPath) {
+  const bounds = await element.boundingBox();
+  assert.ok(bounds && bounds.width > 0 && bounds.height > 0, `${label} 没有可见尺寸`);
+  assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= canvas.width && bounds.y + bounds.height <= canvas.height, `${label} 被 SVG 画布裁切`);
+  const clip = {
+    x: Math.floor(bounds.x), y: Math.floor(bounds.y),
+    width: Math.ceil(bounds.x + bounds.width) - Math.floor(bounds.x),
+    height: Math.ceil(bounds.y + bounds.height) - Math.floor(bounds.y),
+  };
+  const visible = await page.screenshot({ clip, path: screenshotPath });
+  await element.evaluate((node) => { node.style.visibility = 'hidden'; });
+  let hidden;
+  try {
+    hidden = await page.screenshot({ clip });
+  } finally {
+    await element.evaluate((node) => { node.style.removeProperty('visibility'); });
+  }
+  assert.ok(!visible.equals(hidden), `${label} 未实际绘制到 PNG 中`);
+}
+
 try {
   const staticDir = resolve(process.env.SMOKE_STATIC_DIR || join(repoRoot, 'frontend/dist'));
   try {
@@ -389,9 +409,37 @@ try {
   recordCheck('真实房间清单加载，未选择设备时禁用下载');
 
   if (mode === 'images') {
+    const selectVisibleImages = page.getByTestId('asset-contact-sheet-select-visible-images');
+    await selectVisibleImages.waitFor({ state: 'visible' });
+    assert.equal(await selectVisibleImages.isDisabled(), true, '没有原图片时应禁用批量联系表选择');
+    assert.equal(await selectVisibleImages.isChecked(), false, '没有原图片时不应勾选批量联系表选择');
+    recordCheck('当前房间没有原图片时，表头批量联系表选择禁用');
     for (const [index, asset] of assets.entries()) {
       await uploadInventoryImage(context, page, roomValue, asset, fixtures[index]);
     }
+    assert.equal(await selectVisibleImages.isEnabled(), true, '上传原图片后应启用批量联系表选择');
+    for (const selected of [true, false, true]) {
+      if (selected) await selectVisibleImages.check();
+      else await selectVisibleImages.uncheck();
+      assert.equal(await selectVisibleImages.isChecked(), selected, '表头批量联系表勾选状态不正确');
+      assert.deepEqual(
+        (await sheet.locator('.contact-sheet-card .asset-id').allTextContents()).map((assetId) => assetId.trim()).sort(),
+        selected ? assets.map((asset) => asset.id).sort() : [],
+        selected ? '一次批量选择应仅生成全部两张图片卡片' : '取消批量选择应清空联系表卡片',
+      );
+      for (const asset of assets) {
+        assert.equal(await page.getByTestId(`asset-contact-sheet-select-${asset.id}`).isChecked(), selected, `${asset.id} 行勾选未跟随批量选择`);
+      }
+      assert.equal(await downloadButton.isDisabled(), !selected, '下载按钮未跟随批量联系表选择');
+    }
+    report.bulk_selection = {
+      scope: 'visible-images',
+      selected_asset_ids: assets.map((asset) => asset.id),
+      selected_count: assets.length,
+      clears_on_uncheck: true,
+      restores_on_recheck: true,
+    };
+    recordCheck('通过真实表头一次选择两张原图片，取消清空并可重新批量选择，行勾选和下载状态同步');
   }
 
   for (const [index, asset] of assets.entries()) {
@@ -400,8 +448,9 @@ try {
     let tablePreview;
     if (mode === 'models') {
       tablePreview = await readPreview(context, row.locator('.asset-model-preview img'), `${asset.name} 清单缩略图`);
+      await page.getByTestId(`asset-contact-sheet-select-${asset.id}`).check();
     }
-    await page.getByTestId(`asset-contact-sheet-select-${asset.id}`).check();
+    assert.equal(await page.getByTestId(`asset-contact-sheet-select-${asset.id}`).isChecked(), true, `${asset.id} 未加入联系表选择`);
     const card = sheet.locator('.contact-sheet-card').filter({ hasText: asset.id });
     assert.equal((await card.locator('strong').textContent()).trim(), asset.name);
     assert.equal((await card.locator('.asset-id').textContent()).trim(), asset.id);
@@ -418,7 +467,7 @@ try {
     await verifyDetailNavigation(page, card.locator(index === 0 ? 'img' : 'strong'), asset);
     recordCheck(`${asset.id} 联系表${index === 0 ? '缩略图' : '名称'}真实打开资产详情`);
   }
-  assert.equal(await sheet.locator('.contact-sheet-card').count(), 2);
+  assert.equal(await sheet.locator('.contact-sheet-card').count(), assets.length, '联系表预览数量与所选资产数量不符');
   assert.notEqual(assets[0].pixel_sha256, assets[1].pixel_sha256, '两个真实资产应显示不同像素内容');
   assert.ok(!assets[0].thumbnail.equals(assets[1].thumbnail), '两个真实资产应生成不同缩略图');
   recordCheck('两项所选资产具有不同的真实 PNG 内容与像素');
@@ -440,7 +489,7 @@ try {
     assert.notEqual(updated.pixel_sha256, previous.pixels, '替换原图片后浏览器仍显示旧像素');
     assert.match(updated.cache_control, /(?:^|,)\s*no-store(?:\s*|,|$)/i);
     assert.equal(navigations, 0, '替换图片期间不应刷新或导航主页面');
-    assert.equal(await sheet.locator('.contact-sheet-card').count(), 2, '替换图片后丢失联系表选择');
+    assert.equal(await sheet.locator('.contact-sheet-card').count(), assets.length, '替换图片后丢失联系表选择');
     assert.equal(await page.getByTestId(`asset-contact-sheet-select-${asset.id}`).isChecked(), true);
     await savePreview(asset, updated);
     report.replacement = {
@@ -498,6 +547,7 @@ try {
       unsafeCount: document.querySelectorAll('script, foreignObject').length,
       width: viewBox?.width,
       height: viewBox?.height,
+      imageCount: root.querySelectorAll('image').length,
       groups: Array.from(document.querySelectorAll('svg > a > g, svg > g')).map((group) => ({
         title: group.querySelector('title')?.textContent,
         texts: Array.from(group.querySelectorAll('text')).map((text) => text.textContent),
@@ -508,7 +558,8 @@ try {
   });
   assert.equal(documentInfo.valid, true, '下载文件不是可解析 SVG');
   assert.equal(documentInfo.unsafeCount, 0, 'SVG 不应包含脚本或外部 HTML');
-  assert.equal(documentInfo.groups.length, assets.length);
+  assert.equal(documentInfo.groups.length, assets.length, '下载 SVG 资产数量与所选资产数量不符');
+  assert.equal(documentInfo.imageCount, assets.length, '下载 SVG 内嵌图片数量与所选资产数量不符');
   assert.ok(documentInfo.width > 0 && documentInfo.height > 0);
   recordCheck('下载 SVG 结构可解析、画布非空且不包含脚本或外部 HTML');
   await svgPage.setViewportSize({ width: documentInfo.width, height: documentInfo.height });
@@ -529,24 +580,10 @@ try {
     }, groupInfo.image);
     assert.equal(decoded, true, `${asset.id} 内嵌 PNG 无法解码`);
 
-    const name = svgPage.locator('svg > a > g, svg > g').nth(index).locator('text').first();
-    const bounds = await name.boundingBox();
-    assert.ok(bounds && bounds.width > 0 && bounds.height > 0, `${asset.name} 文本没有可见尺寸`);
-    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= documentInfo.width && bounds.y + bounds.height <= documentInfo.height, `${asset.name} 被 SVG 画布裁切`);
-    const clip = {
-      x: Math.floor(bounds.x), y: Math.floor(bounds.y),
-      width: Math.ceil(bounds.x + bounds.width) - Math.floor(bounds.x),
-      height: Math.ceil(bounds.y + bounds.height) - Math.floor(bounds.y),
-    };
-    const visible = await svgPage.screenshot({ clip, path: join(outputDir, `${asset.id}-name.png`) });
-    await name.evaluate((element) => { element.style.visibility = 'hidden'; });
-    let hidden;
-    try {
-      hidden = await svgPage.screenshot({ clip });
-    } finally {
-      await name.evaluate((element) => { element.style.removeProperty('visibility'); });
-    }
-    assert.ok(!visible.equals(hidden), `${asset.name} 未实际绘制到 PNG 中`);
+    const group = svgPage.locator('svg > a > g, svg > g').nth(index);
+    await verifySvgPaint(svgPage, group.locator('image'), documentInfo, `${asset.name} 图片`, join(outputDir, `${asset.id}-image.png`));
+    await verifySvgPaint(svgPage, group.locator('text').first(), documentInfo, `${asset.name} 名称`, join(outputDir, `${asset.id}-name.png`));
+    await verifySvgPaint(svgPage, group.locator('text').nth(1), documentInfo, `${asset.id} 编号`, join(outputDir, `${asset.id}-id.png`));
     verifiedAssets.push({
       asset_id: asset.id,
       name: asset.name,
@@ -560,9 +597,11 @@ try {
       original: asset.original || null,
       detail_path: `/assets/${asset.id}`,
       svg_embedded_png_matches_thumbnail: true,
+      thumbnail_visible_in_png: true,
       name_visible_in_png: true,
+      id_visible_in_png: true,
     });
-    recordCheck(`${asset.id} 离线 SVG 内嵌 PNG 字节一致，完整名称和编号实际绘制且不裁切`);
+    recordCheck(`${asset.id} 离线 SVG 内嵌 PNG 字节一致，图片、完整名称和编号实际绘制且不裁切`);
   }
   const renderedPngPath = join(outputDir, 'contact-sheet.png');
   await svgPage.screenshot({ path: renderedPngPath, timeout: 15_000 });
@@ -574,7 +613,7 @@ try {
   recordCheck('全部页面无 console.error、pageerror 或 HTTP 5xx');
   report = {
     ...report,
-    download: { filename: download.suggestedFilename(), path: 'contact-sheet.svg' },
+    download: { filename: download.suggestedFilename(), path: 'contact-sheet.svg', asset_count: verifiedAssets.length },
     offline_render: true,
     png: { path: 'contact-sheet.png', width: documentInfo.width, height: documentInfo.height },
     external_requests: externalRequests,

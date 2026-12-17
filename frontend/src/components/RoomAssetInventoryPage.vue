@@ -80,6 +80,13 @@ const visibleAssets = computed(() => {
   const selectedTags = new Set(selectedTagFilters.value)
   return assets.filter((asset) => assetTags(asset).some((tag) => selectedTags.has(tag)))
 })
+const visibleImageAssets = computed(() => visibleAssets.value.filter((asset) => asset.image_preview))
+const allVisibleImagesSelected = computed(() =>
+  Boolean(visibleImageAssets.value.length && visibleImageAssets.value.every((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id))),
+)
+const visibleImagesIndeterminate = computed(() =>
+  !allVisibleImagesSelected.value && visibleImageAssets.value.some((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
+)
 const selectedAssets = computed(() =>
   (inventory.value?.assets ?? []).filter((asset) => selectedAssetIds.value.includes(asset.asset_id)),
 )
@@ -244,6 +251,13 @@ function toggleContactSheetAsset(assetId: string, checked: boolean) {
   selectedContactSheetAssetIds.value = checked
     ? [...new Set([...selectedContactSheetAssetIds.value, assetId])]
     : selectedContactSheetAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleVisibleContactSheetImages(checked: boolean) {
+  const visibleImageIds = new Set(visibleImageAssets.value.map((asset) => asset.asset_id))
+  selectedContactSheetAssetIds.value = checked
+    ? [...new Set([...selectedContactSheetAssetIds.value, ...visibleImageIds])]
+    : selectedContactSheetAssetIds.value.filter((id) => !visibleImageIds.has(id))
 }
 
 function toggleComparisonAsset(assetId: string, checked: boolean) {
@@ -523,7 +537,21 @@ async function confirmMove() {
                 @change="toggleVisibleAssets(($event.target as HTMLInputElement).checked)"
               >
             </th>
-            <th class="selection-cell">联系表</th>
+            <th class="selection-cell">
+              <span>联系表</span>
+              <label class="contact-sheet-select-all">
+                <input
+                  data-testid="asset-contact-sheet-select-visible-images"
+                  type="checkbox"
+                  aria-label="选择当前可见图片加入联系表"
+                  :checked="allVisibleImagesSelected"
+                  :indeterminate.prop="visibleImagesIndeterminate"
+                  :disabled="!visibleImageAssets.length"
+                  @change="toggleVisibleContactSheetImages(($event.target as HTMLInputElement).checked)"
+                >
+                <span>全选图片</span>
+              </label>
+            </th>
             <th>设备</th>
             <th>借用情况</th>
             <th>维护状态</th>
@@ -712,6 +740,8 @@ h2 { margin: 0; font-size: 22px; }
 .move-message { margin: 0; padding: 11px 14px; border: 1px solid #cde4d4; border-radius: 8px; background: #f1f8f3; color: #316847; font-size: 12px; }
 .selection-cell { width: 42px; text-align: center !important; }
 .selection-cell input { width: 16px; height: 16px; accent-color: #34785a; cursor: pointer; }
+.contact-sheet-select-all { display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 5px; cursor: pointer; }
+.contact-sheet-select-all input:disabled { cursor: not-allowed; }
 .move-dialog-backdrop { position: fixed; z-index: 1000; inset: 0; display: grid; place-items: center; padding: 20px; background: rgb(23 38 31 / 42%); }
 .move-dialog { display: grid; gap: 16px; width: min(560px, 100%); max-height: min(80vh, 760px); overflow: auto; padding: 22px; border: 1px solid #dce7e0; border-radius: 14px; background: #fff; box-shadow: 0 20px 60px rgb(22 40 30 / 22%); }
 .move-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
