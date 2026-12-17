@@ -362,15 +362,41 @@ def list_assets(
     *,
     availability: str = "all",
     query: str = "",
+    asset_type: str = "",
+    tag: str = "",
     on: date | None = None,
 ) -> list[dict[str, Any]]:
-    """列出资产并支持可借、在借、逾期筛选。"""
+    """列出资产并支持状态、类型和标签筛选。"""
 
     ensure_checkout_schema(conn)
+    clauses: list[str] = []
+    params: list[str] = []
+    clean_asset_type = asset_type.strip()
+    clean_tag = tag.strip()
+    if clean_asset_type:
+        clauses.append("a.asset_type = ?")
+        params.append(clean_asset_type)
+    if clean_tag:
+        clauses.append(
+            """EXISTS (
+                SELECT 1 FROM json_each(
+                    CASE WHEN json_valid(a.tags) THEN a.tags ELSE '[]' END
+                ) AS asset_tag
+                WHERE json_type(
+                    CASE WHEN json_valid(a.tags) THEN a.tags ELSE '[]' END
+                ) = 'array'
+                  AND asset_tag.type = 'text' AND asset_tag.value = ?
+            )"""
+        )
+        params.append(clean_tag)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = conn.execute(
-        """SELECT a.asset_id
+        f"""SELECT a.asset_id
            FROM room_assets a
+           {where}
            ORDER BY a.asset_id"""
+        ,
+        params,
     ).fetchall()
     assets = [asset_status(conn, str(row["asset_id"]), on) for row in rows]
     if availability == "available":

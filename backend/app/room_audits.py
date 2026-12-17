@@ -357,6 +357,8 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         q: Annotated[str, Query(max_length=120)] = "",
         asset_id: Annotated[str | None, Query(alias="id", max_length=100)] = None,
         room_id: Annotated[int | None, Query(gt=0)] = None,
+        asset_type: Annotated[str | None, Query(max_length=100)] = None,
+        tag: Annotated[str | None, Query(max_length=100)] = None,
         warranty_filter: Annotated[
             Literal["none", "active", "upcoming", "expired"] | None,
             Query(alias="warranty_status"),
@@ -374,6 +376,22 @@ def register_room_audit_routes(app, get_db, auth) -> None:
         if room_id is not None:
             clauses.append("a.assigned_room_id = ?")
             params.append(room_id)
+        if asset_type and asset_type.strip():
+            clauses.append("a.asset_type = ?")
+            params.append(asset_type.strip())
+        if tag and tag.strip():
+            clauses.append(
+                """EXISTS (
+                    SELECT 1 FROM json_each(
+                        CASE WHEN json_valid(a.tags) THEN a.tags ELSE '[]' END
+                    ) AS asset_tag
+                    WHERE json_type(
+                        CASE WHEN json_valid(a.tags) THEN a.tags ELSE '[]' END
+                    ) = 'array'
+                      AND asset_tag.type = 'text' AND asset_tag.value = ?
+                )"""
+            )
+            params.append(tag.strip())
         today = datetime.now(UTC).date()
         if warranty_filter == "none":
             clauses.append("(a.warranty_expiry_date IS NULL OR a.warranty_expiry_date = '')")

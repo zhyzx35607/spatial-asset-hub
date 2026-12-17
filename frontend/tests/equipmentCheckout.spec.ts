@@ -86,3 +86,46 @@ it('显示并发借出时的当前借用人及资产和借用记录链接', asyn
   expect(wrapper.text()).toContain('王明')
   wrapper.unmount()
 })
+
+it('从未筛选资产目录提供类型和标签选项，并将筛选传给借还资产接口', async () => {
+  const asset: EquipmentCheckoutAsset = {
+    asset_id: 'EQ-B206-003',
+    name: '数字万用表',
+    asset_type: '测量设备',
+    tags: ['电气', '校准'],
+    serial_number: 'SN-88',
+    assigned_room_id: 6,
+    assigned_room_code: 'B206',
+    assigned_room_name: '实验室',
+    availability: 'available',
+    due_status: null,
+    current_holder: null,
+    checkout_due_date: null,
+    current_loan_id: null,
+  }
+  const getAssets = vi.mocked(spatialApi.getEquipmentCheckoutAssets)
+  getAssets.mockImplementation(async (_availability, filters) => {
+    if (filters?.asset_type && filters?.tag) return [asset]
+    if (filters?.asset_type || filters?.tag) return [asset]
+    return [asset]
+  })
+  vi.mocked(spatialApi.getEquipmentCheckoutLoans).mockResolvedValue([])
+
+  const wrapper = mount(CheckoutCenter, {
+    props: { live: true, sessionRole: 'admin', rooms: [], selectedRoomId: null },
+  })
+  await flushPromises()
+
+  expect(getAssets).toHaveBeenCalledWith('all')
+  expect(wrapper.get('[data-testid="asset-type-filter"]').text()).toContain('测量设备')
+  expect(wrapper.get('[data-testid="asset-tag-filter"]').text()).toContain('校准')
+
+  await wrapper.get('[data-testid="asset-type-filter"]').setValue('测量设备')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', { asset_type: '测量设备', tag: '' })
+
+  await wrapper.get('[data-testid="asset-tag-filter"]').setValue('校准')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', { asset_type: '测量设备', tag: '校准' })
+  wrapper.unmount()
+})

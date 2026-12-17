@@ -145,6 +145,7 @@ export interface EquipmentCheckoutAsset {
   asset_id: string
   name: string
   asset_type: string
+  tags?: string[] | string
   model_preview?: AssetModelPreview | null
   serial_number: string
   assigned_room_id: number | null

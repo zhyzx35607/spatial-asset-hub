@@ -9,7 +9,7 @@ import sqlite3
 from datetime import date
 from typing import Literal
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
@@ -82,9 +82,17 @@ def register_equipment_checkout_routes(app, get_db, auth) -> None:
             "all", "available", "checked_out", "overdue", "upcoming"
         ] = "all",
         q: str = "",
+        asset_type: str = Query(default="", max_length=100),
+        tag: str = Query(default="", max_length=100),
         conn=Depends(get_db),
     ) -> list[dict]:
-        return read_assets(conn, availability=availability, query=q)
+        return read_assets(
+            conn,
+            availability=availability,
+            query=q,
+            asset_type=asset_type,
+            tag=tag,
+        )
 
     @app.get("/api/equipment-checkout/assets/{asset_id}", tags=["设备借用"])
     def get_asset(asset_id: str, conn=Depends(get_db)) -> dict:
