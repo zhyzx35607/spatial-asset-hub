@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
+
+from app.database import db_session
 
 
 def test_asset_catalog_filters_by_type_and_tag_combined(client):
@@ -114,6 +117,29 @@ def test_asset_catalog_filters_combine_with_existing_query_parameters(client):
         unmatched = client.get("/api/assets", params={**filters, **changed_filter})
         assert unmatched.status_code == 200
         assert unmatched.json() == []
+
+
+def test_asset_creation_commits_before_database_dependency_cleanup(client, monkeypatch):
+    asset_id = "FILTER-COMMITTED"
+
+    @contextmanager
+    def checked_session(db_path):
+        with db_session(db_path) as conn:
+            yield conn
+            with sqlite3.connect(db_path) as observer:
+                assert observer.execute(
+                    "SELECT name FROM room_assets WHERE asset_id = ?", (asset_id,)
+                ).fetchone() == ("创建后立即可用",)
+
+    monkeypatch.setattr("app.main.db_session", checked_session)
+
+    created = client.post(
+        "/api/assets",
+        json={"asset_id": asset_id, "name": "创建后立即可用", "asset_type": "检测设备"},
+    )
+
+    assert created.status_code == 201
+    assert created.json()["asset_id"] == asset_id
 
 
 def test_asset_catalog_filters_handle_unicode_and_sql_special_characters(client):
