@@ -197,8 +197,17 @@ export const spatialApi = {
     requestJson<CheckoutAsset[]>(`/api/checkout/assets?availability=${availability}`),
   getCheckoutAsset: (roomId: number) =>
     requestJson<CheckoutDetail>(`/api/checkout/assets/${roomId}`),
-  getEquipmentCheckoutAssets: (availability: CheckoutAvailability | 'all' = 'all') =>
-    requestJson<EquipmentCheckoutAsset[]>(`/api/equipment-checkout/assets?availability=${availability}`),
+  getEquipmentCheckoutAssets: (
+    availability: CheckoutAvailability | 'all' = 'all',
+    filters: { asset_type?: string; tag?: string } = {},
+  ) => {
+    const params = new URLSearchParams({ availability })
+    const assetType = filters.asset_type?.trim()
+    const tag = filters.tag?.trim()
+    if (assetType) params.set('asset_type', assetType)
+    if (tag) params.set('tag', tag)
+    return requestJson<EquipmentCheckoutAsset[]>(`/api/equipment-checkout/assets?${params.toString()}`)
+  },
   getEquipmentCheckoutAsset: (assetId: string) =>
     requestJson<EquipmentCheckoutDetail>(`/api/equipment-checkout/assets/${encodeURIComponent(assetId)}`),
   checkoutEquipmentAsset: (

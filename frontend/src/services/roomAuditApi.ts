@@ -1,5 +1,5 @@
 import { requestJson } from './api'
-import type { CatalogAsset, RoomAudit, RoomAuditOutcome, RoomAuditSummary } from '../types/roomAudit'
+import type { CatalogAsset, CatalogAssetFilters, RoomAudit, RoomAuditOutcome, RoomAuditSummary } from '../types/roomAudit'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -27,11 +27,13 @@ export const roomAuditApi = {
   complete: (auditId: number) => requestJson<RoomAudit>(`/api/room-audits/${auditId}/complete`, {
     method: 'POST',
   }),
-  searchAssets: (query: string, exact = false, roomId?: number) => {
+  searchAssets: (query: string, exact = false, roomId?: number, filters: CatalogAssetFilters = {}) => {
     const params = new URLSearchParams()
     if (exact) params.set('id', query)
     else if (query) params.set('q', query)
     if (roomId) params.set('room_id', String(roomId))
+    if (filters.asset_type?.trim()) params.set('asset_type', filters.asset_type.trim())
+    if (filters.tag?.trim()) params.set('tag', filters.tag.trim())
     return requestJson<CatalogAsset[]>(`/api/assets?${params.toString()}`)
   },
   getAsset: (assetId: string) => requestJson<CatalogAsset>(`/api/assets/${encodeURIComponent(assetId)}`),

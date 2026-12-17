@@ -53,6 +53,11 @@ const loanStatuses: Array<{ value: EquipmentLoanStatus; label: string }> = [
 ]
 
 const catalogFilter = ref<CatalogFilter>('all')
+const assetTypeFilter = ref('')
+const assetTagFilter = ref('')
+const catalogFilterError = ref('')
+let assetsLoadSequence = 0
+let catalogLoadSequence = 0
 const roomFilterId = ref<number | null>(null)
 const assetSearch = ref('')
 const borrowerFilter = ref('')
@@ -60,6 +65,7 @@ const dueFrom = ref('')
 const dueTo = ref('')
 const loanStatus = ref<EquipmentLoanStatus>('checked_out')
 const assets = ref<EquipmentCheckoutAsset[]>([])
+const catalogAssets = ref<EquipmentCheckoutAsset[]>([])
 const selectedAssetId = ref<string | null>(null)
 const selectedAssetIds = ref<string[]>([])
 const selectedDetail = ref<EquipmentCheckoutDetail | null>(null)
@@ -71,6 +77,7 @@ const repairRequestError = ref('')
 const repairRequestNotice = ref('')
 const loans = ref<EquipmentCheckoutLoanRow[]>([])
 const assetsLoading = ref(false)
+const catalogLoading = ref(false)
 const loansLoading = ref(false)
 const detailLoading = ref(false)
 const saving = ref(false)
@@ -84,6 +91,9 @@ const dueDateChange = ref('')
 const dueDateChangeNote = ref('')
 
 const roomOptions = computed(() => props.rooms)
+const assetTypeOptions = computed(() => [...new Set(catalogAssets.value.map((asset) => asset.asset_type))].sort())
+const assetTagOptions = computed(() => [...new Set(catalogAssets.value.flatMap(assetTags))].sort())
+const hasCatalogFilters = computed(() => assetTypeFilter.value || assetTagFilter.value || assetSearch.value || roomFilterId.value !== null || catalogFilter.value !== 'all')
 const canManageEquipmentLoans = computed(() => ['admin', 'manager', 'requester'].includes(props.sessionRole ?? ''))
 const visibleAssets = computed(() => {
   const query = assetSearch.value.trim().toLocaleLowerCase()
@@ -100,7 +110,7 @@ const allVisibleSelected = computed(() =>
 )
 
 const selectedLabelAssets = computed(() => selectedAssetIds.value
-  .map((id) => assets.value.find((asset) => asset.asset_id === id))
+  .map((id) => catalogAssets.value.find((asset) => asset.asset_id === id))
   .filter((asset): asset is EquipmentCheckoutAsset => asset !== undefined))
 const loanFilters = computed<EquipmentCheckoutLoanFilters>(() => ({
   borrower: borrowerFilter.value.trim() || undefined,
@@ -112,7 +122,7 @@ const csvUrl = computed(() => spatialApi.equipmentLoansCsvUrl(loanFilters.value)
 const selectedAsset = computed(() => selectedDetail.value?.asset ?? null)
 const dateRangeValid = computed(() => !dueFrom.value || !dueTo.value || dueFrom.value <= dueTo.value)
 
-watch(() => [props.live, catalogFilter.value] as const, () => void loadAssets(), { immediate: true })
+watch(() => [props.live, catalogFilter.value, assetTypeFilter.value, assetTagFilter.value] as const, () => void loadAssets(), { immediate: true })
 watch(() => [props.live, borrowerFilter.value, dueFrom.value, dueTo.value, loanStatus.value] as const, () => void loadLoans(), { immediate: true })
 watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
   if (live && assetId) {
@@ -122,13 +132,20 @@ watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
 }, { immediate: true })
 
 watch(() => props.live, (live) => {
-  if (!live) {
+  if (live) {
+    void loadCatalogAssets()
+  } else {
+    assetsLoadSequence += 1
+    catalogLoadSequence += 1
     assets.value = []
+    catalogAssets.value = []
     loans.value = []
+    assetsLoading.value = false
+    catalogLoading.value = false
     repairRequests.value = []
     repairRequestsLoading.value = false
   }
-})
+}, { immediate: true })
 
 function defaultDueDate(): string {
   const date = new Date()
@@ -146,19 +163,72 @@ function localDateString(date: Date): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
+function assetTags(asset: EquipmentCheckoutAsset): string[] {
+  let tags: unknown = asset.tags
+  if (typeof tags === 'string') {
+    try {
+      tags = JSON.parse(tags)
+    } catch {
+      return []
+    }
+  }
+  return Array.isArray(tags) ? tags.filter((tag): tag is string => typeof tag === 'string' && Boolean(tag.trim())) : []
+}
+
 async function loadAssets() {
+  const sequence = ++assetsLoadSequence
+  catalogFilterError.value = ''
   if (!props.live) {
     assets.value = []
+    assetsLoading.value = false
     return
   }
   assetsLoading.value = true
   try {
-    assets.value = await spatialApi.getEquipmentCheckoutAssets('all')
+    const matchingAssets = await spatialApi.getEquipmentCheckoutAssets(catalogFilter.value, {
+      asset_type: assetTypeFilter.value,
+      tag: assetTagFilter.value,
+    })
+    if (sequence === assetsLoadSequence) assets.value = matchingAssets
   } catch (err) {
-    error.value = `设备列表加载失败：${(err as Error).message || '请稍后重试。'}`
+    if (sequence === assetsLoadSequence) {
+      catalogFilterError.value = `设备筛选失败：${(err as Error).message || '请稍后重试。'}`
+    }
   } finally {
-    assetsLoading.value = false
+    if (sequence === assetsLoadSequence) assetsLoading.value = false
   }
+}
+
+function clearCatalogFilters() {
+  assetTypeFilter.value = ''
+  assetTagFilter.value = ''
+  catalogFilter.value = 'all'
+  roomFilterId.value = null
+  assetSearch.value = ''
+}
+
+async function loadCatalogAssets() {
+  const sequence = ++catalogLoadSequence
+  if (!props.live) {
+    catalogAssets.value = []
+    catalogLoading.value = false
+    return
+  }
+  catalogLoading.value = true
+  try {
+    const matchingAssets = await spatialApi.getEquipmentCheckoutAssets('all')
+    if (sequence === catalogLoadSequence) catalogAssets.value = matchingAssets
+  } catch (err) {
+    if (sequence === catalogLoadSequence) {
+      error.value = `设备列表加载失败：${(err as Error).message || '请稍后重试。'}`
+    }
+  } finally {
+    if (sequence === catalogLoadSequence) catalogLoading.value = false
+  }
+}
+
+async function refreshAssets() {
+  await Promise.all([loadAssets(), loadCatalogAssets()])
 }
 
 async function loadLoans() {
@@ -347,7 +417,7 @@ async function submitCheckout() {
     borrower.value = ''
     handoffNote.value = ''
     contactNote.value = ''
-    await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
+    await Promise.all([openAsset(selectedAsset.value.asset_id), refreshAssets(), loadLoans()])
   } catch (err) {
     const checkoutError = err as Error & { status?: number }
     const message = checkoutError.status === 409
@@ -355,7 +425,7 @@ async function submitCheckout() {
       : `登记借出失败：${checkoutError.message || '请稍后重试。'}`
     if (checkoutError.status === 409) {
       const assetId = selectedAsset.value.asset_id
-      await Promise.all([openAsset(assetId), loadAssets(), loadLoans()])
+      await Promise.all([openAsset(assetId), refreshAssets(), loadLoans()])
     }
     error.value = message
   } finally {
@@ -373,7 +443,7 @@ async function submitDueDateChange(loan: EquipmentCheckoutLoan) {
       change_note: dueDateChangeNote.value.trim(),
     })
     dueDateChangeNote.value = ''
-    await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
+    await Promise.all([openAsset(selectedAsset.value.asset_id), refreshAssets(), loadLoans()])
   } catch (err) {
     error.value = `修改预计归还日失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
@@ -390,7 +460,7 @@ async function submitReturn(loan: EquipmentCheckoutLoan) {
       return_note: returnNote.value.trim(),
     })
     returnNote.value = ''
-    await Promise.all([openAsset(selectedAsset.value.asset_id), loadAssets(), loadLoans()])
+    await Promise.all([openAsset(selectedAsset.value.asset_id), refreshAssets(), loadLoans()])
   } catch (err) {
     error.value = `登记归还失败：${(err as Error).message || '请稍后重试。'}`
   } finally {
@@ -400,7 +470,7 @@ async function submitReturn(loan: EquipmentCheckoutLoan) {
 
 async function refreshDashboard() {
   error.value = ''
-  await Promise.all([loadAssets(), loadLoans()])
+  await Promise.all([refreshAssets(), loadLoans()])
   if (selectedAssetId.value) await openAsset(selectedAssetId.value)
 }
 </script>
@@ -415,7 +485,7 @@ async function refreshDashboard() {
       <div class="checkout-header-actions">
         <a v-if="live && dateRangeValid" class="btn btn-outline" :href="csvUrl">导出筛选清单</a>
         <button v-else-if="live" class="btn btn-outline" type="button" disabled>导出筛选清单</button>
-        <button v-if="live" class="btn btn-outline" type="button" :disabled="assetsLoading || loansLoading" @click="refreshDashboard">刷新清单</button>
+        <button v-if="live" class="btn btn-outline" type="button" :disabled="assetsLoading || catalogLoading || loansLoading" @click="refreshDashboard">刷新清单</button>
       </div>
     </div>
 
@@ -475,7 +545,7 @@ async function refreshDashboard() {
         <h4 class="checkout-subheading">设备登记与二维码标签</h4>
         <p class="muted-text">已借出设备会显示当前借用信息。办理归还后才能登记下一次借用。</p>
       </div>
-      <div class="checkout-filters" role="group" aria-label="按设备借用状态筛选">
+      <div class="checkout-filters" role="group" aria-label="按设备条件筛选">
         <button
           v-for="option in catalogFilters"
           :key="option.value"
@@ -486,6 +556,20 @@ async function refreshDashboard() {
           @click="catalogFilter = option.value"
         >{{ option.label }}</button>
         <label class="checkout-room-filter">
+          <span>资产类型</span>
+          <select v-model="assetTypeFilter" class="input-text" aria-label="按资产类型筛选" data-testid="asset-type-filter">
+            <option value="">全部类型</option>
+            <option v-for="assetType in assetTypeOptions" :key="assetType" :value="assetType">{{ assetType }}</option>
+          </select>
+        </label>
+        <label class="checkout-room-filter">
+          <span>标签</span>
+          <select v-model="assetTagFilter" class="input-text" aria-label="按资产标签筛选" data-testid="asset-tag-filter">
+            <option value="">全部标签</option>
+            <option v-for="tag in assetTagOptions" :key="tag" :value="tag">{{ tag }}</option>
+          </select>
+        </label>
+        <label class="checkout-room-filter">
           <span>房间</span>
           <select v-model.number="roomFilterId" class="input-text" aria-label="按房间筛选">
             <option :value="null">全部房间</option>
@@ -493,6 +577,7 @@ async function refreshDashboard() {
           </select>
         </label>
         <input v-model="assetSearch" class="input-text checkout-search" type="search" aria-label="搜索设备" placeholder="搜索设备名称、编号或借用人">
+        <button class="btn btn-outline" type="button" :disabled="!hasCatalogFilters" aria-label="清除设备筛选" @click="clearCatalogFilters">清除筛选</button>
       </div>
     </div>
 
@@ -503,7 +588,8 @@ async function refreshDashboard() {
       <button class="btn btn-primary btn-xs" data-testid="print-selected-asset-labels" type="button" :disabled="!live || !selectedAssetIds.length" @click="emit('print-labels', selectedLabelAssets.map(toCatalogAsset))">打印所选标签</button>
     </div>
 
-    <div v-if="assetsLoading" class="empty-tip">正在加载设备…</div>
+    <div v-if="assetsLoading || catalogLoading" class="empty-tip">正在加载设备…</div>
+    <p v-else-if="catalogFilterError" class="checkout-error" role="alert">{{ catalogFilterError }}</p>
     <div v-else-if="!visibleAssets.length" class="empty-tip">没有符合筛选条件的设备。</div>
     <div v-else class="table-wrap">
       <table class="data-table checkout-table">

@@ -38,6 +38,7 @@ export interface CatalogAsset {
   asset_id: string
   name: string
   asset_type: string
+  tags?: string[]
   serial_number: string | null
   assigned_room_id: number | null
   assigned_room_code: string | null
@@ -52,4 +53,9 @@ export interface CatalogAsset {
   building_id?: number | null
   building_code?: string | null
   building_name?: string | null
+}
+
+export interface CatalogAssetFilters {
+  asset_type?: string
+  tag?: string
 }
