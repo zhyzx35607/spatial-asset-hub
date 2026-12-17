@@ -11,6 +11,11 @@ export interface AssetModelPreview {
   unit_label?: string | null
 }
 
+export interface AssetImagePreview {
+  filename: string
+  thumbnail_url: string
+}
+
 export interface RoomInventoryAsset {
   asset_id: string
   name: string
@@ -32,6 +37,7 @@ export interface RoomInventoryAsset {
   assigned_room_code: string | null
   assigned_room_name: string | null
   asset_url: string
+  image_preview?: AssetImagePreview | null
   model_preview?: AssetModelPreview | null
 }
 

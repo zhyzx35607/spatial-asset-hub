@@ -16,6 +16,8 @@ from fastapi import Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from . import IMAGE_CONTENT_TYPES, build_image_thumbnail, image_content_type
+
 MAX_FILE_SIZE = 50 * 1024 * 1024
 
 
@@ -198,6 +200,11 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
         file_data = await file.read(MAX_FILE_SIZE + 1)
         if len(file_data) > MAX_FILE_SIZE:
             raise HTTPException(413, "单个原文件不能超过 50 MiB。")
+        detected_content_type = image_content_type(file_data)
+        if detected_content_type is not None:
+            content_type = detected_content_type
+        elif content_type.split(";", 1)[0].strip().lower() in IMAGE_CONTENT_TYPES.values():
+            content_type = "application/octet-stream"
         conn.execute(
             """INSERT INTO asset_original_files (asset_id, file_name, content_type, file_data)
                VALUES (?, ?, ?, ?)
@@ -207,7 +214,38 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
                    file_data = excluded.file_data""",
             (asset_id, file_name, content_type, file_data),
         )
+        conn.commit()
         return {"asset_id": asset_id, "file_name": file_name, "size": len(file_data)}
+
+    @app.get("/api/assets/{asset_id:path}/original-file/thumbnail", tags=["Asset files"])
+    def original_file_thumbnail(
+        asset_id: str,
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> Response:
+        asset_id = _safe_asset_id(asset_id)
+        headers = {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        }
+        row = conn.execute(
+            """SELECT f.file_data
+               FROM room_assets AS a
+               JOIN asset_original_files AS f ON f.asset_id = a.asset_id
+               WHERE a.asset_id = ?""",
+            (asset_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "资产原文件不存在。", headers=headers)
+        try:
+            thumbnail = build_image_thumbnail(bytes(row["file_data"]))
+        except ValueError as exc:
+            raise HTTPException(404, str(exc), headers=headers) from exc
+        return Response(
+            content=thumbnail,
+            media_type="image/png",
+            headers=headers,
+        )
 
     @app.get("/api/assets/{asset_id:path}/original-file", tags=["Asset files"])
     def download_original_file(

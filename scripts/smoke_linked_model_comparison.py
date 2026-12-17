@@ -244,7 +244,7 @@ class Verification:
         namespace = {"svg": "http://www.w3.org/2000/svg"}
         assert root.tag == "{http://www.w3.org/2000/svg}svg"
         assert not root.findall(".//svg:script", namespace) and not root.findall(".//svg:foreignObject", namespace)
-        groups = root.findall("svg:g", namespace)
+        groups = root.findall("svg:a/svg:g", namespace) + root.findall("svg:g", namespace)
         assert len(groups) == 2
         for index, (asset_id, name, _, _) in enumerate(MODELS):
             assert groups[index].find("svg:title", namespace).text == f"{name} · {asset_id}"

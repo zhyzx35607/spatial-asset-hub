@@ -182,9 +182,9 @@ def register_asset_warranty_routes(app, get_db, auth) -> None:
             ),
         )
         response.status_code = 201
-        return _asset_out(
-            _asset_by_id(conn, asset_id)
-        )
+        created_asset = _asset_out(_asset_by_id(conn, asset_id))
+        conn.commit()
+        return created_asset
 
     @app.patch("/api/assets/{asset_id:path}", tags=["Assets"])
     def update_asset(

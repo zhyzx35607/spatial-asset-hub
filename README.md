@@ -9,7 +9,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 解析 ASCII DXF 图纸，维护园区、楼栋、楼层、房间和设备层级，可按空间和属性筛选。
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
 - 在资产详情查看和管理资产标签，在资产目录组合筛选资产类型与标签，并在房间设备清单按标签筛选；标签保存在 SQLite 中，应用重启后仍会保留。
-- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载模型原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表。
+- 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载模型原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表，优先展示另行上传的图片原文件，并通过名称或缩略图打开资产详情。
 - 在“房间设备清单”的场景资产画廊中按房间浏览模型预览和资产基础信息，并跟随设备状态和标签筛选；可下载单个关联模型原文件，或选择可见模型卡片并打包下载模型 ZIP。画廊模型选择与下方表格批量操作相互独立。
 - 在房间设备清单另行逐项上传或替换资产原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
 - 在“资产借还与到期”看板通过“登记借还”打开资产详情，并登记借出和归还：记录借用人、联系方式或备注、借出时间、预计归还日期，以及归还说明。
@@ -160,18 +160,22 @@ TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_scene_asset_gallery.py
 
 2026 年 12 月 16 日，在当前主线基线提交 `e8b6844` 上另用上述恢复入口完成一次本地浏览器烟测：`$TMPDIR/linked-comparison-recovery-baseline/report.json` 为 `passed`，15 项检查全部通过。这只记录该基线的本地烟测结果；完整 CI 及远端检查状态仍以[验证记录](docs/linked-model-comparison-validation.md)和对应 SHA 的 GitHub Actions 为准。
 
-### 生成模型联系表
+### 生成图片与模型联系表
 
-在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面的 A105 人工操作示例用同一份仓库内的虚构 OBJ 样例准备两台设备，仅验证批量生成，不用于外观或尺寸对照，也不需要真实资产资料。
+图片沿用已有的资产原文件上传入口：以 `admin` 或 `manager` 登录，在“房间设备清单”选择房间，在设备所在行的“原文件”列点击“上传/替换”，选择 PNG、JPEG 等图片（也支持 WebP、GIF、BMP、TIFF）。Pillow 图片预览处理上限为 20,000,000 像素；超出上限时不提供图片预览，但已上传的原文件仍可下载。再勾选该行的“联系表”，清单下方即显示图片缩略图、设备名称和资产编号；同一设备同时有图片原文件和模型预览时，联系表优先使用图片。点击联系表中的设备名称或缩略图可打开原资产详情。图片无需导入“三维模型”，也不会替换关联的模型原文件；“下载 SVG 联系表”仍将图片内嵌，下载后可离线查看，打开详情链接则仍需访问并登录原应用。
+
+“联系表”表头的“全选图片”复选框可一次选择当前可见且有图片预览（`image_preview`）的资产，不包含仅有模型或没有图片预览的设备。取消勾选只移除当前可见图片资产的联系表选择，保留被标签筛选隐藏的选择及逐项勾选的仅模型设备，也不改变打印标签、原文件下载或批量移动的选择。
+
+在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面的 A105 人工操作示例适用于尚未上传图片原文件的设备，用同一份仓库内的虚构 OBJ 样例准备两台设备，仅验证批量生成，不用于外观或尺寸对照，也不需要真实资产资料。
 
 1. 在“资产借还与到期”的“设备登记与二维码标签”中，分别搜索 `EQ-A105-001`（Edge AI Workstation）和 `EQ-A105-002`（Thermal Inspection Camera），点击设备名称进入资产详情。
 2. 为这两台设备分别选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”或“替换模型”，确认详情页均出现预览图。若之前给第二台设备导入过 `camera.ply`，本示例需要将它替换为 `workstation.obj`；两个设备共用同一份演示模型仅用于验证联系表。
-3. 回到首页，打开顶部“房间设备清单”，将“当前房间”设为 A105，并选择“全部设备”。在表格的“联系表”列分别勾选 `EQ-A105-001` 和 `EQ-A105-002`，不要使用打印标签或批量移动的勾选框。
+3. 回到首页，打开顶部“房间设备清单”，将“当前房间”设为 A105，并选择“全部设备”。在表格的“联系表”列逐项勾选 `EQ-A105-001` 和 `EQ-A105-002`；此模型示例不使用“全选图片”，也不要使用打印标签或批量移动的勾选框。
 4. 清单下方的“设备联系表”随选择立即显示两张卡片，包含模型缩略图、设备名称和资产编号，无需再点击生成按钮。点击“下载 SVG 联系表”，保存 `设备联系表.svg`；图片内嵌在 SVG 中，可在浏览器离线打开查看。
 
-没有模型或模型格式不支持预览的设备仍可加入联系表，卡片以“暂无预览图”占位；OBJ 或 STL 才能提供模型缩略图。未选择设备时不能下载。联系表选择仅作用于当前清单，切换房间或状态筛选会清空选择。
+既没有可预览图片原文件、也没有可用模型缩略图的设备仍可加入联系表，卡片以“暂无预览图”占位；OBJ 或 STL 才能提供模型缩略图。未选择设备时不能下载。联系表选择仅作用于当前清单，切换房间或状态筛选会清空选择。
 
-真实浏览器联系表冒烟测试（在仓库根目录运行，使用隔离的临时数据库，并自动构建前端和启动后端）：
+图片联系表真实浏览器冒烟测试（在仓库根目录运行，需要 Python、Node.js/npm 和本机已有的 Chromium；先准备依赖与 API 生产前端，烟测使用隔离的临时数据库并自动启动、清理后端）：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -179,15 +183,25 @@ mkdir -p "$TMPDIR/venv/spatial-hub-ui-smoke"
 python3 -m venv "$TMPDIR/venv/spatial-hub-ui-smoke"
 source "$TMPDIR/venv/spatial-hub-ui-smoke/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
-(cd frontend && npm ci)
-export PYTHON="$(command -v python)"
-export SMOKE_PLAYWRIGHT_MODULE="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package/index.mjs")')"
-node frontend/smoke/asset-contact-sheet.mjs "$TMPDIR/asset-contact-sheet-smoke"
+(cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
+python scripts/smoke_asset_contact_sheet.py "$TMPDIR/asset-contact-sheet-image-smoke"
 ```
 
-复用本机已安装的 Playwright Chromium，不重复下载浏览器；若缓存不在默认位置，可先设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `SMOKE_CHROMIUM` 指向已安装的 Chromium。`SMOKE_PLAYWRIGHT_MODULE` 复用 Python Playwright 自带的 JavaScript 模块，无需另装前端 Playwright 依赖。再次运行时只需激活同一虚拟环境并设置上述变量；依赖未变时可跳过安装。
+该入口自动定位当前 Python 环境中的 Playwright，并复用本机已安装的 Chromium；烟测本身不安装依赖、不构建前端，也不下载浏览器。若缓存不在默认位置，可先设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。默认复用 `frontend/dist`，也可设置 `SMOKE_STATIC_DIR` 指向其他已有的 API 生产构建目录。再次运行时只需激活同一虚拟环境；依赖和前端未变时，可跳过上述安装与构建命令。
 
-自动烟测与上述 A105 人工示例不同：脚本通过真实上传表单为 `EQ-STK-101-001` 和 `EQ-STK-101-002` 导入不同的可预览模型，使用 `backend/sample_data/models/workstation.obj` 和由 `camera.ply` 临时转换的 OBJ，而非新增的 `comparison-*.obj` 对照样例。随后勾选联系表并下载，再离线打开 SVG，验证内嵌缩略图、设备名称和编号；不验证统一比例下的模型尺寸。构建、数据库和全部验证产物均写入 `$TMPDIR/asset-contact-sheet-smoke/`，包括下载的 `contact-sheet.svg`、离线渲染证据 `contact-sheet.png`、页面截图 `contact-sheet-ui.png` 和 `report.json`；PNG 仅为测试证据，界面下载格式仍为 SVG。前端未变时，可设置 `SMOKE_STATIC_DIR` 指向已有生产构建目录来跳过构建。
+图片烟测在临时目录生成 PNG 和 JPEG 测试图片，通过真实页面登录、上传资产原文件并使用表头“全选图片”加入联系表，检查缩略图实际解码、设备名称和编号、名称及缩略图打开原资产详情，以及下载 SVG 的图片内嵌和离线可见性，同时检查浏览器控制台错误和页面异常。数据库、测试图片和后端日志写入 `$TMPDIR` 下独立的临时工作目录，结束时自动清理；验证产物保留在 `$TMPDIR/asset-contact-sheet-image-smoke/`，包括 `contact-sheet.svg`、`contact-sheet.png`、`contact-sheet-ui.png`、`report.json` 和 `browser-errors.json`。PNG 截图仅为验证证据，界面下载格式仍为 SVG。
+
+原有的模型联系表冒烟测试保留，可在同一虚拟环境中单独运行：
+
+```bash
+export PYTHON="$(command -v python)"
+export SMOKE_PLAYWRIGHT_MODULE="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package/index.mjs")')"
+node frontend/smoke/asset-contact-sheet.mjs "$TMPDIR/asset-contact-sheet-model-smoke"
+```
+
+这个 Node.js 入口同样仅使用预构建前端并复用已有浏览器，使用 `PLAYWRIGHT_BROWSERS_PATH`、`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 或兼容变量 `SMOKE_CHROMIUM` 自定义浏览器位置。`SMOKE_PLAYWRIGHT_MODULE` 复用 Python Playwright 自带的 JavaScript 模块，无需另装前端 Playwright 依赖。
+
+模型烟测与上述 A105 人工示例不同：脚本通过真实上传表单为 `EQ-STK-101-001` 和 `EQ-STK-101-002` 导入不同的可预览模型，使用 `backend/sample_data/models/workstation.obj` 和由 `camera.ply` 临时转换的 OBJ，而非新增的 `comparison-*.obj` 对照样例。随后勾选联系表并下载，再离线打开 SVG，验证内嵌缩略图、设备名称和编号；不验证统一比例下的模型尺寸。模型烟测同样在结束时清理 `$TMPDIR` 下的临时数据库、模型夹具和日志，验证产物保留在 `$TMPDIR/asset-contact-sheet-model-smoke/`，包括下载的 `contact-sheet.svg`、离线渲染证据 `contact-sheet.png`、页面截图 `contact-sheet-ui.png`、`report.json` 和 `browser-errors.json`；PNG 仅为测试证据，界面下载格式仍为 SVG。
 
 原有的单设备模型预览冒烟测试仍可在同一虚拟环境中单独运行：
 

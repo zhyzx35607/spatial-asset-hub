@@ -11,7 +11,7 @@ jobs:
   backend-pytest:
     name: Backend FastAPI & DXF Engine Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
@@ -101,7 +101,7 @@ jobs:
   linked-model-browser-smoke:
     name: Linked Model Comparison Browser Smoke
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -140,12 +140,28 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_filter.py
+      - name: Verify asset contact sheet and offline SVG rendering
+        env:
+          TMPDIR: ${{ runner.temp }}
+          SMOKE_STATIC_DIR: ${{ github.workspace }}/frontend/dist
+        run: python scripts/smoke_asset_contact_sheet.py "${{ runner.temp }}/asset-contact-sheet-smoke"
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: linked-model-comparison-evidence
           path: ${{ runner.temp }}/linked-model-comparison
+          retention-days: 7
+      - name: Upload sanitized contact sheet evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-contact-sheet-evidence
+          path: |
+            ${{ runner.temp }}/asset-contact-sheet-smoke/report.json
+            ${{ runner.temp }}/asset-contact-sheet-smoke/browser-errors.json
+            ${{ runner.temp }}/asset-contact-sheet-smoke/contact-sheet.svg
+            ${{ runner.temp }}/asset-contact-sheet-smoke/*.png
           retention-days: 7
 
   deploy-pages:

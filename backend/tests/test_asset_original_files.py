@@ -1,12 +1,20 @@
 from __future__ import annotations
 
 import csv
-from io import StringIO
+import sqlite3
+from io import BytesIO, StringIO
 from pathlib import PurePosixPath
+from urllib.parse import quote
 from zipfile import ZipFile
-from io import BytesIO
 
+import pytest
+from app.database import db_session
+from PIL import Image
+
+from spatial_asset_hub import asset_files
 from spatial_asset_hub.asset_files import api as asset_files_api
+
+IMAGE_ASSET_ID = "EQ-STK-101-003"
 
 
 def _seeded_asset_ids(client, count: int = 2) -> list[str]:
@@ -17,13 +25,20 @@ def _seeded_asset_ids(client, count: int = 2) -> list[str]:
     return asset_ids[:count]
 
 
-def _upload_original(client, asset_id: str, tmp_path, filename: str, content: bytes):
+def _upload_original(
+    client,
+    asset_id: str,
+    tmp_path,
+    filename: str,
+    content: bytes,
+    content_type: str = "text/csv",
+):
     source = tmp_path / f"{asset_id.replace('/', '_')}-{filename}"
     source.write_bytes(content)
     with source.open("rb") as file:
         response = client.put(
             f"/api/assets/{asset_id}/original-file",
-            files={"file": (filename, file, "text/csv")},
+            files={"file": (filename, file, content_type)},
         )
     assert response.status_code == 200, response.text
     return response
@@ -172,3 +187,251 @@ def test_original_file_rejects_asset_path_traversal(client):
         files={"file": ("outside.csv", b"must-not-be-written", "text/csv")},
     )
     assert response.status_code >= 400
+
+
+def _image_bytes(
+    image_format: str = "PNG",
+    size: tuple[int, int] = (640, 480),
+    color: str = "red",
+) -> bytes:
+    output = BytesIO()
+    with Image.new("RGB", size, color) as image:
+        image.save(output, format=image_format)
+    return output.getvalue()
+
+
+def _inventory_asset(client, asset_id: str = IMAGE_ASSET_ID) -> dict:
+    detail = client.get(f"/api/assets/{quote(asset_id, safe='')}")
+    assert detail.status_code == 200
+    room_id = detail.json()["assigned_room_id"]
+    inventory = client.get(f"/api/rooms/{room_id}/inventory")
+    assert inventory.status_code == 200
+    return next(asset for asset in inventory.json()["assets"] if asset["asset_id"] == asset_id)
+
+
+@pytest.mark.parametrize(
+    ("image_format", "filename", "content_type"),
+    [
+        ("PNG", "photo.png", "image/png"),
+        ("JPEG", "照相 #1.jpg", "application/octet-stream"),
+    ],
+)
+def test_original_image_has_real_png_thumbnail_and_preserves_original(
+    client, tmp_path, image_format, filename, content_type
+):
+    source = _image_bytes(image_format)
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, filename, source, content_type)
+
+    preview = _inventory_asset(client)["image_preview"]
+    assert preview == {
+        "filename": filename,
+        "thumbnail_url": f"/api/assets/{IMAGE_ASSET_ID}/original-file/thumbnail",
+    }
+    response = client.get(preview["thumbnail_url"])
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/png"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    with Image.open(BytesIO(response.content)) as thumbnail:
+        assert thumbnail.format == "PNG"
+        assert thumbnail.size == (320, 240)
+        assert thumbnail.info == {}
+        red, green, blue, alpha = thumbnail.convert("RGBA").getpixel((160, 120))
+        assert red > 240 and green < 20 and blue < 20 and alpha == 255
+
+    original = client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file")
+    assert original.status_code == 200
+    assert original.content == source
+    assert original.headers["content-disposition"].startswith("attachment;")
+
+
+@pytest.mark.parametrize(
+    ("filename", "source", "content_type"),
+    [
+        ("notes.csv", b"asset,notes\n1,example\n", "text/csv"),
+        ("not-an-image.png", b"this is not a PNG", "image/png"),
+        ("damaged.jpg", b"\xff\xd8\xff\xe0\x00", "image/jpeg"),
+        ("drawing.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>', "image/svg+xml"),
+        ("page.html", b"<html><script>alert(1)</script></html>", "image/png"),
+    ],
+)
+def test_non_images_never_become_embeddable_thumbnails(
+    client, tmp_path, filename, source, content_type
+):
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, filename, source, content_type)
+
+    assert _inventory_asset(client)["image_preview"] is None
+    response = client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file/thumbnail")
+    assert response.status_code == 404
+    assert response.headers["cache-control"] == "no-store"
+    original = client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file")
+    assert original.status_code == 200
+    assert original.content == source
+
+
+def test_original_image_preview_is_null_without_an_original_file(client):
+    assert _inventory_asset(client)["image_preview"] is None
+    response = client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file/thumbnail")
+    assert response.status_code == 404
+    assert response.headers["cache-control"] == "no-store"
+    assert client.get("/api/assets/UNKNOWN-ASSET/original-file/thumbnail").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("source_size", "thumbnail_size"),
+    [((1600, 800), (320, 160)), ((800, 1600), (120, 240)), ((60, 40), (60, 40))],
+)
+def test_original_image_thumbnail_is_bounded_without_stretching_or_upscaling(
+    client, tmp_path, source_size, thumbnail_size
+):
+    _upload_original(
+        client, IMAGE_ASSET_ID, tmp_path, "large.png", _image_bytes(size=source_size), "image/png"
+    )
+    response = client.get(_inventory_asset(client)["image_preview"]["thumbnail_url"])
+    assert response.status_code == 200
+    with Image.open(BytesIO(response.content)) as thumbnail:
+        assert thumbnail.size == thumbnail_size
+
+
+def test_original_image_thumbnail_honors_exif_without_disclosing_metadata(client, tmp_path):
+    output = BytesIO()
+    with Image.new("RGB", (200, 100), "red") as image:
+        exif = image.getexif()
+        exif[274] = 6
+        exif[270] = "private image description"
+        image.save(output, format="JPEG", exif=exif)
+    source = output.getvalue()
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, "rotated.jpg", source, "image/jpeg")
+
+    response = client.get(_inventory_asset(client)["image_preview"]["thumbnail_url"])
+    assert response.status_code == 200
+    with Image.open(BytesIO(response.content)) as thumbnail:
+        assert thumbnail.size == (100, 200)
+        assert thumbnail.info == {}
+        assert not thumbnail.getexif()
+    assert client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file").content == source
+
+
+@pytest.mark.parametrize("limit", ["pixel_limit", "pillow_warning", "pillow_error"])
+def test_original_image_pixel_limits_do_not_prevent_original_download(
+    client, tmp_path, monkeypatch, limit
+):
+    source = _image_bytes(size=(11, 10))
+    if limit == "pixel_limit":
+        monkeypatch.setattr(asset_files, "MAX_IMAGE_PIXELS", 100)
+    else:
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100 if limit == "pillow_warning" else 50)
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, "oversized.png", source, "image/png")
+
+    assert _inventory_asset(client)["image_preview"] is None
+    assert client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file/thumbnail").status_code == 404
+    assert client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file").content == source
+
+
+def test_replacing_original_image_refreshes_thumbnail_and_preserves_model(client, tmp_path):
+    model = client.put(
+        f"/api/assets/{IMAGE_ASSET_ID}/model",
+        files={"file": ("panel.obj", b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")},
+    )
+    assert model.status_code == 200
+    first_source = _image_bytes(color="red")
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, "first.png", first_source, "image/png")
+    first_asset = _inventory_asset(client)
+    assert first_asset["model_preview"] == model.json()
+    thumbnail_url = first_asset["image_preview"]["thumbnail_url"]
+    first_thumbnail = client.get(thumbnail_url)
+    assert first_thumbnail.status_code == 200
+
+    second_source = _image_bytes("JPEG", color="blue")
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, "second.jpg", second_source, "image/jpeg")
+    second_asset = _inventory_asset(client)
+    assert second_asset["image_preview"] == {"filename": "second.jpg", "thumbnail_url": thumbnail_url}
+    assert second_asset["model_preview"] == model.json()
+    second_thumbnail = client.get(thumbnail_url)
+    assert second_thumbnail.status_code == 200
+    assert second_thumbnail.headers["cache-control"] == "no-store"
+    assert second_thumbnail.content != first_thumbnail.content
+    with Image.open(BytesIO(second_thumbnail.content)) as thumbnail:
+        red, green, blue, alpha = thumbnail.convert("RGBA").getpixel((160, 120))
+        assert blue > 240 and red < 20 and green < 20 and alpha == 255
+    assert client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file").content == second_source
+
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, "notes.csv", b"replacement,record\n")
+    final_asset = _inventory_asset(client)
+    assert final_asset["image_preview"] is None
+    assert final_asset["model_preview"] == model.json()
+    assert client.get(thumbnail_url).status_code == 404
+    assert client.get(model.json()["thumbnail_url"]).status_code == 200
+
+
+@pytest.mark.parametrize("role", ["requester", "auditor"])
+def test_original_image_thumbnail_preserves_original_file_permissions(
+    client, tmp_path, authenticated_client_factory, role
+):
+    source = _image_bytes()
+    _upload_original(client, IMAGE_ASSET_ID, tmp_path, "photo.png", source, "image/png")
+    thumbnail_url = _inventory_asset(client)["image_preview"]["thumbnail_url"]
+    with authenticated_client_factory(
+        client.app, f"{role}.test", f"synthetic-{role}-pass"
+    ) as reader:
+        assert reader.get(thumbnail_url).status_code == 200
+        assert reader.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file").content == source
+        denied_upload = reader.put(
+            f"/api/assets/{IMAGE_ASSET_ID}/original-file",
+            files={"file": ("replacement.png", _image_bytes(color="blue"), "image/png")},
+        )
+        assert denied_upload.status_code == 403
+
+    client.cookies.clear()
+    assert client.get(thumbnail_url).status_code == 401
+    assert client.get(f"/api/assets/{IMAGE_ASSET_ID}/original-file").status_code == 401
+
+
+def test_image_preview_metadata_never_reads_image_blob():
+    with sqlite3.connect(":memory:") as conn:
+        conn.execute(
+            """CREATE TABLE asset_original_files (
+                   asset_id TEXT, file_name TEXT, content_type TEXT, file_data BLOB)"""
+        )
+        asset_id = "图片 #1+测试"
+        conn.execute(
+            "INSERT INTO asset_original_files VALUES (?, ?, ?, ?)",
+            (asset_id, "photo.png", "image/png", b"not-read-during-inventory"),
+        )
+
+        def authorize(action, table, column, database, source):
+            if (
+                action == sqlite3.SQLITE_READ
+                and table == "asset_original_files"
+                and column == "file_data"
+            ):
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        conn.set_authorizer(authorize)
+        assets = [{"asset_id": asset_id}, {"asset_id": "missing"}]
+        asset_files.attach_image_previews(conn, assets)
+        assert assets[0]["image_preview"] == {
+            "filename": "photo.png",
+            "thumbnail_url": f"/api/assets/{quote(asset_id, safe='')}/original-file/thumbnail",
+        }
+        assert assets[1]["image_preview"] is None
+
+
+def test_original_image_thumbnail_handles_encoded_asset_ids(client, tmp_path):
+    asset_id = "图片 #1+测试"
+    with db_session(client.app.state.db_path) as conn:
+        conn.execute(
+            """INSERT INTO room_assets (asset_id, name, asset_type, assigned_room_id)
+               SELECT ?, '图片示例', asset_type, assigned_room_id FROM room_assets WHERE asset_id = ?""",
+            (asset_id, IMAGE_ASSET_ID),
+        )
+    source = _image_bytes()
+    uploaded = client.put(
+        f"/api/assets/{quote(asset_id, safe='')}/original-file",
+        files={"file": ("photo.png", source, "image/png")},
+    )
+    assert uploaded.status_code == 200
+    preview = _inventory_asset(client, asset_id)["image_preview"]
+    assert preview["thumbnail_url"] == f"/api/assets/{quote(asset_id, safe='')}/original-file/thumbnail"
+    assert client.get(preview["thumbnail_url"]).status_code == 200
