@@ -64,7 +64,7 @@ const fileOperationError = ref('')
 const fileOperationMessage = ref('')
 const uploadingAssetIds = ref<string[]>([])
 const downloadingAssetIds = ref<string[]>([])
-const batchDownloading = ref(false)
+const handoffPackExporting = ref(false)
 let requestVersion = 0
 
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
@@ -317,7 +317,7 @@ async function uploadOriginalFile(assetId: string, event: Event) {
 }
 
 async function downloadOriginalFile(assetId: string) {
-  if (downloadingAssetIds.value.includes(assetId) || batchDownloading.value) return
+  if (downloadingAssetIds.value.includes(assetId) || handoffPackExporting.value) return
   fileOperationError.value = ''
   fileOperationMessage.value = ''
   downloadingAssetIds.value = [...downloadingAssetIds.value, assetId]
@@ -332,27 +332,35 @@ async function downloadOriginalFile(assetId: string) {
   }
 }
 
-async function downloadSelectedOriginalFiles() {
-  if (batchDownloading.value) return
+async function exportSelectedHandoffPack() {
+  if (handoffPackExporting.value) return
+  fileOperationError.value = ''
+  fileOperationMessage.value = ''
   if (!selectedAssetIds.value.length) {
-    fileOperationError.value = '请先选择要批量下载原文件的资产。'
+    fileOperationError.value = '请先勾选至少一台设备，再导出交接资产包。'
     return
   }
   const assetIds = [...selectedAssetIds.value]
-  fileOperationError.value = ''
-  fileOperationMessage.value = ''
-  batchDownloading.value = true
+  handoffPackExporting.value = true
   try {
-    const result = await spatialApi.downloadAssetOriginalFilesBatch(assetIds)
-    saveBlob(result.blob, '资产原文件.zip')
-    const missingMessage = result.missingAssetIds.length
-      ? `未导出的资产编号：${result.missingAssetIds.join('、')}。`
-      : '未发现未导出的资产。'
-    fileOperationMessage.value = `批量下载完成，共导出 ${result.exportedCount} 个文件。ZIP 内的导出说明.csv 列出资产编号、资产名称、标签、来源房间、详情链接、归档文件名和导出状态，并记录同名文件重命名及缺失资产。${missingMessage}`
+    const result = await spatialApi.downloadAssetHandoffPack(assetIds)
+    saveBlob(result.blob, result.filename)
+    const missingFileCount = result.missingFileCount ?? 0
+    const exportStatus = result.exportedCount === 0
+      ? '没有文件可归档'
+      : missingFileCount === 0
+        ? '全部文件均已归档'
+        : '部分文件缺失'
+    const missingAssetsMessage = result.missingAssetIds.length
+      ? `缺失文件涉及资产编号：${result.missingAssetIds.join('、')}。`
+      : missingFileCount > 0
+        ? '缺失文件涉及资产编号：接口未返回。'
+        : ''
+    fileOperationMessage.value = `交接资产包已下载（${exportStatus}）：已归档文件 ${result.exportedCount} 个，缺失文件 ${missingFileCount} 个。${missingAssetsMessage}详情见 ZIP 内“清单.csv”。`
   } catch (err) {
-    fileOperationError.value = (err as Error).message || '无法批量下载所选资产的原文件。'
+    fileOperationError.value = (err as Error).message || '无法导出所选交接资产包。'
   } finally {
-    batchDownloading.value = false
+    handoffPackExporting.value = false
   }
 }
 
@@ -463,8 +471,8 @@ async function confirmMove() {
         <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
         <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
         <span v-if="selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
-        <button v-if="live" data-testid="download-selected-original-files" type="button" class="download-button" :disabled="!selectedAssetIds.length || batchDownloading" @click="downloadSelectedOriginalFiles">
-          {{ batchDownloading ? '正在打包下载…' : '下载所选原文件' }}
+        <button v-if="live" data-testid="export-selected-handoff-pack" type="button" class="download-button" :disabled="handoffPackExporting" @click="exportSelectedHandoffPack">
+          {{ handoffPackExporting ? '正在生成交接包…' : '导出所选交接资产包' }}
         </button>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
@@ -474,7 +482,8 @@ async function confirmMove() {
         </button>
       </div>
     </div>
-    <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响画廊、清单和对比候选项的显示，不会清除选择；批量下载和移动仍包含被隐藏但仍选中的设备。</p>
+    <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响画廊、清单和对比候选项的显示，不会清除选择；批量操作仍包含被隐藏但仍选中的设备。</p>
+    <p v-if="live" class="tag-filter-help">导出只读取所选资产，不会替换或修改源文件；同名文件按资产目录分别保存，不会覆盖源文件，详情见 ZIP 内“清单.csv”。</p>
 
     <SceneAssetGallery
       v-if="live && selectedRoom && inventory && !loading && !error"
@@ -614,7 +623,7 @@ async function confirmMove() {
               <button
                 type="button"
                 class="download-link"
-                :disabled="downloadingAssetIds.includes(asset.asset_id) || batchDownloading"
+                :disabled="downloadingAssetIds.includes(asset.asset_id) || handoffPackExporting"
                 @click="downloadOriginalFile(asset.asset_id)"
               >
                 {{ downloadingAssetIds.includes(asset.asset_id) ? '正在下载…' : '下载原文件' }}

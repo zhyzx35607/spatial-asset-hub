@@ -334,7 +334,12 @@ class Verification:
                             expect(start).to_be_disabled()
                     expect(start).to_be_enabled()
                     expect(page.get_by_test_id("download-asset-contact-sheet")).to_be_disabled()
-                    expect(page.get_by_test_id("download-selected-original-files")).to_be_disabled()
+                    handoff_export = page.get_by_test_id("export-selected-handoff-pack")
+                    expect(handoff_export).to_be_enabled()
+                    handoff_export.click()
+                    expect(page.get_by_role("alert")).to_contain_text(
+                        "请先勾选至少一台设备，再导出交接资产包"
+                    )
                     self.screenshot(page.locator(".comparison-selection"), "02-existing-entry-two-selected")
                     self.check("existing_entry_requires_exactly_two_independent_selections")
                     start.click()

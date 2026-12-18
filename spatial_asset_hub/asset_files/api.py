@@ -51,6 +51,17 @@ def _safe_filename(filename: str | None) -> str:
     return cleaned[:255]
 
 
+def _safe_archive_component(value: str, fallback: str) -> str:
+    cleaned = "".join(
+        character
+        for character in value
+        if character.isprintable()
+        and character not in "/\\:"
+        and unicodedata.category(character) not in {"Cc", "Cf"}
+    ).strip(" .")
+    return cleaned[:160].rstrip(" .") or fallback
+
+
 def _safe_content_type(content_type: str | None) -> str:
     value = (content_type or "application/octet-stream").strip()
     if "\r" in value or "\n" in value:
@@ -180,6 +191,167 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
             content=archive_buffer.getvalue(),
             media_type="application/zip",
             headers=headers,
+        )
+
+    @app.post("/api/assets/handoff-pack", tags=["Asset files"])
+    def download_asset_handoff_pack(
+        request: BatchDownloadRequest,
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> Response:
+        if not request.asset_ids:
+            raise HTTPException(400, "请至少选择一项资产。")
+
+        requested_ids = list(dict.fromkeys(_safe_asset_id(asset_id) for asset_id in request.asset_ids))
+        placeholders = ",".join("?" for _ in requested_ids)
+        rows = conn.execute(
+            f"""SELECT a.asset_id, a.name, a.asset_type, a.serial_number, a.tags,
+                       r.room_code, r.room_name,
+                       f.asset_id AS original_file_asset_id,
+                       f.file_name AS original_file_name,
+                       f.content_type AS original_content_type,
+                       f.file_data AS original_file_data,
+                       m.id AS model_id, m.filename AS model_file_name,
+                       m.original AS model_file_data
+                FROM room_assets AS a
+                LEFT JOIN rooms AS r ON r.id = a.assigned_room_id
+                LEFT JOIN asset_original_files AS f ON f.asset_id = a.asset_id
+                LEFT JOIN asset_models AS m ON m.asset_id = a.asset_id
+                WHERE a.asset_id IN ({placeholders})""",
+            requested_ids,
+        ).fetchall()
+        records = {str(row["asset_id"]): row for row in rows}
+
+        archive_buffer = io.BytesIO()
+        exported_count = 0
+        missing_count = 0
+        missing_asset_ids = []
+        with ZipFile(archive_buffer, "w", compression=ZIP_DEFLATED) as archive:
+            report_buffer = io.StringIO(newline="")
+            report = csv.writer(report_buffer)
+            report.writerow(
+                [
+                    "资产编号",
+                    "资产名称",
+                    "资产类型",
+                    "序列号",
+                    "标签",
+                    "房间",
+                    "文件类别",
+                    "原文件名",
+                    "归档相对路径",
+                    "文件媒体类型/格式",
+                    "状态",
+                ]
+            )
+
+            for asset_id in requested_ids:
+                row = records.get(asset_id)
+                if row is None:
+                    asset_name = asset_type = serial_number = tags = room = ""
+                else:
+                    asset_name = str(row["name"] or "")
+                    asset_type = str(row["asset_type"] or "")
+                    serial_number = str(row["serial_number"] or "")
+                    try:
+                        parsed_tags = json.loads(str(row["tags"] or "[]"))
+                    except (TypeError, ValueError):
+                        parsed_tags = []
+                    if isinstance(parsed_tags, str):
+                        parsed_tags = [parsed_tags]
+                    if not isinstance(parsed_tags, list):
+                        parsed_tags = []
+                    tags = "、".join(
+                        tag.strip()
+                        for tag in parsed_tags
+                        if isinstance(tag, str) and tag.strip()
+                    )
+                    room = (
+                        f"{row['room_code']} · {row['room_name']}"
+                        if row["room_code"] and row["room_name"]
+                        else str(row["room_code"] or row["room_name"] or "未分配")
+                    )
+
+                files = (
+                    (
+                        "原文件",
+                        "original_file_asset_id",
+                        "original_file_name",
+                        "original_file_data",
+                        "original_content_type",
+                    ),
+                    ("三维模型", "model_id", "model_file_name", "model_file_data", None),
+                )
+                asset_has_missing_file = False
+                for category, present_column, filename_column, data_column, content_type_column in files:
+                    archive_path = ""
+                    media_type = ""
+                    if row is None:
+                        filename = ""
+                        status = "资产不存在，无法归档"
+                        missing_count += 1
+                        asset_has_missing_file = True
+                    else:
+                        present = row[present_column] is not None
+                        filename = str(row[filename_column] or "") if present else ""
+                        file_data = row[data_column] if present else None
+                        if not present:
+                            status = "原文件未上传" if category == "原文件" else "三维模型未上传"
+                            missing_count += 1
+                            asset_has_missing_file = True
+                        elif file_data is None:
+                            status = "原文件数据缺失" if category == "原文件" else "三维模型原文件缺失"
+                            missing_count += 1
+                            asset_has_missing_file = True
+                        else:
+                            exported_count += 1
+                            asset_component = _safe_archive_component(asset_id, "资产")
+                            name_component = _safe_archive_component(asset_name, "未命名资产")
+                            filename_component = _safe_archive_component(_safe_filename(filename), "原文件")
+                            archive_folder = f"{exported_count:04d}-{asset_component}-{name_component}"
+                            category_component = "原文件" if category == "原文件" else "三维模型"
+                            archive_path = f"资源/{archive_folder}/{category_component}-{filename_component}"
+                            archive.writestr(archive_path, bytes(file_data))
+                            if content_type_column is not None:
+                                media_type = str(row[content_type_column] or "application/octet-stream")
+                            else:
+                                suffix = PurePosixPath(filename_component).suffix.lstrip(".")
+                                media_type = suffix.upper() or "未知格式"
+                            status = "已归档"
+
+                    report.writerow(
+                        [
+                            asset_id,
+                            asset_name,
+                            asset_type,
+                            serial_number,
+                            tags,
+                            room,
+                            category,
+                            filename,
+                            archive_path,
+                            media_type,
+                            status,
+                        ]
+                    )
+                if asset_has_missing_file:
+                    missing_asset_ids.append(asset_id)
+
+            archive.writestr("清单.csv", "\ufeff" + report_buffer.getvalue())
+
+        return Response(
+            content=archive_buffer.getvalue(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": _attachment_header("asset-handoff-pack.zip"),
+                "X-Exported-Count": str(exported_count),
+                "X-Missing-Count": str(missing_count),
+                "X-Missing-Asset-Ids": ",".join(
+                    quote(asset_id, safe="-._~") for asset_id in missing_asset_ids
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
         )
 
     @app.put("/api/assets/{asset_id:path}/original-file", tags=["Asset files"])
