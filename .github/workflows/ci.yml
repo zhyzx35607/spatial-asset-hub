@@ -149,6 +149,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_preview_catalog.py
+      - name: Verify asset type inventory filtering and CSV export
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_asset_type_inventory.py
       - name: Verify duplicate asset review flow
         env:
           TMPDIR: ${{ runner.temp }}

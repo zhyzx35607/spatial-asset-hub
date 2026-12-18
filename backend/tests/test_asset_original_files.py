@@ -113,6 +113,124 @@ def test_duplicate_review_uses_encoded_asset_id_paths(client, tmp_path):
     )
 
 
+def test_asset_type_inventory_lists_file_metadata_and_preserves_original_bytes(
+    client, tmp_path
+):
+    first_asset_id, second_asset_id = _seeded_asset_ids(client, count=2)
+    original_sources = {
+        first_asset_id: b"original with extension\x00\xff",
+        second_asset_id: b"original without extension\x00\xff",
+    }
+    model_sources = {
+        first_asset_id: b"model with extension\x00\xff",
+        second_asset_id: b"model without extension\x00\xff",
+    }
+    model_download_paths = {}
+    _upload_original(client, first_asset_id, tmp_path, "inspection.CSV", original_sources[first_asset_id])
+    _upload_original(client, second_asset_id, tmp_path, "readme", original_sources[second_asset_id])
+    for asset_id, filename in ((first_asset_id, "assembly.PLY"), (second_asset_id, "model")):
+        uploaded = client.put(
+            f"/api/assets/{quote(asset_id, safe='')}/model",
+            files={"file": (filename, model_sources[asset_id], "application/octet-stream")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        model_download_paths[asset_id] = uploaded.json()["download_url"]
+
+    route = next(
+        route
+        for route in client.app.routes
+        if getattr(route, "path", None) == "/api/assets/type-inventory"
+    )
+    database_dependency = next(
+        dependency.call
+        for dependency in route.dependant.dependencies
+        if dependency.name == "conn"
+    )
+
+    def deny_blob_reads(action, table, column, database, source):
+        if action == sqlite3.SQLITE_READ and (
+            (table == "asset_original_files" and column == "file_data")
+            or (table == "asset_models" and column == "original")
+        ):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def metadata_only_db():
+        with db_session(client.app.state.db_path) as conn:
+            conn.set_authorizer(deny_blob_reads)
+            yield conn
+
+    previous_override = client.app.dependency_overrides.get(database_dependency)
+    client.app.dependency_overrides[database_dependency] = metadata_only_db
+    try:
+        response = client.get("/api/assets/type-inventory")
+    finally:
+        if previous_override is None:
+            client.app.dependency_overrides.pop(database_dependency, None)
+        else:
+            client.app.dependency_overrides[database_dependency] = previous_override
+
+    assert response.status_code == 200
+    files = response.json()["files"]
+    expected = {
+        (first_asset_id, "原文件"): {
+            "file_name": "inspection.CSV",
+            "file_type": "csv",
+            "path": f"/api/assets/{quote(first_asset_id, safe='')}/original-file",
+        },
+        (second_asset_id, "原文件"): {
+            "file_name": "readme",
+            "file_type": "无扩展名",
+            "path": f"/api/assets/{quote(second_asset_id, safe='')}/original-file",
+        },
+        (first_asset_id, "三维模型"): {
+            "file_name": "assembly.PLY",
+            "file_type": "ply",
+        },
+        (second_asset_id, "三维模型"): {
+            "file_name": "model",
+            "file_type": "无扩展名",
+        },
+    }
+    assert len(files) == len(expected)
+    for file in files:
+        key = (file["asset_id"], file["category"])
+        assert key in expected
+        assert set(file) == {
+            "asset_id",
+            "asset_name",
+            "file_name",
+            "file_type",
+            "path",
+            "category",
+        }
+        assert file["asset_name"] == client.get(
+            f"/api/assets/{quote(file['asset_id'], safe='')}"
+        ).json()["name"]
+        assert {field: file[field] for field in ("file_name", "file_type")} == {
+            field: expected[key][field] for field in ("file_name", "file_type")
+        }
+        if key[1] == "原文件":
+            assert file["path"] == expected[key]["path"]
+            assert client.get(file["path"]).content == original_sources[file["asset_id"]]
+        else:
+            assert file["path"] == model_download_paths[file["asset_id"]]
+            assert client.get(file["path"]).content == model_sources[file["asset_id"]]
+
+
+@pytest.mark.parametrize("role", ["requester", "auditor"])
+def test_asset_type_inventory_requires_duplicate_review_roles(
+    client, authenticated_client_factory, role
+):
+    with authenticated_client_factory(
+        client.app, f"{role}.test", f"synthetic-{role}-pass"
+    ) as requester:
+        assert requester.get("/api/assets/type-inventory").status_code == 200
+
+    client.cookies.clear()
+    assert client.get("/api/assets/type-inventory").status_code == 401
+
+
 def test_original_file_upload_sanitizes_filename_and_enforces_size_limit(
     client, monkeypatch
 ):
