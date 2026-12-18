@@ -10,6 +10,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
 - 在资产详情查看和管理资产标签，在资产目录组合筛选资产类型与标签，并在房间设备清单按标签筛选；标签保存在 SQLite 中，应用重启后仍会保留。
 - 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载模型原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表，优先展示另行上传的图片原文件，并通过名称或缩略图打开资产详情。
+- 在资产详情检查已上传 `.gltf` 模型引用的外部缓冲区和贴图，区分已找到、缺失、内嵌、远程未检查和不安全路径，并复制中文缺件清单；检查不会修改模型原文件。
 - 从同一清单导出自包含的 HTML 缩略图目录，离线按设备名称搜索，并查看资产编号、房间、类型、状态、标签、序列号和已有模型信息；导出不会修改源文件。
 - 在“房间设备清单”的场景资产画廊中按房间浏览模型预览和资产基础信息，并跟随设备状态和标签筛选；可下载单个关联模型原文件，或选择可见模型卡片并打包下载模型 ZIP。画廊模型选择与下方表格批量操作相互独立。
 - 在房间设备清单另行逐项上传或替换资产原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
@@ -80,6 +81,44 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_scene_asset_bundle.py
 export TMPDIR="${TMPDIR:-/tmp}"
 bash scripts/smoke_model_dimensions.sh
 ```
+
+### glTF 关联文件检查
+
+打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制缺失文件的相对路径，便于交接补齐。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
+
+检查读取既有上传数据库中保存的模型原文，仅解析 `.gltf` JSON 的 `buffers` 和 `images` 引用，不扩展 `.glb` 检查、格式转换或三维贴图渲染。它只检查本地配套文件是否存在，不验证缓冲区长度、图片内容、材质或模型能否正确渲染，也不会修复或改写模型、移动配套文件。
+
+**配套文件由部署者放到后端文件系统中，界面目前只上传模型本身。** 为后端配置 `SPATIAL_HUB_MODEL_FILES_ROOT`，将每个模型的配套文件放在其下的 `<model_id>/` 目录，保持 `.gltf` 引用的相对目录结构。未配置时，根目录默认为当前 SQLite 数据库所在目录下的 `model-files/`。`model_id` 可从模型上传接口 `PUT /api/assets/{asset_id}/model` 返回的 `download_url`（例如 `/api/asset-models/42/download`）取得，其中末尾数字 `42` 是模型 ID，不是资产编号；每次上传替换会分配新的模型 ID，须为新 ID 重新放置配套文件。模型 JSON 原文保存在数据库中，无需再复制到此目录。
+
+例如，上传响应包含 `{"download_url":"/api/asset-models/42/download", ...}`，模型的 URI 分别为 `buffers/scene.bin` 与 `textures/base-color.png`，则目录应为：
+
+```text
+SPATIAL_HUB_MODEL_FILES_ROOT/
+└── 42/
+    ├── buffers/
+    │   └── scene.bin
+    └── textures/
+        └── base-color.png
+```
+
+补齐文件后再次点击“检查关联文件”即可重新读取当前状态。`data:` URI 和通过 `bufferView` 内嵌的图片无需单独提供外部文件；若该 `bufferView` 所属缓冲区仍引用外部 `.bin`，则仍需提供该 `.bin`。`http`、`https` 远程引用显示为未检查，检查过程不会联网，不能据此判定远程文件存在。绝对路径、越出模型目录的相对路径或指向模型目录外的符号链接引用会被阻止，模型目录本身也不得为符号链接；不读取被阻止引用的目标，也不在结果中暴露服务器绝对路径。中文缺件清单只列出本地缺失文件；“未发现缺失文件”不代表远程引用、被阻止的引用或文件内容已通过验证。
+
+可从仓库根目录运行真实浏览器验证，需要 Python 3.11+、Node.js/npm 和已安装的 Chromium。复用已有的 Playwright 浏览器时，先将 `PLAYWRIGHT_BROWSERS_PATH` 设置为其现有缓存目录；也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有的 Chromium。以下命令优先沿用现有 `$TMPDIR`（应位于仓库外），未设置时通过 `mktemp -d` 创建系统临时目录，将新建虚拟环境、依赖缓存和测试夹具保留在该目录内，不下载浏览器；依赖和前端构建已就绪时，可跳过对应安装、构建步骤：
+
+```bash
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+mkdir -p "$TMPDIR"
+export TMP="$TMPDIR" TEMP="$TMPDIR"
+export PIP_CACHE_DIR="$TMPDIR/pip-cache" npm_config_cache="$TMPDIR/npm-cache" XDG_CACHE_HOME="$TMPDIR/cache"
+export PYTHONDONTWRITEBYTECODE=1
+python3 -m venv "$TMPDIR/venv/gltf-dependency-check"
+source "$TMPDIR/venv/gltf-dependency-check/bin/activate"
+python -m pip install -r backend/requirements.txt playwright
+(cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
+python scripts/smoke_gltf_dependency_check.py
+```
+
+脚本使用隔离的临时 SQLite 数据库，启动真实应用并在浏览器中上传测试模型，依次检查配套文件完整、移走贴图后显示缺件、补回后恢复完整，同时验证中文缺件清单和检查前后模型原文件的 SHA-256 不变。验证产物默认保存在 `$TMPDIR/gltf-dependency-check-smoke/`，包含页面截图、实际接口响应与验证报告；不会覆盖现有业务数据库。
 
 ### 模型对照样例与尺寸边界
 
@@ -157,6 +196,12 @@ python -m playwright install chromium
 (cd frontend && env -u GITHUB_ACTIONS npm run build)
 SMOKE_SKIP_BUILD=1 TMPDIR="${RUNNER_TEMP:-/tmp}" scripts/smoke_linked_model_comparison.sh "${RUNNER_TEMP:-/tmp}/linked-model-comparison"
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_scene_asset_gallery.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_filter.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" SMOKE_STATIC_DIR="$(pwd)/frontend/dist" python scripts/smoke_asset_contact_sheet.py "${RUNNER_TEMP:-/tmp}/asset-contact-sheet-smoke"
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_preview_catalog.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_type_inventory.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_duplicate_review.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_dependency_check.py
 ```
 
 历史 PR #19 的本地完整工作流记录为：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；当时的联动浏览器烟测报告为 `passed`（15/15）。这些数字属于历史 #19，不是本次任务的完整 CI 结果，也不证明 GitHub Actions 全绿。

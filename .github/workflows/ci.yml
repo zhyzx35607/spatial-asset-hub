@@ -157,6 +157,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_duplicate_review.py
+      - name: Verify glTF dependency checks and original-file preservation
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_gltf_dependency_check.py
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -174,6 +178,15 @@ jobs:
             ${{ runner.temp }}/asset-contact-sheet-smoke/browser-errors.json
             ${{ runner.temp }}/asset-contact-sheet-smoke/contact-sheet.svg
             ${{ runner.temp }}/asset-contact-sheet-smoke/*.png
+          retention-days: 7
+      - name: Upload sanitized glTF dependency check evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gltf-dependency-check-evidence
+          path: |
+            ${{ runner.temp }}/gltf-dependency-check-smoke/**/*.json
+            ${{ runner.temp }}/gltf-dependency-check-smoke/**/*.png
           retention-days: 7
 
   deploy-pages:

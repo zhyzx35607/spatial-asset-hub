@@ -235,6 +235,27 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
             f'<p><strong>{filename}</strong> · {file_type} · {description}</p>'
             f'<a href="{model["download_url"]}" download>下载原文件</a>'
         )
+        if model["format"].casefold() == "gltf":
+            dependencies_url = html.escape(
+                model["download_url"].removesuffix("/download") + "/dependencies",
+                quote=True,
+            )
+            content += f'''<div id="model-dependencies">
+<p id="model-dependencies-note">仅检查 .gltf 的外部缓冲文件（buffers）和贴图文件（images）是否存在，不检验文件完整性、不联网，也不修改任何文件。</p>
+<div class="actions"><button id="model-dependencies-check" type="button" data-url="{dependencies_url}" aria-describedby="model-dependencies-note">检查关联文件</button></div>
+<p id="model-dependencies-status" role="status" aria-live="polite"></p>
+<div id="model-dependencies-results" hidden>
+<div class="model-dependencies-table-wrapper"><table id="model-dependencies-table">
+<caption>关联文件检查结果</caption>
+<thead><tr><th scope="col">相对路径</th><th scope="col">类别</th><th scope="col">检查状态</th></tr></thead>
+<tbody id="model-dependencies-rows"></tbody></table></div>
+<h3>缺件列表</h3><p id="model-dependencies-missing-summary"></p>
+<ul id="model-dependencies-missing-list"></ul>
+<button id="model-dependencies-copy" type="button" class="secondary" disabled>复制中文缺件清单</button>
+<p id="model-dependencies-copy-status" role="status" aria-live="polite"></p>
+<label id="model-dependencies-copy-label" for="model-dependencies-copy-text" hidden>请手动复制中文缺件清单</label>
+<textarea id="model-dependencies-copy-text" rows="6" readonly hidden></textarea>
+</div></div>'''
     if can_manage:
         content += f"""<form id="asset-model-form">
 <p id="model-help">OBJ、STL 可预览并查看尺寸，其他格式仅保存原文件。尺寸包含已写入顶点的变换，文件未声明物理单位时使用模型单位。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
@@ -936,6 +957,16 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
 #asset-model-form .actions {{ align-items: center; justify-content: space-between; }}
 #asset-model-form input {{ max-width: 100%; }}
 #model-help {{ font-size: 0.875rem; }}
+#model-dependencies {{ margin-top: 16px; padding-top: 12px; border-top: 1px solid #e2e8f0; }}
+#model-dependencies [hidden] {{ display: none; }}
+#model-dependencies-note {{ font-size: 0.875rem; }}
+.model-dependencies-table-wrapper {{ overflow-x: auto; }}
+#model-dependencies-table {{ width: 100%; margin-top: 12px; border-collapse: collapse; font-size: 0.875rem; }}
+#model-dependencies-table caption {{ text-align: left; font-weight: 600; }}
+#model-dependencies-table th, #model-dependencies-table td {{ padding: 8px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; }}
+#model-dependencies h3 {{ margin: 16px 0 0; font-size: 1rem; }}
+#model-dependencies-copy-text {{ width: 100%; box-sizing: border-box; padding: 10px; font: inherit; }}
+#model-dependencies button:disabled {{ opacity: 0.65; cursor: wait; }}
 #inventory-result {{ min-height: 1.5em; margin-top: 8px; }}
 .print-label {{ display: inline-block; margin-top: 24px; margin-right: 12px; padding: 10px 14px; border-radius: 8px; color: #fff; background: #1d4ed8; text-decoration: none; font-weight: 600; }}
 .repair-record {{ margin-top: 12px; padding: 14px; border: 1px solid #dbe3ee; border-radius: 10px; }}
@@ -1015,6 +1046,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const returnForm = document.getElementById("equipment-return-form");
   const maintenanceCreateForm = document.getElementById("maintenance-schedule-create");
   const modelForm = document.getElementById("asset-model-form");
+  const modelDependenciesCheck = document.getElementById("model-dependencies-check");
   const assetTagsSection = document.getElementById("asset-tags");
   const assetTagList = document.getElementById("asset-tag-list");
   const assetTagsEmpty = document.getElementById("asset-tags-empty");
@@ -1181,6 +1213,112 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       button.disabled = false;
     }}
   }});
+
+  if (modelDependenciesCheck) {{
+    const dependenciesStatus = document.getElementById("model-dependencies-status");
+    const dependenciesResults = document.getElementById("model-dependencies-results");
+    const dependenciesRows = document.getElementById("model-dependencies-rows");
+    const missingSummary = document.getElementById("model-dependencies-missing-summary");
+    const missingList = document.getElementById("model-dependencies-missing-list");
+    const copyButton = document.getElementById("model-dependencies-copy");
+    const copyStatus = document.getElementById("model-dependencies-copy-status");
+    const copyLabel = document.getElementById("model-dependencies-copy-label");
+    const copyText = document.getElementById("model-dependencies-copy-text");
+    const dependencyStatusLabels = {{
+      present: "存在", missing: "缺失", embedded: "无需外部文件",
+      remote: "远程链接未检查", blocked: "超出允许目录未检查",
+    }};
+    let missingText = "";
+
+    modelDependenciesCheck.addEventListener("click", async () => {{
+      if (modelDependenciesCheck.disabled) return;
+      modelDependenciesCheck.disabled = true;
+      copyButton.disabled = true;
+      dependenciesResults.hidden = true;
+      dependenciesRows.replaceChildren();
+      missingList.replaceChildren();
+      missingText = "";
+      copyStatus.textContent = "";
+      copyText.value = "";
+      copyText.hidden = true;
+      copyLabel.hidden = true;
+      dependenciesStatus.textContent = "正在检查关联文件…";
+      try {{
+        const response = await fetch(modelDependenciesCheck.dataset.url, {{
+          credentials: "same-origin", cache: "no-store",
+        }});
+        const body = await response.json().catch(() => null);
+        if (!response.ok) {{
+          if (response.status === 401) {{
+            dependenciesStatus.textContent = "登录已失效，请重新登录后再检查。";
+          }} else if (response.status === 403) {{
+            dependenciesStatus.textContent = "当前账号无权检查关联文件，请联系管理员。";
+          }} else if (response.status === 404) {{
+            dependenciesStatus.textContent = "模型文件不存在，请刷新页面后重试。";
+          }} else if (response.status === 422) {{
+            dependenciesStatus.textContent = "无法检查此模型，请确认文件是有效的 .gltf 文件。";
+          }} else if (response.status === 503) {{
+            dependenciesStatus.textContent = "关联文件检查服务暂不可用，请稍后重试。";
+          }} else {{
+            dependenciesStatus.textContent = "关联文件检查失败，请稍后重试。";
+          }}
+          return;
+        }}
+        if (!body || !Array.isArray(body.dependencies) || !Array.isArray(body.missing_files)
+            || typeof body.missing_text !== "string") {{
+          dependenciesStatus.textContent = "检查结果无效，请稍后重试。";
+          return;
+        }}
+        for (const dependency of body.dependencies) {{
+          const row = document.createElement("tr");
+          addText(row, "td", dependency.path || "—");
+          addText(row, "td", dependency.kind === "buffer" ? "缓冲" : "贴图");
+          addText(row, "td", dependencyStatusLabels[dependency.status] || "未检查");
+          dependenciesRows.appendChild(row);
+        }}
+        for (const path of body.missing_files) addText(missingList, "li", path);
+        const uncheckedCount = body.dependencies.filter((dependency) =>
+          !["present", "missing", "embedded"].includes(dependency.status)).length;
+        missingSummary.textContent = body.missing_files.length
+          ? "缺失以下外部文件："
+          : uncheckedCount ? "已检查的本地外部文件未发现缺失；未检查项不代表文件存在。"
+          : "未发现缺失的外部文件。";
+        missingText = body.missing_text;
+        copyButton.disabled = false;
+        dependenciesResults.hidden = false;
+        dependenciesStatus.textContent = `检查完成：共 ${{body.dependencies.length}} 项关联文件，缺失 ${{body.missing_files.length}} 项，未检查 ${{uncheckedCount}} 项。`
+          + (uncheckedCount ? "未检查项不代表文件存在。" : "");
+      }} catch {{
+        dependenciesStatus.textContent = "关联文件检查失败，请检查网络连接后重试。";
+      }} finally {{
+        modelDependenciesCheck.disabled = false;
+      }}
+    }});
+
+    copyButton.addEventListener("click", async () => {{
+      if (copyButton.disabled) return;
+      copyButton.disabled = true;
+      modelDependenciesCheck.disabled = true;
+      copyStatus.textContent = "";
+      copyText.hidden = true;
+      copyLabel.hidden = true;
+      try {{
+        if (!navigator.clipboard?.writeText) throw new Error("无法自动复制。");
+        await navigator.clipboard.writeText(missingText);
+        copyStatus.textContent = "中文缺件清单已复制。";
+      }} catch {{
+        copyText.value = missingText;
+        copyText.hidden = false;
+        copyLabel.hidden = false;
+        copyText.focus();
+        copyText.select();
+        copyStatus.textContent = "无法自动复制，请在下方文本框中手动复制。";
+      }} finally {{
+        copyButton.disabled = false;
+        modelDependenciesCheck.disabled = false;
+      }}
+    }});
+  }}
 
   async function submitMaintenanceForm(form, url, method, result, payload) {{
     const button = form.querySelector('button[type="submit"]');
