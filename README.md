@@ -4,6 +4,63 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 
 仓库内的初始化数据是虚构的演示资料，不包含真实场地或资产信息。
 
+## 快速上手
+
+### 依赖环境
+
+- 一键运行需要 Docker Engine 和 Docker Compose。使用本地开发方式时，需要 Python 3.11+、Node.js 22 和 npm。
+- 后端依赖由 `backend/requirements.txt` 管理，前端依赖按 `frontend/package-lock.json` 锁定并使用 `npm ci` 安装。
+- 运行浏览器冒烟测试还需要 Python Playwright 和可启动的 Chromium。Docker 与持续集成使用 Python 3.12。
+
+### 本地启动
+
+在第一个终端从仓库根目录准备虚拟环境并启动后端：
+
+```bash
+export SPATIAL_HUB_VENV="${TMPDIR:-/tmp}/venv/spatial-asset-hub"
+mkdir -p "$(dirname "$SPATIAL_HUB_VENV")"
+python3 -m venv "$SPATIAL_HUB_VENV"
+source "$SPATIAL_HUB_VENV/bin/activate"
+python -m pip install -r backend/requirements.txt
+export SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-admin-pass-local-only","role":"admin"},"demo-user1":{"password":"demo-user1-pass-local-only","role":"requester"}}'
+export SPATIAL_HUB_COOKIE_SECURE=false
+uvicorn app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
+```
+
+在第二个终端启动前端开发服务器：
+
+```bash
+cd frontend
+npm ci
+npm run dev -- --host 0.0.0.0
+```
+
+浏览器访问 <http://localhost:5173/auth/login?next=/>，使用 `demo-admin` / `demo-admin-pass-local-only` 登录。后端接口文档位于 <http://localhost:8000/docs>。也可以按下方“安装与一键运行”使用 Docker Compose，在 <http://localhost:8000/auth/login?next=/> 访问应用。
+
+### 详情页下载与解压示例
+
+登录后打开资产详情 `/assets/EQ-A105-001`。在“三维模型”区域导入或替换 `.gltf`，先点击“检查关联文件”，确认本地缓冲区和贴图齐全，再点击“下载离线包”。仓库中的 `examples/asset_download/sample-triangle.gltf` 使用内嵌 `data:` 缓冲区，可直接作为不需要外部依赖的示例。
+
+浏览器下载 ZIP 后解压整个文件包，保留模型引用的相对目录：
+
+```bash
+python -m zipfile -e "模型离线包.zip" ./offline-model
+```
+
+然后在支持 glTF 的本地工具中打开 `offline-model/scene.gltf`。若模型包含 `buffers/` 或 `textures/` 等目录，请与主文件一起保留。详情页下载、依赖目录配置和缺件处理见下方“glTF 关联文件检查与离线包”。
+
+### 最小冒烟命令
+
+安装后端和前端依赖、完成前端构建后，可从仓库根目录运行以下命令。浏览器冒烟命令还需要已安装的 Playwright 和 Chromium：
+
+```bash
+(cd backend && python -m pytest -q)
+(cd frontend && npm run test && npm run build)
+python scripts/smoke_gltf_dependency_check.py
+python scripts/smoke_gltf_offline_package.py
+```
+
 ## 功能亮点
 
 - 解析 ASCII DXF 图纸，维护园区、楼栋、楼层、房间和设备层级，可按空间和属性筛选。
