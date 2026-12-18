@@ -240,10 +240,21 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
                 model["download_url"].removesuffix("/download") + "/dependencies",
                 quote=True,
             )
+            offline_package_url = html.escape(
+                model["download_url"].removesuffix("/download") + "/offline-package",
+                quote=True,
+            )
             content += f'''<div id="model-dependencies">
 <p id="model-dependencies-note">仅检查 .gltf 的外部缓冲文件（buffers）和贴图文件（images）是否存在，不检验文件完整性、不联网，也不修改任何文件。</p>
 <div class="actions"><button id="model-dependencies-check" type="button" data-url="{dependencies_url}" aria-describedby="model-dependencies-note">检查关联文件</button></div>
 <p id="model-dependencies-status" role="status" aria-live="polite"></p>
+<div class="actions"><button id="model-offline-package" type="button" data-url="{offline_package_url}" data-dependencies-url="{dependencies_url}" aria-describedby="model-offline-package-note">下载离线包</button></div>
+<p id="model-offline-package-note">离线包包含原始 glTF 和本地关联文件；缺件、远程或不安全引用会拒绝打包，不会下载不完整的 ZIP。</p>
+<p id="model-offline-package-status" role="status" aria-live="polite"></p>
+<div id="model-offline-package-errors" hidden>
+<p id="model-offline-package-error-summary"></p>
+<div id="model-offline-package-unsupported" hidden><h3>不支持打包的引用</h3><ul id="model-offline-package-unsupported-list"></ul></div>
+</div>
 <div id="model-dependencies-results" hidden>
 <div class="model-dependencies-table-wrapper"><table id="model-dependencies-table">
 <caption>关联文件检查结果</caption>
@@ -1047,6 +1058,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   const maintenanceCreateForm = document.getElementById("maintenance-schedule-create");
   const modelForm = document.getElementById("asset-model-form");
   const modelDependenciesCheck = document.getElementById("model-dependencies-check");
+  const modelOfflinePackage = document.getElementById("model-offline-package");
   const assetTagsSection = document.getElementById("asset-tags");
   const assetTagList = document.getElementById("asset-tag-list");
   const assetTagsEmpty = document.getElementById("asset-tags-empty");
@@ -1217,6 +1229,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
   if (modelDependenciesCheck) {{
     const dependenciesStatus = document.getElementById("model-dependencies-status");
     const dependenciesResults = document.getElementById("model-dependencies-results");
+    const dependenciesTable = document.getElementById("model-dependencies-table");
     const dependenciesRows = document.getElementById("model-dependencies-rows");
     const missingSummary = document.getElementById("model-dependencies-missing-summary");
     const missingList = document.getElementById("model-dependencies-missing-list");
@@ -1224,24 +1237,78 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
     const copyStatus = document.getElementById("model-dependencies-copy-status");
     const copyLabel = document.getElementById("model-dependencies-copy-label");
     const copyText = document.getElementById("model-dependencies-copy-text");
+    const packageStatus = document.getElementById("model-offline-package-status");
+    const packageErrors = document.getElementById("model-offline-package-errors");
+    const packageErrorSummary = document.getElementById("model-offline-package-error-summary");
+    const packageUnsupported = document.getElementById("model-offline-package-unsupported");
+    const packageUnsupportedList = document.getElementById("model-offline-package-unsupported-list");
     const dependencyStatusLabels = {{
       present: "存在", missing: "缺失", embedded: "无需外部文件",
       remote: "远程链接未检查", blocked: "超出允许目录未检查",
     }};
     let missingText = "";
 
-    modelDependenciesCheck.addEventListener("click", async () => {{
-      if (modelDependenciesCheck.disabled) return;
-      modelDependenciesCheck.disabled = true;
+    const resetDependencyResults = () => {{
       copyButton.disabled = true;
       dependenciesResults.hidden = true;
+      dependenciesTable.hidden = false;
       dependenciesRows.replaceChildren();
       missingList.replaceChildren();
+      missingSummary.textContent = "";
       missingText = "";
       copyStatus.textContent = "";
       copyText.value = "";
       copyText.hidden = true;
       copyLabel.hidden = true;
+      dependenciesStatus.textContent = "";
+    }};
+    const renderMissingFiles = (paths, summary, text) => {{
+      missingList.replaceChildren();
+      for (const path of paths) addText(missingList, "li", path);
+      missingSummary.textContent = summary;
+      missingText = text;
+      copyButton.disabled = false;
+      dependenciesResults.hidden = false;
+    }};
+    const renderDependencies = (body) => {{
+      for (const dependency of body.dependencies) {{
+        const row = document.createElement("tr");
+        addText(row, "td", dependency.path || "—");
+        addText(row, "td", dependency.kind === "buffer" ? "缓冲" : "贴图");
+        addText(row, "td", dependencyStatusLabels[dependency.status] || "未检查");
+        dependenciesRows.appendChild(row);
+      }}
+      const uncheckedCount = body.dependencies.filter((dependency) =>
+        !["present", "missing", "embedded"].includes(dependency.status)).length;
+      const summary = body.missing_files.length
+        ? "缺失以下外部文件："
+        : uncheckedCount ? "已检查的本地外部文件未发现缺失；未检查项不代表文件存在。"
+        : "未发现缺失的外部文件。";
+      renderMissingFiles(body.missing_files, summary, body.missing_text);
+      return uncheckedCount;
+    }};
+    const renderPackageRejection = (message, missing, unpackaged) => {{
+      packageErrorSummary.textContent = `离线包未生成：${{message}}`;
+      if (missing.length) {{
+        dependenciesTable.hidden = true;
+        missingList.replaceChildren();
+        renderMissingFiles(missing, "离线包缺失以下外部文件，未生成 ZIP：", ["缺失文件：", ...missing].join("\\n"));
+      }}
+      for (const reference of unpackaged) {{
+        addText(packageUnsupportedList, "li", `${{reference.path}}：${{reference.reason}}`);
+      }}
+      packageUnsupported.hidden = unpackaged.length === 0;
+      packageErrors.hidden = false;
+      packageStatus.textContent = "未下载任何 ZIP 文件，请查看原因和引用清单。";
+    }};
+
+    modelDependenciesCheck.addEventListener("click", async () => {{
+      if (modelDependenciesCheck.disabled) return;
+      modelDependenciesCheck.disabled = true;
+      modelOfflinePackage.disabled = true;
+      resetDependencyResults();
+      packageErrors.hidden = true;
+      packageStatus.textContent = "";
       dependenciesStatus.textContent = "正在检查关联文件…";
       try {{
         const response = await fetch(modelDependenciesCheck.dataset.url, {{
@@ -1269,29 +1336,14 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
           dependenciesStatus.textContent = "检查结果无效，请稍后重试。";
           return;
         }}
-        for (const dependency of body.dependencies) {{
-          const row = document.createElement("tr");
-          addText(row, "td", dependency.path || "—");
-          addText(row, "td", dependency.kind === "buffer" ? "缓冲" : "贴图");
-          addText(row, "td", dependencyStatusLabels[dependency.status] || "未检查");
-          dependenciesRows.appendChild(row);
-        }}
-        for (const path of body.missing_files) addText(missingList, "li", path);
-        const uncheckedCount = body.dependencies.filter((dependency) =>
-          !["present", "missing", "embedded"].includes(dependency.status)).length;
-        missingSummary.textContent = body.missing_files.length
-          ? "缺失以下外部文件："
-          : uncheckedCount ? "已检查的本地外部文件未发现缺失；未检查项不代表文件存在。"
-          : "未发现缺失的外部文件。";
-        missingText = body.missing_text;
-        copyButton.disabled = false;
-        dependenciesResults.hidden = false;
+        const uncheckedCount = renderDependencies(body);
         dependenciesStatus.textContent = `检查完成：共 ${{body.dependencies.length}} 项关联文件，缺失 ${{body.missing_files.length}} 项，未检查 ${{uncheckedCount}} 项。`
           + (uncheckedCount ? "未检查项不代表文件存在。" : "");
       }} catch {{
         dependenciesStatus.textContent = "关联文件检查失败，请检查网络连接后重试。";
       }} finally {{
         modelDependenciesCheck.disabled = false;
+        modelOfflinePackage.disabled = false;
       }}
     }});
 
@@ -1299,6 +1351,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       if (copyButton.disabled) return;
       copyButton.disabled = true;
       modelDependenciesCheck.disabled = true;
+      modelOfflinePackage.disabled = true;
       copyStatus.textContent = "";
       copyText.hidden = true;
       copyLabel.hidden = true;
@@ -1315,6 +1368,84 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
         copyStatus.textContent = "无法自动复制，请在下方文本框中手动复制。";
       }} finally {{
         copyButton.disabled = false;
+        modelDependenciesCheck.disabled = false;
+        modelOfflinePackage.disabled = false;
+      }}
+    }});
+
+    modelOfflinePackage.addEventListener("click", async () => {{
+      if (modelOfflinePackage.disabled) return;
+      modelOfflinePackage.disabled = true;
+      modelDependenciesCheck.disabled = true;
+      resetDependencyResults();
+      packageStatus.textContent = "正在检查关联文件…";
+      packageErrors.hidden = true;
+      packageErrorSummary.textContent = "";
+      packageUnsupportedList.replaceChildren();
+      packageUnsupported.hidden = true;
+      try {{
+        const preflightResponse = await fetch(modelOfflinePackage.dataset.dependenciesUrl, {{
+          credentials: "same-origin", cache: "no-store",
+        }});
+        const preflight = await preflightResponse.json().catch(() => null);
+        if (!preflightResponse.ok) {{
+          const detail = preflight?.detail;
+          const message = typeof detail === "string" ? detail : detail?.message;
+          renderPackageRejection(message || "无法检查关联文件，未生成离线包。", [], []);
+          return;
+        }}
+        if (!preflight || !Array.isArray(preflight.dependencies)
+            || !Array.isArray(preflight.missing_files) || typeof preflight.missing_text !== "string"
+            || preflight.dependencies.some((dependency) => !dependency || typeof dependency.path !== "string"
+              || !["present", "missing", "embedded", "remote", "blocked"].includes(dependency.status))) {{
+          renderPackageRejection("检查结果无效，未生成离线包。", [], []);
+          return;
+        }}
+        const unsupported = preflight.dependencies
+          .filter((dependency) => !["present", "embedded"].includes(dependency.status))
+          .filter((dependency) => dependency.status === "remote" || dependency.status === "blocked")
+          .map((dependency) => ({{
+            path: dependency.path,
+            reason: dependency.status === "remote" ? "远程文件不会被打包。" : "不安全路径已阻止。",
+          }}));
+        renderDependencies(preflight);
+        if (preflight.missing_files.length || unsupported.length) {{
+          const reasons = [];
+          if (preflight.missing_files.length) reasons.push("存在缺失文件");
+          if (unsupported.length) reasons.push("存在远程或不安全引用");
+          renderPackageRejection(`已检查关联文件，${{reasons.join("且")}}。`, preflight.missing_files, unsupported);
+          return;
+        }}
+        packageStatus.textContent = "文件齐全，正在生成离线包…";
+        const response = await fetch(modelOfflinePackage.dataset.url, {{
+          credentials: "same-origin", cache: "no-store",
+        }});
+        if (!response.ok) {{
+          const body = await response.json().catch(() => null);
+          const detail = body?.detail;
+          const missing = detail?.missing_files ?? [];
+          const unpackaged = detail?.unpackaged_files ?? [];
+          const message = typeof detail === "string" ? detail : detail?.message;
+          renderPackageRejection(message || "服务端拒绝生成离线包，请稍后重试。", missing, unpackaged);
+          return;
+        }}
+        if (!response.headers.get("content-type")?.toLowerCase().includes("application/zip")) {{
+          packageStatus.textContent = "服务器返回的内容不是 ZIP 文件，未开始下载。";
+          return;
+        }}
+        const objectUrl = URL.createObjectURL(await response.blob());
+        const downloadLink = document.createElement("a");
+        downloadLink.href = objectUrl;
+        downloadLink.download = "模型离线包.zip";
+        document.body.appendChild(downloadLink);
+        downloadLink.click();
+        downloadLink.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        packageStatus.textContent = "离线包已生成，下载已开始。";
+      }} catch {{
+        packageStatus.textContent = "离线包下载失败，请检查网络连接后重试。";
+      }} finally {{
+        modelOfflinePackage.disabled = false;
         modelDependenciesCheck.disabled = false;
       }}
     }});

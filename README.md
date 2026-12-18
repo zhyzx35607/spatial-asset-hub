@@ -10,7 +10,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 在资产列表和资产详情查看房间、位置、维护、保修、使用说明、二维码和报修记录。
 - 在资产详情查看和管理资产标签，在资产目录组合筛选资产类型与标签，并在房间设备清单按标签筛选；标签保存在 SQLite 中，应用重启后仍会保留。
 - 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载模型原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表，优先展示另行上传的图片原文件，并通过名称或缩略图打开资产详情。
-- 在资产详情检查已上传 `.gltf` 模型引用的外部缓冲区和贴图，区分已找到、缺失、内嵌、远程未检查和不安全路径，并复制中文缺件清单；检查不会修改模型原文件。
+- 在资产详情检查已上传 `.gltf` 模型引用的外部缓冲区和贴图，区分已找到、缺失、内嵌、远程未检查和不安全路径，并复制中文缺件清单；依赖齐备时可下载包含模型原文及所引用本地文件的离线 ZIP，检查和打包均不会修改模型原文件。
 - 从同一清单导出自包含的 HTML 缩略图目录，离线按设备名称搜索，并查看资产编号、房间、类型、状态、标签、序列号和已有模型信息；导出不会修改源文件。
 - 在“房间设备清单”的场景资产画廊中按房间浏览模型预览和资产基础信息，并跟随设备状态和标签筛选；可下载单个关联模型原文件，或选择可见模型卡片并打包下载模型 ZIP。画廊模型选择与下方表格批量操作相互独立。
 - 在房间设备清单另行逐项上传或替换资产原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
@@ -82,7 +82,7 @@ export TMPDIR="${TMPDIR:-/tmp}"
 bash scripts/smoke_model_dimensions.sh
 ```
 
-### glTF 关联文件检查
+### glTF 关联文件检查与离线包
 
 打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制缺失文件的相对路径，便于交接补齐。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
 
@@ -90,7 +90,7 @@ bash scripts/smoke_model_dimensions.sh
 
 **配套文件由部署者放到后端文件系统中，界面目前只上传模型本身。** 为后端配置 `SPATIAL_HUB_MODEL_FILES_ROOT`，将每个模型的配套文件放在其下的 `<model_id>/` 目录，保持 `.gltf` 引用的相对目录结构。未配置时，根目录默认为当前 SQLite 数据库所在目录下的 `model-files/`。`model_id` 可从模型上传接口 `PUT /api/assets/{asset_id}/model` 返回的 `download_url`（例如 `/api/asset-models/42/download`）取得，其中末尾数字 `42` 是模型 ID，不是资产编号；每次上传替换会分配新的模型 ID，须为新 ID 重新放置配套文件。模型 JSON 原文保存在数据库中，无需再复制到此目录。
 
-例如，上传响应包含 `{"download_url":"/api/asset-models/42/download", ...}`，模型的 URI 分别为 `buffers/scene.bin` 与 `textures/base-color.png`，则目录应为：
+例如，为虚构资产 `EQ-A105-001` 上传脱敏示例文件 `scene.gltf`，响应包含 `{"download_url":"/api/asset-models/42/download", ...}`，模型的 URI 分别为 `buffers/scene.bin` 与 `textures/base-color.png`，则目录应为：
 
 ```text
 SPATIAL_HUB_MODEL_FILES_ROOT/
@@ -103,7 +103,36 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
 
 补齐文件后再次点击“检查关联文件”即可重新读取当前状态。`data:` URI 和通过 `bufferView` 内嵌的图片无需单独提供外部文件；若该 `bufferView` 所属缓冲区仍引用外部 `.bin`，则仍需提供该 `.bin`。`http`、`https` 远程引用显示为未检查，检查过程不会联网，不能据此判定远程文件存在。绝对路径、越出模型目录的相对路径或指向模型目录外的符号链接引用会被阻止，模型目录本身也不得为符号链接；不读取被阻止引用的目标，也不在结果中暴露服务器绝对路径。中文缺件清单只列出本地缺失文件；“未发现缺失文件”不代表远程引用、被阻止的引用或文件内容已通过验证。
 
-可从仓库根目录运行真实浏览器验证，需要 Python 3.11+、Node.js/npm 和已安装的 Chromium。复用已有的 Playwright 浏览器时，先将 `PLAYWRIGHT_BROWSERS_PATH` 设置为其现有缓存目录；也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有的 Chromium。以下命令优先沿用现有 `$TMPDIR`（应位于仓库外），未设置时通过 `mktemp -d` 创建系统临时目录，将新建虚拟环境、依赖缓存和测试夹具保留在该目录内，不下载浏览器；依赖和前端构建已就绪时，可跳过对应安装、构建步骤：
+#### 从详情页下载与解压使用
+
+1. 启动本地应用并登录，在资产详情 `/assets/EQ-A105-001` 的“三维模型”区域导入或替换 `.gltf`；配套文件按上面的模型 ID 目录交由部署者放置。已有模型可直接进入下一步。仓库的 `examples/asset_download/sample-triangle.gltf` 是使用 `data:` 内嵌缓冲区的最小样例，不需要外部文件，也不包含外置贴图。
+2. 点击“检查关联文件”，确认模型引用的本地缓冲区和贴图均已找到，再点击同一区域的“下载离线包”。下载沿用模型查看权限，登录的 `admin`、`manager`、`requester`、`auditor` 均可操作，无需房间清单的批量选择。
+3. 浏览器收到 ZIP 后解压整个文件包，不要只取出 `.gltf`。以下示例使用页面下载名 `模型离线包.zip`；若浏览器调整了重名文件的名称，请替换为实际文件名：
+
+   ```bash
+   python -m zipfile -e "模型离线包.zip" ./offline-model
+   ```
+
+   对应上述脱敏示例，解压结果为：
+
+   ```text
+   offline-model/
+   ├── scene.gltf
+   ├── buffers/
+   │   └── scene.bin
+   └── textures/
+       └── base-color.png
+   ```
+
+4. 在支持 glTF 的本地工具中导入 `offline-model/scene.gltf`，保持 `buffers/`、`textures/` 与主文件的相对位置。包内不附带查看器；本功能不增加网页 glTF 贴图渲染能力，也不保证源模型内容本身有效。
+
+离线包接口为 `GET /api/asset-models/{model_id}/offline-package`，只支持 `.gltf`。ZIP 根目录保存经过安全文件名处理的模型原文件，其字节和 URI 不改写，所引用的本地依赖按原有相对目录归档；不会递归打包整个模型目录，不包含未被引用的文件、其他模型、预览图或资产原文件。
+
+**缺件时不会生成或下载不完整的 ZIP。** 每次点击“下载离线包”都会先检查关联文件；若预检查发现本地缺件、远程引用或不安全引用，页面显示失败说明及相应引用清单，不请求 ZIP 接口。预检查通过后，接口仍会重新检查并读取依赖；任一本地文件缺失、读取时消失或无法安全读取，或仍含远程引用、不安全引用、与主模型文件名冲突的依赖，均以 HTTP `409` 拒绝打包。请补齐缺件或修正模型引用后重试；远程资源不会自动下载，不能仅凭“未发现缺失文件”认定可离线使用。非 `.gltf` 或无效 glTF JSON 返回 HTTP `422`。原有“下载原文件”入口仍然可用，且检查、成功打包和缺件拒绝均不会修改保存的模型原文。
+
+#### 浏览器烟测与证据输出
+
+可从仓库根目录运行真实浏览器验证，需要 Python 3.11+、`backend/requirements.txt` 中的后端依赖、Python Playwright、已有前端构建，以及已安装且能启动的 Chromium。准备前端依赖和构建时使用 Node.js 22 与 npm；烟测本身不安装依赖、不构建前端、不下载浏览器，会自行启动和清理临时后端，无需预先启动应用。复用已有的 Playwright 浏览器时，先将 `PLAYWRIGHT_BROWSERS_PATH` 设置为其现有缓存目录；也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有的 Chromium。以下命令优先沿用现有 `$TMPDIR`（应位于仓库外），未设置时通过 `mktemp -d` 创建系统临时目录，将新建虚拟环境、依赖缓存和测试夹具保留在该目录内；依赖和前端构建已就绪时，可跳过对应安装、构建步骤：
 
 ```bash
 export TMPDIR="${TMPDIR:-$(mktemp -d)}"
@@ -116,9 +145,14 @@ source "$TMPDIR/venv/gltf-dependency-check/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
 (cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
 python scripts/smoke_gltf_dependency_check.py
+python scripts/smoke_gltf_offline_package.py
 ```
 
-脚本使用隔离的临时 SQLite 数据库，启动真实应用并在浏览器中上传测试模型，依次检查配套文件完整、移走贴图后显示缺件、补回后恢复完整，同时验证中文缺件清单和检查前后模型原文件的 SHA-256 不变。验证产物默认保存在 `$TMPDIR/gltf-dependency-check-smoke/`，包含页面截图、实际接口响应与验证报告；不会覆盖现有业务数据库。
+构建时取消 `GITHUB_ACTIONS` 是为了连接真实后端，而不是生成静态演示模式。脚本默认使用 `frontend/dist`，也可通过 `SMOKE_STATIC_DIR` 指向已有前端构建目录。两个脚本均使用隔离的临时 SQLite 数据库和虚构模型，不会覆盖现有业务数据库。
+
+- `smoke_gltf_dependency_check.py` 在真实浏览器中上传模型，依次检查配套文件完整、移走贴图后显示缺件、补回后恢复完整，同时验证中文缺件清单和检查前后模型原文件的 SHA-256 不变。产物默认保存在 `$TMPDIR/gltf-dependency-check-smoke/`，包含页面截图、实际接口响应与验证报告。
+- `smoke_gltf_offline_package.py` 从真实详情页下载 ZIP，逐一解析包中 glTF 的本地缓冲区和嵌套贴图 URI，核对依赖字节，并检查无关文件未被打包；随后移走贴图，验证页面预检查显示缺件、不请求 ZIP 且浏览器未触发下载，并另外调用离线包接口验证 HTTP `409`。成功与拒绝操作前后均校验模型原文件 SHA-256 不变，并记录控制台错误、页面错误、HTTP `5xx` 和外部请求。
+- 离线包烟测产物默认位于 `$TMPDIR/gltf-offline-package-smoke/`：`offline-package.zip`、`01-package-downloaded.png`、`02-missing-texture-rejected.png`、`browser-errors.json`、`browser-events.json`、`missing-texture-api-response.json`、`report.json` 和 `app.log`；失败时尽可能另存 `failure.png`。`report.json` 记录归档成员、URI 解析、哈希和缺件拒绝响应。可在单次运行前设置 `SMOKE_OUTPUT_DIR` 自定义证据目录，该目录必须位于仓库外的 `$TMPDIR` 内；若分别运行两个脚本，应使用不同目录以免覆盖同名报告。通过与否以本次报告及退出码为准，这里不预设验收结果。
 
 ### 模型对照样例与尺寸边界
 
@@ -417,6 +451,8 @@ python -m pip install -r backend/requirements.txt
 
 ## 本地开发
 
+需要 Python 3.11+（Docker 与持续集成使用 3.12）、Node.js 22 和 npm。以下命令均从仓库根目录开始；后端依赖由 `backend/requirements.txt` 安装，前端依赖按 `frontend/package-lock.json` 锁定版本安装。
+
 在第一个终端启动后端：
 
 ```bash
@@ -431,7 +467,7 @@ export SPATIAL_HUB_COOKIE_SECURE=false
 uvicorn app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
 ```
 
-在第二个终端启动前端：
+在第二个终端回到仓库根目录后启动前端：
 
 ```bash
 cd frontend
@@ -440,6 +476,8 @@ npm run dev -- --host 0.0.0.0
 ```
 
 前端开发地址为 <http://localhost:5173>；登录可访问 <http://localhost:5173/auth/login?next=/>，认证请求由 Vite 转发至后端。后端接口文档为 <http://localhost:8000/docs>。如需手机访问，把前端命令中的监听地址保留为 `0.0.0.0`，并在同一局域网中使用开发机的实际地址。
+
+默认开发数据库为 `backend/spatial_asset_hub.db`，重启后保留数据；如需隔离数据，可在启动后端前设置已有的 `SPATIAL_HUB_DB_PATH`。glTF 配套文件默认放在 `backend/model-files/<model_id>/`；若更改数据库位置，默认配套根目录也随之变为该数据库所在目录下的 `model-files/`，也可在启动前用 `SPATIAL_HUB_MODEL_FILES_ROOT` 明确指定配套根目录。建议为自定义路径使用绝对路径，且不要将真实业务资料加入仓库。以上演示账号、口令与非安全 Cookie 仅适用于本机开发。
 
 ## 保养计划、周期与历史
 

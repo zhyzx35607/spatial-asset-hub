@@ -3,7 +3,9 @@
 import sqlite3
 import json
 import os
+import stat
 import unicodedata
+from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
@@ -45,6 +47,42 @@ def _safe_model_filename(filename: str) -> str:
     stem = cleaned[: -len(PureWindowsPath(cleaned).suffix)] if PureWindowsPath(cleaned).suffix else cleaned
     stem = _limit_utf8(stem, 128 - len(suffix.encode("utf-8"))).strip(" .")
     return f"{stem or 'model'}{suffix}"
+
+
+def _model_files_root(app) -> Path:
+    return Path(
+        os.environ.get("SPATIAL_HUB_MODEL_FILES_ROOT")
+        or Path(app.state.db_path).parent / "model-files"
+    )
+
+
+def _read_model_dependency(files_root: Path, model_id: int, relative_path: str) -> bytes:
+    files_directory = files_root.resolve(strict=True)
+    model_directory = files_directory / str(model_id)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as resources:
+        root_descriptor = os.open(files_directory, directory_flags)
+        resources.callback(os.close, root_descriptor)
+        directory_descriptor = os.open(
+            str(model_id), directory_flags, dir_fd=root_descriptor
+        )
+        resources.callback(os.close, directory_descriptor)
+        dependency = (model_directory / relative_path).resolve(strict=True)
+        dependency_path = dependency.relative_to(model_directory)
+        for component in dependency_path.parts[:-1]:
+            directory_descriptor = os.open(
+                component, directory_flags, dir_fd=directory_descriptor
+            )
+            resources.callback(os.close, directory_descriptor)
+        descriptor = os.open(
+            dependency_path.name,
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+            dir_fd=directory_descriptor,
+        )
+        with os.fdopen(descriptor, "rb") as dependency_file:
+            if not stat.S_ISREG(os.fstat(dependency_file.fileno()).st_mode):
+                raise ValueError("依赖文件不安全。")
+            return dependency_file.read()
 
 
 def register_asset_model_routes(app, get_db, auth) -> None:
@@ -125,16 +163,110 @@ def register_asset_model_routes(app, get_db, auth) -> None:
         row = conn.execute("SELECT filename, original FROM asset_models WHERE id = ?", (model_id,)).fetchone()
         if not row:
             raise HTTPException(404, "模型文件不存在。")
-        files_root = Path(
-            os.environ.get("SPATIAL_HUB_MODEL_FILES_ROOT")
-            or Path(app.state.db_path).parent / "model-files"
-        )
+        files_root = _model_files_root(app)
         try:
             result = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         response.headers["Cache-Control"] = "private, no-store"
         return result
+
+    @app.get(
+        "/api/asset-models/{model_id}/offline-package",
+        tags=["Assets"],
+        dependencies=[reader],
+    )
+    def download_model_offline_package(
+        model_id: int, conn: sqlite3.Connection = Depends(get_db)
+    ) -> Response:
+        row = conn.execute(
+            "SELECT filename, original FROM asset_models WHERE id = ?", (model_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "模型文件不存在。")
+
+        files_root = _model_files_root(app)
+        try:
+            result = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+        missing_files = list(result["missing_files"])
+        missing_paths = set(missing_files)
+        unpackaged_files = []
+        packaged_dependencies = {}
+        for dependency in result["dependencies"]:
+            path = dependency["path"]
+            status = dependency["status"]
+            if status in {"remote", "blocked"}:
+                unpackaged_files.append(
+                    {
+                        "path": path,
+                        "status": status,
+                        "reason": (
+                            "远程文件不会被打包。"
+                            if status == "remote"
+                            else "不安全路径已阻止。"
+                        ),
+                    }
+                )
+            elif status == "present" and path not in packaged_dependencies:
+                try:
+                    packaged_dependencies[path] = _read_model_dependency(
+                        files_root, model_id, path
+                    )
+                except FileNotFoundError:
+                    if path not in missing_paths:
+                        missing_paths.add(path)
+                        missing_files.append(path)
+                except (OSError, RuntimeError, ValueError):
+                    unpackaged_files.append(
+                        {
+                            "path": path,
+                            "status": "blocked",
+                            "reason": "本地文件无法安全读取，未打包。",
+                        }
+                    )
+
+        archive_filename = _safe_model_filename(str(row[0]))
+        if any(
+            path == archive_filename or path.startswith(f"{archive_filename}/")
+            for path in packaged_dependencies
+        ):
+            unpackaged_files.append(
+                {
+                    "path": archive_filename,
+                    "status": "blocked",
+                    "reason": "依赖路径与主模型文件冲突，未打包。",
+                }
+            )
+
+        if missing_files or unpackaged_files:
+            raise HTTPException(
+                409,
+                detail={
+                    "message": "离线包不可用，存在缺失或未打包的 glTF 依赖。",
+                    "missing_files": missing_files,
+                    "unpackaged_files": unpackaged_files,
+                },
+            )
+
+        archive_buffer = BytesIO()
+        with ZipFile(archive_buffer, "w", compression=ZIP_DEFLATED) as archive:
+            archive.writestr(archive_filename, bytes(row[1]))
+            for path, content in packaged_dependencies.items():
+                archive.writestr(path, content)
+
+        download_filename = f"model-{model_id}-offline-package.zip"
+        return Response(
+            content=archive_buffer.getvalue(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quote(download_filename, safe='')}",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
 
     @app.post("/api/rooms/{room_id}/model-files/batch-download", tags=["Assets"])
     def download_room_models_batch(

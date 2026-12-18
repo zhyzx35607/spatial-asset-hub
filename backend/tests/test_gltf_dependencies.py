@@ -3,11 +3,15 @@
 import hashlib
 import json
 import socket
+from io import BytesIO
+from zipfile import ZipFile
 
 import pytest
 from app.database import db_session
 from app.main import create_app
 from fastapi.testclient import TestClient
+
+from spatial_asset_hub.asset_models import api as asset_model_api
 
 ASSET_ID = "EQ-STK-101-003"
 PRIVATE_CONTENT = "private-model-content-must-not-be-echoed"
@@ -349,6 +353,287 @@ def test_dependency_checks_require_login_and_allow_reader_roles(
             assert _model_hash(reader, model_id) == hashlib.sha256(source).hexdigest()
 
 
+def test_offline_package_preserves_gltf_relative_paths_and_only_includes_references(
+    client, tmp_path, monkeypatch
+):
+    files_root = tmp_path / "external-model-files"
+    monkeypatch.setenv("SPATIAL_HUB_MODEL_FILES_ROOT", str(files_root))
+    document = {
+        "asset": {"version": "2.0"},
+        "buffers": [
+            {"uri": "./geometry/mesh%20data.bin", "byteLength": 4},
+            {"uri": "geometry/unused/../mesh data.bin", "byteLength": 4},
+            {"uri": "data:application/octet-stream;base64,bWVzaA==", "byteLength": 4},
+        ],
+        "images": [{"uri": "textures/%E8%B4%B4%E5%9B%BE%20one.png"}],
+    }
+    filename = "装配模型.GLTF"
+    model_id, source = _upload_model(client, document, filename)
+    model_directory = files_root / str(model_id)
+    (model_directory / "geometry").mkdir(parents=True)
+    (model_directory / "textures").mkdir()
+    (model_directory / "geometry" / "mesh data.bin").write_bytes(b"mesh")
+    (model_directory / "textures" / "贴图 one.png").write_bytes(b"texture")
+    (model_directory / "not-referenced.bin").write_bytes(b"ignore")
+    other_model_directory = files_root / str(model_id + 1000)
+    other_model_directory.mkdir()
+    (other_model_directory / "private.bin").write_bytes(b"other model")
+
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["content-disposition"] == (
+        f"attachment; filename*=UTF-8''model-{model_id}-offline-package.zip"
+    )
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert archive.namelist() == [
+            filename,
+            "geometry/mesh data.bin",
+            "textures/贴图 one.png",
+        ]
+        assert archive.read(filename) == source
+        assert archive.read("geometry/mesh data.bin") == b"mesh"
+        assert archive.read("textures/贴图 one.png") == b"texture"
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_offline_package_embedded_resources_need_no_dependency_directory(client):
+    model_id, source = _upload_model(
+        client,
+        {
+            "asset": {"version": "2.0"},
+            "buffers": [
+                {"uri": "data:application/octet-stream;base64,bWVzaA=="},
+            ],
+            "images": [{"bufferView": 0, "mimeType": "image/png"}],
+        },
+    )
+
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as archive:
+        assert archive.namelist() == ["assembly.gltf"]
+        assert archive.read("assembly.gltf") == source
+
+
+@pytest.mark.parametrize(
+    ("uri", "status"),
+    [
+        ("missing.bin", "missing"),
+        ("https://example.invalid/mesh.bin", "remote"),
+        ("//example.invalid/mesh.bin", "remote"),
+        ("%2e%2e/private.bin", "blocked"),
+    ],
+)
+def test_offline_package_rejects_each_unavailable_dependency(client, uri, status):
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": uri}]}
+    )
+
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["missing_files"] == ([uri] if status == "missing" else [])
+    assert [item["status"] for item in detail["unpackaged_files"]] == (
+        [] if status == "missing" else [status]
+    )
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+@pytest.mark.parametrize("changed_state", ["missing", "outside", "loop"])
+def test_offline_package_rechecks_local_files_after_inspection(
+    client, tmp_path, monkeypatch, changed_state
+):
+    files_root = tmp_path / "model-files"
+    monkeypatch.setenv("SPATIAL_HUB_MODEL_FILES_ROOT", str(files_root))
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin"}]}
+    )
+    dependency = files_root / str(model_id) / "mesh.bin"
+    dependency.parent.mkdir(parents=True)
+    dependency.write_bytes(b"mesh")
+    outside = tmp_path / "private.bin"
+    outside.write_text(PRIVATE_CONTENT, encoding="utf-8")
+    original_inspector = asset_model_api.inspect_gltf_dependencies
+
+    def inspect_then_change(*arguments):
+        result = original_inspector(*arguments)
+        assert result["dependencies"][0]["status"] == "present"
+        dependency.unlink()
+        if changed_state != "missing":
+            dependency.symlink_to(outside if changed_state == "outside" else dependency)
+        return result
+
+    monkeypatch.setattr(asset_model_api, "inspect_gltf_dependencies", inspect_then_change)
+
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["missing_files"] == (["mesh.bin"] if changed_state == "missing" else [])
+    assert [item["status"] for item in detail["unpackaged_files"]] == (
+        [] if changed_state == "missing" else ["blocked"]
+    )
+    assert str(tmp_path) not in response.text
+    assert PRIVATE_CONTENT not in response.text
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+@pytest.mark.parametrize("replaced_component", ["mesh.bin", "geometry"])
+def test_offline_package_rejects_symlink_swaps_during_file_open(
+    client, tmp_path, monkeypatch, replaced_component
+):
+    files_root = tmp_path / "model-files"
+    monkeypatch.setenv("SPATIAL_HUB_MODEL_FILES_ROOT", str(files_root))
+    model_id, source = _upload_model(
+        client,
+        {"asset": {"version": "2.0"}, "buffers": [{"uri": "geometry/mesh.bin"}]},
+    )
+    model_directory = files_root / str(model_id)
+    dependency = model_directory / "geometry" / "mesh.bin"
+    dependency.parent.mkdir(parents=True)
+    dependency.write_bytes(b"mesh")
+    outside_directory = tmp_path / "private-directory"
+    outside_directory.mkdir()
+    outside_file = outside_directory / "mesh.bin"
+    outside_file.write_text(PRIVATE_CONTENT, encoding="utf-8")
+    original_open = asset_model_api.os.open
+    replaced = False
+
+    def open_then_replace(path, flags, *arguments, **keywords):
+        nonlocal replaced
+        if not replaced and path == replaced_component and "dir_fd" in keywords:
+            replaced = True
+            dependency.unlink()
+            target = dependency if replaced_component == "mesh.bin" else dependency.parent
+            if target == dependency.parent:
+                target.rmdir()
+            target.symlink_to(
+                outside_file if target == dependency else outside_directory,
+                target_is_directory=target != dependency,
+            )
+        return original_open(path, flags, *arguments, **keywords)
+
+    monkeypatch.setattr(asset_model_api.os, "open", open_then_replace)
+
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert replaced
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["missing_files"] == []
+    assert [item["status"] for item in detail["unpackaged_files"]] == ["blocked"]
+    assert PRIVATE_CONTENT not in response.text
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+@pytest.mark.parametrize("relative_path", ["assembly.gltf", "assembly.gltf/mesh.bin"])
+def test_offline_package_rejects_main_filename_collisions(
+    client, tmp_path, monkeypatch, relative_path
+):
+    files_root = tmp_path / "model-files"
+    monkeypatch.setenv("SPATIAL_HUB_MODEL_FILES_ROOT", str(files_root))
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": relative_path}]}
+    )
+    dependency = files_root / str(model_id) / relative_path
+    dependency.parent.mkdir(parents=True)
+    dependency.write_bytes(b"mesh")
+
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["missing_files"] == []
+    assert response.json()["detail"]["unpackaged_files"][0]["status"] == "blocked"
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_offline_package_blocks_missing_remote_and_unsafe_references(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    files_root = tmp_path / "model-files"
+    model_id, source = _upload_model(
+        client,
+        {
+            "asset": {"version": "2.0"},
+            "buffers": [
+                {"uri": "missing.bin"},
+                {"uri": "https://example.invalid/mesh.bin"},
+                {"uri": "../private.bin"},
+                {"uri": "linked.bin"},
+            ],
+        },
+    )
+    outside_file = tmp_path / "private.bin"
+    outside_file.write_text(PRIVATE_CONTENT, encoding="utf-8")
+    model_directory = files_root / str(model_id)
+    model_directory.mkdir(parents=True)
+    (model_directory / "linked.bin").symlink_to(outside_file)
+
+    def reject_network(*arguments, **keywords):
+        pytest.fail("Offline packaging must not resolve or contact remote hosts")
+
+    monkeypatch.setattr(socket, "getaddrinfo", reject_network)
+    monkeypatch.setattr(socket.socket, "connect", reject_network)
+    response = client.get(f"/api/asset-models/{model_id}/offline-package")
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["message"]
+    assert detail["missing_files"] == ["missing.bin"]
+    assert [item["status"] for item in detail["unpackaged_files"]] == [
+        "remote",
+        "blocked",
+        "blocked",
+    ]
+    assert detail["unpackaged_files"][0]["path"] == "https://example.invalid/mesh.bin"
+    assert all(item["reason"] for item in detail["unpackaged_files"])
+    assert "（不安全路径已隐藏）" in json.dumps(detail, ensure_ascii=False)
+    assert str(tmp_path) not in response.text
+    assert PRIVATE_CONTENT not in response.text
+    assert outside_file.read_text(encoding="utf-8") == PRIVATE_CONTENT
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_offline_package_requires_login_and_allows_reader_roles(
+    tmp_path, authenticated_client_factory
+):
+    app = create_app(tmp_path / "offline-package-access.db")
+    with authenticated_client_factory(app) as admin:
+        model_id, source = _upload_model(
+            admin,
+            {"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin"}]},
+        )
+        model_directory = tmp_path / "model-files" / str(model_id)
+        model_directory.mkdir(parents=True)
+        (model_directory / "mesh.bin").write_bytes(b"mesh")
+        assert admin.get(
+            f"/api/asset-models/{model_id}/offline-package"
+        ).status_code == 200
+        assert admin.get("/api/asset-models/999999999/offline-package").status_code == 404
+
+    endpoint = f"/api/asset-models/{model_id}/offline-package"
+    with TestClient(app) as anonymous:
+        assert anonymous.get(endpoint).status_code == 401
+        assert anonymous.get("/api/asset-models/999999999/offline-package").status_code == 401
+
+    for role in ("requester", "auditor"):
+        with authenticated_client_factory(
+            app, f"{role}.test", f"synthetic-{role}-pass"
+        ) as reader:
+            response = reader.get(endpoint)
+            assert response.status_code == 200
+            with ZipFile(BytesIO(response.content)) as archive:
+                assert archive.read("assembly.gltf") == source
+
+
+@pytest.mark.parametrize("endpoint", ["dependencies", "offline-package"])
 @pytest.mark.parametrize(
     ("document", "filename"),
     [
@@ -381,7 +666,7 @@ def test_dependency_checks_require_login_and_allow_reader_roles(
     ],
 )
 def test_invalid_gltf_returns_safe_422_without_modifying_upload(
-    client, tmp_path, document, filename
+    client, tmp_path, document, filename, endpoint
 ):
     if isinstance(document, dict):
         document = {
@@ -390,7 +675,7 @@ def test_invalid_gltf_returns_safe_422_without_modifying_upload(
         }
     model_id, source = _upload_model(client, document, filename)
 
-    response = client.get(f"/api/asset-models/{model_id}/dependencies")
+    response = client.get(f"/api/asset-models/{model_id}/{endpoint}")
 
     assert response.status_code == 422, response.text
     assert isinstance(response.json()["detail"], str)

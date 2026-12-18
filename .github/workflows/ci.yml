@@ -161,6 +161,12 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_gltf_dependency_check.py
+      - name: Verify glTF offline package downloads and missing-file rejection
+        env:
+          TMPDIR: ${{ runner.temp }}
+          SMOKE_OUTPUT_DIR: ${{ runner.temp }}/gltf-offline-package-smoke
+          SMOKE_STATIC_DIR: ${{ github.workspace }}/frontend/dist
+        run: python scripts/smoke_gltf_offline_package.py
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -187,6 +193,16 @@ jobs:
           path: |
             ${{ runner.temp }}/gltf-dependency-check-smoke/**/*.json
             ${{ runner.temp }}/gltf-dependency-check-smoke/**/*.png
+          retention-days: 7
+      - name: Upload sanitized glTF offline package evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gltf-offline-package-evidence
+          path: |
+            ${{ runner.temp }}/gltf-offline-package-smoke/*.json
+            ${{ runner.temp }}/gltf-offline-package-smoke/*.png
+            ${{ runner.temp }}/gltf-offline-package-smoke/*.zip
           retention-days: 7
 
   deploy-pages:
