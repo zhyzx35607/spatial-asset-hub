@@ -145,6 +145,10 @@ jobs:
           TMPDIR: ${{ runner.temp }}
           SMOKE_STATIC_DIR: ${{ github.workspace }}/frontend/dist
         run: python scripts/smoke_asset_contact_sheet.py "${{ runner.temp }}/asset-contact-sheet-smoke"
+      - name: Verify offline asset preview catalog and unchanged source files
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_asset_preview_catalog.py
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -299,9 +299,13 @@ describe('设备图片与模型联系表', () => {
   it('空选择禁用下载，缺失或加载失败的缩略图保留名称和占位提示', async () => {
     const wrapper = mount(AssetContactSheet, { props: { assets: [] } })
     expect((wrapper.get('button').element as HTMLButtonElement).disabled).toBe(true)
+    const htmlButton = wrapper.get('[data-testid="download-asset-html-catalog"]')
+    expect(htmlButton.text()).toBe('下载离线 HTML 目录')
+    expect((htmlButton.element as HTMLButtonElement).disabled).toBe(true)
     expect(wrapper.findAll('.contact-sheet-card')).toHaveLength(0)
 
     await wrapper.setProps({ assets: [asset('EQ-001', '没有模型'), asset('EQ-002', '加载失败', 42)] })
+    expect((htmlButton.element as HTMLButtonElement).disabled).toBe(false)
     await wrapper.get('img').trigger('error')
 
     const cards = wrapper.findAll('.contact-sheet-card')
@@ -363,6 +367,150 @@ describe('设备图片与模型联系表', () => {
     expect(downloads).toEqual([{ href: 'blob:asset-contact-sheet', filename: '设备联系表.svg' }])
     await vi.advanceTimersByTimeAsync(1000)
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:asset-contact-sheet')
+    wrapper.unmount()
+  })
+
+  it('下载离线 HTML 目录内嵌图片与模型缩略图、转义元数据并按名称搜索', async () => {
+    vi.stubEnv('VITE_API_BASE_URL', 'https://api.example.test/spatial/')
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const camera = imageAsset('EQ-001', '相机 & LENS <A> "甲" \'乙\' </script><script>未转义</script>', 41)
+    const assets: RoomInventoryAsset[] = [
+      {
+        ...camera,
+        asset_type: '设备 <精密>', serial_number: 'SN-"001" & <new>',
+        condition_status: 'observing', availability: 'checked_out', due_status: 'overdue', maintenance_status: 'in_progress',
+        assigned_room_name: '设备间 <东> "A"', assigned_room_code: 'A101 & B', tags: ['需校准 & 检查', '唯有元数据'],
+        model_preview: { ...camera.model_preview!, triangle_count: 0, dimensions: [0, 2, 3], unit_label: 'm' },
+      },
+      asset('EQ-002', '工作站 Desktop', 42),
+      { ...asset('EQ-003', '没有预览的设备'), asset_type: '', assigned_room_code: null, assigned_room_name: null },
+      asset('EQ-004', '预览读取失败', 44),
+    ]
+    const fetchThumbnail = vi.fn()
+      .mockResolvedValueOnce({ ok: true, blob: async () => ({ type: 'image/png', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }) })
+      .mockResolvedValueOnce({ ok: true, blob: async () => ({ type: 'image/jpeg', arrayBuffer: async () => new Uint8Array([4, 5, 6]).buffer }) })
+      .mockResolvedValueOnce({ ok: false })
+    vi.stubGlobal('fetch', fetchThumbnail)
+    const createObjectUrl = vi.fn((_blob: Blob) => 'blob:asset-html-catalog')
+    const revokeObjectUrl = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL: createObjectUrl, revokeObjectURL: revokeObjectUrl })
+    const downloads: Array<{ href: string; filename: string }> = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ href: this.href, filename: this.download })
+    })
+    const roomLabel = 'A101 <东> & "设备间"'
+    const wrapper = mount(AssetContactSheet, { props: { assets, roomLabel } })
+
+    await wrapper.get('[data-testid="download-asset-html-catalog"]').trigger('click')
+    await flushPromises()
+
+    expect(fetchThumbnail.mock.calls).toEqual([
+      [expect.stringMatching(/^https:\/\/api\.example\.test\/spatial\/api\/assets\/EQ-001\/original-file\/thumbnail\?contact_sheet_version=\d+$/), { cache: 'no-store' }],
+      ['https://api.example.test/spatial/api/asset-models/42/thumbnail', { cache: 'no-store' }],
+      ['https://api.example.test/spatial/api/asset-models/44/thumbnail', { cache: 'no-store' }],
+    ])
+    expect(createObjectUrl).toHaveBeenCalledTimes(1)
+    const downloadedBlob = createObjectUrl.mock.calls[0][0]
+    expect(downloadedBlob.type).toBe('text/html;charset=utf-8')
+    const html = await readBlob(downloadedBlob)
+    const catalog = new DOMParser().parseFromString(html, 'text/html')
+    expect(catalog.title).toBe('设备预览目录')
+    expect(catalog.querySelector('header p')?.textContent).toBe(`${roomLabel} · 4 台设备`)
+    const cards = Array.from(catalog.querySelectorAll<HTMLElement>('.asset-card'))
+    expect(cards).toHaveLength(assets.length)
+    expect(cards.map((card) => card.querySelector('h2')?.textContent)).toEqual(assets.map((selectedAsset) => selectedAsset.name))
+    expect(cards.map((card) => card.dataset.search)).toEqual(assets.map((selectedAsset) => selectedAsset.name))
+    expect(cards.map((card) => card.querySelector('img')?.getAttribute('src'))).toEqual([
+      'data:image/png;base64,AQID', 'data:image/jpeg;base64,BAUG', undefined, undefined,
+    ])
+    expect(cards[0].querySelector('img')?.getAttribute('alt')).toBe(`${assets[0].name} 预览图`)
+    expect(cards[2].querySelector('.missing-preview')?.textContent).toBe('暂无预览图')
+    expect(cards[3].querySelector('.missing-preview')?.textContent).toBe('预览图无法读取，未嵌入')
+    expect(Array.from(cards[0].querySelectorAll('dd')).map((field) => field.textContent)).toEqual([
+      'EQ-001', '设备间 <东> "A" · A101 & B', '设备 <精密>', '观察使用 · 已逾期 · 维修中',
+      '需校准 & 检查、唯有元数据', 'SN-"001" & <new>', 'EQ-001.obj · OBJ · 0 三角形 · 尺寸 0 × 2 × 3 m',
+    ])
+    expect(Array.from(cards[2].querySelectorAll('dd')).map((field) => field.textContent)).toEqual([
+      'EQ-003', '未知', '未知', '正常使用 · 未借出', '无', '—', '—',
+    ])
+    expect(catalog.querySelectorAll('script')).toHaveLength(1)
+    expect(catalog.querySelectorAll('script[src], link[rel="stylesheet"], img:not([src^="data:"])')).toHaveLength(0)
+    expect(html.endsWith('</script></body></html>')).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(downloads).toEqual([{ href: 'blob:asset-html-catalog', filename: '设备预览目录.html' }])
+
+    const searchInput = catalog.querySelector<HTMLInputElement>('#catalog-search')!
+    const searchScript = catalog.querySelector('script')!
+    expect(searchInput.type).toBe('search')
+    new Function('document', searchScript.textContent || '')(catalog)
+    const search = (query: string) => {
+      searchInput.value = query
+      searchInput.dispatchEvent(new Event('input'))
+      return cards.filter((card) => !card.hidden).map((card) => card.querySelector('h2')?.textContent)
+    }
+    expect(search(' lens ')).toEqual([assets[0].name])
+    expect(catalog.querySelector('#result-count')?.textContent).toBe('显示 1 台设备')
+    expect(search('DESKTOP')).toEqual([assets[1].name])
+    expect(search('EQ-001')).toEqual([])
+    expect(search('唯有元数据')).toEqual([])
+    expect(catalog.querySelector('#result-count')?.textContent).toBe('显示 0 台设备')
+    expect(search('')).toEqual(assets.map((selectedAsset) => selectedAsset.name))
+    expect(catalog.querySelector('#result-count')?.textContent).toBe('显示 4 台设备')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(revokeObjectUrl).toHaveBeenCalledWith('blob:asset-html-catalog')
+    wrapper.unmount()
+  })
+
+  it.each(['网络请求拒绝', '响应不是图片'])('HTML 目录遇到%s仍导出条目及明确占位', async (failure) => {
+    const fetchThumbnail = failure === '网络请求拒绝'
+      ? vi.fn().mockRejectedValue(new Error('无法连接预览服务'))
+      : vi.fn().mockResolvedValue({ ok: true, blob: async () => ({ type: 'text/html' }) })
+    vi.stubGlobal('fetch', fetchThumbnail)
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const createObjectUrl = vi.fn((_blob: Blob) => 'blob:failed-preview-catalog')
+    vi.stubGlobal('URL', { createObjectURL: createObjectUrl, revokeObjectURL: vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const wrapper = mount(AssetContactSheet, { props: { assets: [asset('EQ-001', '保留的设备', 41)] } })
+
+    await wrapper.get('[data-testid="download-asset-html-catalog"]').trigger('click')
+    await flushPromises()
+
+    expect(createObjectUrl).toHaveBeenCalledTimes(1)
+    const catalog = new DOMParser().parseFromString(await readBlob(createObjectUrl.mock.calls[0][0]), 'text/html')
+    expect(catalog.querySelector('h2')?.textContent).toBe('保留的设备')
+    expect(catalog.querySelector('.missing-preview')?.textContent).toBe('预览图无法读取，未嵌入')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect((wrapper.get('[data-testid="download-asset-html-catalog"]').element as HTMLButtonElement).disabled).toBe(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    wrapper.unmount()
+  })
+
+  it.each(['download-asset-contact-sheet', 'download-asset-html-catalog'])('生成 %s 时禁用两种下载避免并发导出', async (downloadTestId) => {
+    let completeFetch!: () => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      completeFetch = () => resolve({
+        ok: true, blob: async () => ({ type: 'image/png', arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }),
+      })
+    })))
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const createObjectUrl = vi.fn((_blob: Blob) => 'blob:pending-export')
+    vi.stubGlobal('URL', { createObjectURL: createObjectUrl, revokeObjectURL: vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const wrapper = mount(AssetContactSheet, { props: { assets: [asset('EQ-001', '设备', 41)] } })
+
+    await wrapper.get(`[data-testid="${downloadTestId}"]`).trigger('click')
+
+    for (const button of wrapper.findAll('button')) {
+      expect((button.element as HTMLButtonElement).disabled).toBe(true)
+      await button.trigger('click')
+    }
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(createObjectUrl).not.toHaveBeenCalled()
+    completeFetch()
+    await flushPromises()
+    expect(createObjectUrl).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('button').every((button) => !(button.element as HTMLButtonElement).disabled)).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
     wrapper.unmount()
   })
 
