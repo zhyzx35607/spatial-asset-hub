@@ -2,9 +2,10 @@
 
 import sqlite3
 import json
+import os
 import unicodedata
 from io import BytesIO
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import _spatial_metadata, model_format, model_metadata
 from .geometry import build_preview
+from .gltf_dependencies import inspect_gltf_dependencies
 
 MAX_MODEL_BYTES = 10 * 1024 * 1024
 
@@ -113,6 +115,26 @@ def register_asset_model_routes(app, get_db, auth) -> None:
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
         })
+
+    @app.get("/api/asset-models/{model_id}/dependencies", tags=["Assets"], dependencies=[reader])
+    def model_dependencies(
+        model_id: int,
+        response: Response,
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        row = conn.execute("SELECT filename, original FROM asset_models WHERE id = ?", (model_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "模型文件不存在。")
+        files_root = Path(
+            os.environ.get("SPATIAL_HUB_MODEL_FILES_ROOT")
+            or Path(app.state.db_path).parent / "model-files"
+        )
+        try:
+            result = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        response.headers["Cache-Control"] = "private, no-store"
+        return result
 
     @app.post("/api/rooms/{room_id}/model-files/batch-download", tags=["Assets"])
     def download_room_models_batch(
