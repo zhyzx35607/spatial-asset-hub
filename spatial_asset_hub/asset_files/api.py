@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -77,6 +78,47 @@ def _attachment_header(filename: str) -> str:
 
 
 def register_asset_original_file_routes(app, get_db, auth) -> None:
+    @app.get("/api/assets/duplicate-review", tags=["Asset files"])
+    def review_duplicate_original_files(
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> dict[str, list[dict[str, object]]]:
+        rows = conn.execute(
+            """SELECT a.asset_id, f.file_name, f.file_data
+               FROM room_assets AS a
+               JOIN asset_original_files AS f ON f.asset_id = a.asset_id
+               WHERE f.file_data IS NOT NULL
+               ORDER BY a.asset_id ASC"""
+        )
+        groups_by_content: dict[tuple[str, int], dict[str, object]] = {}
+        for row in rows:
+            file_data = bytes(row["file_data"])
+            size_bytes = len(file_data)
+            sha256 = hashlib.sha256(file_data).hexdigest()
+            group_key = (sha256, size_bytes)
+            group = groups_by_content.setdefault(
+                group_key,
+                {
+                    "sha256": sha256,
+                    "size_bytes": size_bytes,
+                    "match_basis": "sha256+size",
+                    "files": [],
+                },
+            )
+            group["files"].append(
+                {
+                    "asset_id": str(row["asset_id"]),
+                    "file_name": str(row["file_name"]),
+                    "path": f"/api/assets/{quote(str(row['asset_id']), safe='')}/original-file",
+                }
+            )
+
+        duplicate_groups = [
+            group for group in groups_by_content.values() if len(group["files"]) > 1
+        ]
+        duplicate_groups.sort(key=lambda group: (group["sha256"], group["size_bytes"]))
+        return {"groups": duplicate_groups}
+
     @app.post(
         "/api/assets/original-files/batch-download",
         tags=["Asset files"],
