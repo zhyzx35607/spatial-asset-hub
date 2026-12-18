@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import sqlite3
 from io import BytesIO, StringIO
 from pathlib import PurePosixPath
@@ -37,7 +38,7 @@ def _upload_original(
     source.write_bytes(content)
     with source.open("rb") as file:
         response = client.put(
-            f"/api/assets/{asset_id}/original-file",
+            f"/api/assets/{quote(asset_id, safe='')}/original-file",
             files={"file": (filename, file, content_type)},
         )
     assert response.status_code == 200, response.text
@@ -53,6 +54,63 @@ def test_original_file_upload_and_download_preserve_bytes(client, tmp_path):
     assert downloaded.status_code == 200
     assert downloaded.content == original
     assert downloaded.headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_duplicate_review_groups_identical_uploaded_originals_read_only(
+    client, tmp_path
+):
+    first_asset_id, second_asset_id, unique_asset_id = _seeded_asset_ids(
+        client, count=3
+    )
+    duplicate_bytes = b"shared-original-file\x00\xff"
+    _upload_original(client, first_asset_id, tmp_path, "first.csv", duplicate_bytes)
+    _upload_original(client, second_asset_id, tmp_path, "second.csv", duplicate_bytes)
+    _upload_original(client, unique_asset_id, tmp_path, "unique.csv", b"different")
+
+    response = client.get("/api/assets/duplicate-review")
+
+    assert response.status_code == 200
+    groups = response.json()["groups"]
+    assert len(groups) == 1
+    assert groups[0]["sha256"] == hashlib.sha256(duplicate_bytes).hexdigest()
+    assert groups[0]["size_bytes"] == len(duplicate_bytes)
+    assert groups[0]["match_basis"] == "sha256+size"
+    assert groups[0]["files"] == [
+        {
+            "asset_id": first_asset_id,
+            "file_name": "first.csv",
+            "path": f"/api/assets/{quote(first_asset_id, safe='')}/original-file",
+        },
+        {
+            "asset_id": second_asset_id,
+            "file_name": "second.csv",
+            "path": f"/api/assets/{quote(second_asset_id, safe='')}/original-file",
+        },
+    ]
+    assert client.get(f"/api/assets/{first_asset_id}/original-file").content == duplicate_bytes
+
+
+def test_duplicate_review_uses_encoded_asset_id_paths(client, tmp_path):
+    source_asset_id = IMAGE_ASSET_ID
+    duplicate_asset_id = "图片 #1+测试"
+    source = b"same bytes"
+    with db_session(client.app.state.db_path) as conn:
+        conn.execute(
+            """INSERT INTO room_assets (asset_id, name, asset_type, assigned_room_id)
+               SELECT ?, '图片示例', asset_type, assigned_room_id FROM room_assets WHERE asset_id = ?""",
+            (duplicate_asset_id, source_asset_id),
+        )
+    _upload_original(client, source_asset_id, tmp_path, "source.bin", source)
+    _upload_original(client, duplicate_asset_id, tmp_path, "copy.bin", source)
+
+    response = client.get("/api/assets/duplicate-review")
+
+    assert response.status_code == 200
+    files = response.json()["groups"][0]["files"]
+    paths_by_id = {item["asset_id"]: item["path"] for item in files}
+    assert paths_by_id[duplicate_asset_id] == (
+        f"/api/assets/{quote(duplicate_asset_id, safe='')}/original-file"
+    )
 
 
 def test_original_file_upload_sanitizes_filename_and_enforces_size_limit(

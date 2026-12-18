@@ -31,6 +31,7 @@ import type {
   RoomAssetStatus,
   RoomInventoryView,
 } from '../types/roomAssets'
+import type { DuplicateReview } from '../types/duplicateReview'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -154,6 +155,7 @@ export const spatialApi = {
     }),
   getAssetMovements: (assetId: string) =>
     requestJson<AssetMovementRecord[]>(`/api/assets/${encodeURIComponent(assetId)}/movements`),
+  getAssetDuplicateReview: () => requestJson<DuplicateReview>('/api/assets/duplicate-review'),
   uploadAssetOriginalFile: (assetId: string, file: File) => {
     const body = new FormData()
     body.append('file', file)

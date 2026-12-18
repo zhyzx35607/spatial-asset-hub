@@ -149,6 +149,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_preview_catalog.py
+      - name: Verify duplicate asset review flow
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_asset_duplicate_review.py
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4

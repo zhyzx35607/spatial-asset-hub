@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
+import type { DuplicateReview } from '../types/duplicateReview'
 import type { Floor, Role, Room } from '../types/spatial'
 import AssetContactSheet from './AssetContactSheet.vue'
 import AssetModelPreview from './AssetModelPreview.vue'
@@ -65,6 +66,10 @@ const fileOperationMessage = ref('')
 const uploadingAssetIds = ref<string[]>([])
 const downloadingAssetIds = ref<string[]>([])
 const handoffPackExporting = ref(false)
+const duplicateReviewOpen = ref(false)
+const duplicateReviewLoading = ref(false)
+const duplicateReviewError = ref('')
+const duplicateReview = ref<DuplicateReview | null>(null)
 let requestVersion = 0
 
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
@@ -364,6 +369,58 @@ async function exportSelectedHandoffPack() {
   }
 }
 
+function toggleDuplicateReview() {
+  duplicateReviewOpen.value = !duplicateReviewOpen.value
+  if (duplicateReviewOpen.value && duplicateReview.value === null && !duplicateReviewLoading.value) {
+    void loadDuplicateReview()
+  }
+}
+
+async function loadDuplicateReview() {
+  if (duplicateReviewLoading.value) return
+  duplicateReviewLoading.value = true
+  duplicateReviewError.value = ''
+  try {
+    duplicateReview.value = await spatialApi.getAssetDuplicateReview()
+  } catch (err) {
+    duplicateReviewError.value = (err as Error).message || '无法加载重复原文件审查结果。'
+  } finally {
+    duplicateReviewLoading.value = false
+  }
+}
+
+function csvCell(value: string | number) {
+  const text = String(value)
+  const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text
+  return `"${safeText.replace(/"/g, '""')}"`
+}
+
+function duplicateMatchBasisLabel(matchBasis: DuplicateReview['groups'][number]['match_basis']) {
+  return matchBasis === 'sha256+size' ? 'SHA-256 + 文件大小' : matchBasis
+}
+
+function exportDuplicateReview() {
+  if (!duplicateReview.value?.groups.length) return
+  const rows: Array<Array<string | number>> = [[
+    '重复组', '匹配依据', 'SHA-256', '文件大小（字节）', '资产编号', '文件名', '原文件路径',
+  ]]
+  duplicateReview.value.groups.forEach((group, index) => {
+    for (const file of group.files) {
+      rows.push([
+        `重复组 ${index + 1}`,
+        duplicateMatchBasisLabel(group.match_basis),
+        group.sha256,
+        group.size_bytes,
+        file.asset_id,
+        file.file_name,
+        file.path,
+      ])
+    }
+  })
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`
+  saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), '资产重复原文件审查.csv')
+}
+
 function openMoveDialog() {
   if (!canMoveAssets.value || !selectedAssets.value.length || !targetRooms.value.length) return
   targetRoomId.value = targetRooms.value[0].id
@@ -474,6 +531,17 @@ async function confirmMove() {
         <button v-if="live" data-testid="export-selected-handoff-pack" type="button" class="download-button" :disabled="handoffPackExporting" @click="exportSelectedHandoffPack">
           {{ handoffPackExporting ? '正在生成交接包…' : '导出所选交接资产包' }}
         </button>
+        <button
+          v-if="live"
+          data-testid="toggle-duplicate-review"
+          type="button"
+          class="download-button"
+          :aria-expanded="duplicateReviewOpen"
+          aria-controls="duplicate-review-panel"
+          @click="toggleDuplicateReview"
+        >
+          {{ duplicateReviewOpen ? '收起重复原文件审查' : '审查重复原文件' }}
+        </button>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
         </button>
@@ -484,6 +552,53 @@ async function confirmMove() {
     </div>
     <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响画廊、清单和对比候选项的显示，不会清除选择；批量操作仍包含被隐藏但仍选中的设备。</p>
     <p v-if="live" class="tag-filter-help">导出只读取所选资产，不会替换或修改源文件；同名文件按资产目录分别保存，不会覆盖源文件，详情见 ZIP 内“清单.csv”。</p>
+
+    <section v-if="live && duplicateReviewOpen" id="duplicate-review-panel" data-testid="duplicate-review-panel" class="duplicate-review-panel" aria-labelledby="duplicate-review-title">
+      <header class="duplicate-review-heading">
+        <div>
+          <p class="eyebrow">只读核对 · 不修改资源</p>
+          <h3 id="duplicate-review-title">重复原文件审查</h3>
+          <p class="duplicate-review-help">仅当 SHA-256 校验值和文件大小都匹配时才归入同组，供人工核对；此处不会逐字节比较。路径仅供核对，可导出 CSV 留存。</p>
+        </div>
+        <div class="duplicate-review-actions">
+          <span v-if="duplicateReview" class="selection-count">发现 {{ duplicateReview.groups.length }} 组重复文件</span>
+          <button
+            type="button"
+            class="download-button"
+            data-testid="export-duplicate-review-csv"
+            :disabled="!duplicateReview?.groups.length"
+            @click="exportDuplicateReview"
+          >下载 CSV</button>
+          <button type="button" class="refresh-button" :disabled="duplicateReviewLoading" @click="loadDuplicateReview">
+            {{ duplicateReviewLoading ? '正在审查…' : '重新扫描' }}
+          </button>
+        </div>
+      </header>
+      <p v-if="duplicateReviewLoading" class="duplicate-review-state" role="status">正在扫描资产原文件并计算 SHA-256…</p>
+      <p v-else-if="duplicateReviewError" class="duplicate-review-state error-message" role="alert">{{ duplicateReviewError }}</p>
+      <p v-else-if="duplicateReview && !duplicateReview.groups.length" class="duplicate-review-state">未发现 SHA-256 与文件大小均匹配的原文件。</p>
+      <div v-else-if="duplicateReview" class="duplicate-review-groups">
+        <article v-for="(group, index) in duplicateReview.groups" :key="group.sha256" class="duplicate-review-group">
+          <header class="duplicate-group-heading">
+            <h4>重复组 {{ index + 1 }}</h4>
+            <span>{{ group.size_bytes.toLocaleString('zh-CN') }} 字节</span>
+            <span>{{ group.files.length }} 个文件</span>
+          </header>
+          <dl class="duplicate-match-basis">
+            <dt>匹配依据</dt>
+            <dd>{{ duplicateMatchBasisLabel(group.match_basis) }}</dd>
+            <dt>SHA-256</dt>
+            <dd><code>{{ group.sha256 }}</code></dd>
+          </dl>
+          <ul class="duplicate-file-list">
+            <li v-for="(file, fileIndex) in group.files" :key="`${file.asset_id}-${file.path}-${fileIndex}`">
+              <span class="duplicate-file-name"><strong>{{ file.file_name }}</strong><small>资产编号：{{ file.asset_id }}</small></span>
+              <code class="duplicate-file-path">{{ file.path }}</code>
+            </li>
+          </ul>
+        </article>
+      </div>
+    </section>
 
     <SceneAssetGallery
       v-if="live && selectedRoom && inventory && !loading && !error"
@@ -726,6 +841,28 @@ h2 { margin: 0; font-size: 22px; }
 .comparison-asset-option small { overflow: hidden; color: #829088; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .comparison-asset-option input:disabled { cursor: not-allowed; }
 .inventory-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.duplicate-review-panel { display: grid; gap: 13px; padding: 16px; border: 1px solid #dce8e1; border-radius: 10px; background: #f8fbf9; }
+.duplicate-review-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.duplicate-review-heading h3 { margin: 0; color: #2d493b; font-size: 16px; }
+.duplicate-review-help { margin: 6px 0 0; color: #71827a; font-size: 11px; }
+.duplicate-review-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.duplicate-review-state { margin: 0; padding: 12px; border: 1px dashed #dce6e0; border-radius: 7px; color: #71827a; font-size: 12px; }
+.duplicate-review-state.error-message { border-color: #efc8c4; background: #fff8f7; color: #a84238; }
+.duplicate-review-groups { display: grid; gap: 10px; }
+.duplicate-review-group { display: grid; gap: 10px; padding: 13px; border: 1px solid #e0e9e4; border-radius: 8px; background: white; }
+.duplicate-group-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.duplicate-group-heading h4 { margin: 0 auto 0 0; color: #30483b; font-size: 13px; }
+.duplicate-group-heading span { color: #71827a; font-size: 11px; }
+.duplicate-match-basis { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; margin: 0; font-size: 11px; }
+.duplicate-match-basis dt { color: #71827a; }
+.duplicate-match-basis dd { min-width: 0; margin: 0; color: #40564b; overflow-wrap: anywhere; }
+.duplicate-match-basis code, .duplicate-file-path { color: #4c6758; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; }
+.duplicate-file-list { display: grid; gap: 0; margin: 0; padding: 0; border: 1px solid #e6ede9; border-radius: 7px; list-style: none; }
+.duplicate-file-list li { display: grid; grid-template-columns: minmax(150px, .7fr) minmax(0, 1.3fr); align-items: start; gap: 12px; padding: 9px 10px; border-bottom: 1px solid #edf1ee; }
+.duplicate-file-list li:last-child { border-bottom: 0; }
+.duplicate-file-name { display: grid; gap: 3px; min-width: 0; color: #30483b; font-size: 11px; overflow-wrap: anywhere; }
+.duplicate-file-name small { color: #829088; font-size: 10px; }
+.duplicate-file-path { min-width: 0; overflow-wrap: anywhere; }
 .selection-count { color: #71827a; font-size: 12px; white-space: nowrap; }
 .status-filters { display: flex; flex-wrap: wrap; gap: 7px; }
 .tag-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -792,5 +929,5 @@ h2 { margin: 0; font-size: 22px; }
 .detail-link:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
-@media (max-width: 650px) { .page-heading, .inventory-toolbar, .comparison-selection-heading { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions, .comparison-selection-actions { justify-content: space-between; flex-wrap: wrap; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
+@media (max-width: 650px) { .page-heading, .inventory-toolbar, .comparison-selection-heading, .duplicate-review-heading { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions, .comparison-selection-actions, .duplicate-review-actions { justify-content: space-between; flex-wrap: wrap; } .duplicate-file-list li { grid-template-columns: 1fr; gap: 5px; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
 </style>
