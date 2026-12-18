@@ -78,6 +78,52 @@ def _attachment_header(filename: str) -> str:
 
 
 def register_asset_original_file_routes(app, get_db, auth) -> None:
+    @app.get("/api/assets/type-inventory", tags=["Asset files"])
+    def asset_file_type_inventory(
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> dict[str, list[dict[str, str]]]:
+        original_rows = conn.execute(
+            """SELECT f.asset_id, a.name AS asset_name, f.file_name
+               FROM asset_original_files AS f
+               JOIN room_assets AS a ON a.asset_id = f.asset_id
+               ORDER BY f.asset_id ASC"""
+        ).fetchall()
+        model_rows = conn.execute(
+            """SELECT m.id AS model_id, a.asset_id, a.name AS asset_name,
+                      m.filename AS file_name
+               FROM asset_models AS m
+               JOIN room_assets AS a ON a.asset_id = m.asset_id
+               ORDER BY a.asset_id ASC"""
+        ).fetchall()
+
+        files = []
+        for row in original_rows:
+            filename = str(row["file_name"])
+            files.append(
+                {
+                    "asset_id": str(row["asset_id"]),
+                    "asset_name": str(row["asset_name"] or ""),
+                    "file_name": filename,
+                    "file_type": PurePosixPath(filename).suffix.lower().lstrip(".") or "无扩展名",
+                    "path": f"/api/assets/{quote(str(row['asset_id']), safe='')}/original-file",
+                    "category": "原文件",
+                }
+            )
+        for row in model_rows:
+            filename = str(row["file_name"])
+            files.append(
+                {
+                    "asset_id": str(row["asset_id"]),
+                    "asset_name": str(row["asset_name"] or ""),
+                    "file_name": filename,
+                    "file_type": PurePosixPath(filename).suffix.lower().lstrip(".") or "无扩展名",
+                    "path": f"/api/asset-models/{int(row['model_id'])}/download",
+                    "category": "三维模型",
+                }
+            )
+        return {"files": files}
+
     @app.get("/api/assets/duplicate-review", tags=["Asset files"])
     def review_duplicate_original_files(
         conn: sqlite3.Connection = Depends(get_db),

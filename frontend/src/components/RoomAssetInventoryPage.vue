@@ -4,6 +4,11 @@ import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
 import type { DuplicateReview } from '../types/duplicateReview'
+import {
+  buildAssetTypeInventoryCsv,
+  filterAssetTypeInventoryFiles,
+  type AssetTypeInventoryFile,
+} from '../utils/assetTypeInventory'
 import type { Floor, Role, Room } from '../types/spatial'
 import AssetContactSheet from './AssetContactSheet.vue'
 import AssetModelPreview from './AssetModelPreview.vue'
@@ -70,6 +75,11 @@ const duplicateReviewOpen = ref(false)
 const duplicateReviewLoading = ref(false)
 const duplicateReviewError = ref('')
 const duplicateReview = ref<DuplicateReview | null>(null)
+const assetTypeInventoryOpen = ref(false)
+const assetTypeInventoryLoading = ref(false)
+const assetTypeInventoryError = ref('')
+const assetTypeInventory = ref<AssetTypeInventoryFile[] | null>(null)
+const selectedAssetFileType = ref('全部')
 let requestVersion = 0
 
 const selectedRoom = computed(() => props.rooms.find((room) => room.id === selectedRoomId.value) ?? null)
@@ -128,6 +138,16 @@ const allVisibleLabelsSelected = computed(() =>
 const targetRoom = computed(() => props.rooms.find((room) => room.id === targetRoomId.value) ?? null)
 const canMoveAssets = computed(() => props.currentRole === 'admin' || props.currentRole === 'manager')
 const canUploadOriginalFiles = canMoveAssets
+const assetFileTypes = computed(() => [
+  '全部',
+  ...new Set([
+    ...(assetTypeInventory.value ?? []).map((file) => file.file_type),
+    '无扩展名',
+  ].sort((left, right) => left.localeCompare(right, 'zh-CN'))),
+])
+const filteredAssetTypeInventory = computed(() =>
+  filterAssetTypeInventoryFiles(assetTypeInventory.value ?? [], selectedAssetFileType.value),
+)
 
 watch(() => [props.rooms, props.initialRoomId] as const, ([rooms, initialRoomId]) => {
   if (initialRoomId && rooms.some((room) => room.id === initialRoomId)) {
@@ -376,6 +396,37 @@ function toggleDuplicateReview() {
   }
 }
 
+function toggleAssetTypeInventory() {
+  assetTypeInventoryOpen.value = !assetTypeInventoryOpen.value
+  if (assetTypeInventoryOpen.value && assetTypeInventory.value === null && !assetTypeInventoryLoading.value) {
+    void loadAssetTypeInventory()
+  }
+}
+
+async function loadAssetTypeInventory() {
+  if (assetTypeInventoryLoading.value) return
+  assetTypeInventoryLoading.value = true
+  assetTypeInventoryError.value = ''
+  try {
+    const result = await spatialApi.getAssetTypeInventory()
+    assetTypeInventory.value = result.files
+    if (!assetFileTypes.value.includes(selectedAssetFileType.value)) selectedAssetFileType.value = '全部'
+  } catch (err) {
+    assetTypeInventoryError.value = (err as Error).message || '无法加载按文件类型汇总的资源清单。'
+  } finally {
+    assetTypeInventoryLoading.value = false
+  }
+}
+
+function exportAssetTypeInventory() {
+  if (!filteredAssetTypeInventory.value.length) return
+  const csv = buildAssetTypeInventoryCsv(filteredAssetTypeInventory.value)
+  saveBlob(
+    new Blob([csv], { type: 'text/csv;charset=utf-8' }),
+    '资产文件类型汇总.csv',
+  )
+}
+
 async function loadDuplicateReview() {
   if (duplicateReviewLoading.value) return
   duplicateReviewLoading.value = true
@@ -542,6 +593,17 @@ async function confirmMove() {
         >
           {{ duplicateReviewOpen ? '收起重复原文件审查' : '审查重复原文件' }}
         </button>
+        <button
+          v-if="live"
+          data-testid="toggle-asset-type-inventory"
+          type="button"
+          class="download-button"
+          :aria-expanded="assetTypeInventoryOpen"
+          aria-controls="asset-type-inventory-panel"
+          @click="toggleAssetTypeInventory"
+        >
+          {{ assetTypeInventoryOpen ? '收起文件类型清单' : '按文件类型汇总' }}
+        </button>
         <button v-if="live && canMoveAssets" type="button" class="move-button" :disabled="!selectedAssets.length || !targetRooms.length" @click="openMoveDialog">
           移动到其他房间
         </button>
@@ -597,6 +659,49 @@ async function confirmMove() {
             </li>
           </ul>
         </article>
+      </div>
+    </section>
+
+    <section v-if="live && assetTypeInventoryOpen" id="asset-type-inventory-panel" data-testid="asset-type-inventory-panel" class="duplicate-review-panel" aria-labelledby="asset-type-inventory-title">
+      <header class="duplicate-review-heading">
+        <div>
+          <p class="eyebrow">只读清单 · 不修改源文件</p>
+          <h3 id="asset-type-inventory-title">按文件类型汇总</h3>
+          <p class="duplicate-review-help">汇总资产原文件和三维模型的元数据；路径为应用内相对路径，不包含服务器磁盘位置。</p>
+        </div>
+        <div class="duplicate-review-actions">
+          <label class="asset-type-filter-label" for="asset-type-filter">文件类型</label>
+          <select id="asset-type-filter" data-testid="asset-type-filter" v-model="selectedAssetFileType" class="asset-type-filter">
+            <option v-for="fileType in assetFileTypes" :key="fileType" :value="fileType">
+              {{ fileType === '全部' || fileType === '无扩展名' ? fileType : `.${fileType}` }}
+            </option>
+          </select>
+          <span v-if="assetTypeInventory" class="selection-count">匹配 {{ filteredAssetTypeInventory.length }} 项</span>
+          <button
+            type="button"
+            class="download-button"
+            data-testid="export-asset-type-csv"
+            :disabled="!filteredAssetTypeInventory.length"
+            @click="exportAssetTypeInventory"
+          >导出当前筛选 CSV</button>
+          <button type="button" class="refresh-button" :disabled="assetTypeInventoryLoading" @click="loadAssetTypeInventory">
+            {{ assetTypeInventoryLoading ? '正在扫描…' : '重新扫描' }}
+          </button>
+        </div>
+      </header>
+      <p v-if="assetTypeInventoryLoading" class="duplicate-review-state" role="status">正在读取文件类型元数据…</p>
+      <p v-else-if="assetTypeInventoryError" class="duplicate-review-state error-message" role="alert">{{ assetTypeInventoryError }}</p>
+      <p v-else-if="assetTypeInventory && !filteredAssetTypeInventory.length" class="duplicate-review-state" role="status">当前筛选没有符合条件的文件。</p>
+      <div v-else-if="assetTypeInventory" class="duplicate-review-groups">
+        <ul class="duplicate-file-list">
+          <li v-for="file in filteredAssetTypeInventory" :key="`${file.asset_id}-${file.category}-${file.path}`">
+            <span class="duplicate-file-name">
+              <strong>{{ file.asset_name }}</strong>
+              <small>{{ file.asset_id }} · {{ file.file_name }} · {{ file.category }}</small>
+            </span>
+            <span class="duplicate-file-path" :aria-label="`相对路径：${file.path}`">{{ file.path }}</span>
+          </li>
+        </ul>
       </div>
     </section>
 
@@ -848,6 +953,8 @@ h2 { margin: 0; font-size: 22px; }
 .duplicate-review-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
 .duplicate-review-state { margin: 0; padding: 12px; border: 1px dashed #dce6e0; border-radius: 7px; color: #71827a; font-size: 12px; }
 .duplicate-review-state.error-message { border-color: #efc8c4; background: #fff8f7; color: #a84238; }
+.asset-type-filter-label { color: #71827a; font-size: 11px; }
+.asset-type-filter { min-height: 34px; padding: 0 9px; border: 1px solid #dce6e0; border-radius: 7px; background: white; color: #40564b; font: inherit; font-size: 11px; }
 .duplicate-review-groups { display: grid; gap: 10px; }
 .duplicate-review-group { display: grid; gap: 10px; padding: 13px; border: 1px solid #e0e9e4; border-radius: 8px; background: white; }
 .duplicate-group-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
