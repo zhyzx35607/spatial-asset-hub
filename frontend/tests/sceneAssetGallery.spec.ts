@@ -10,7 +10,7 @@ vi.mock('../src/services/api', () => ({
   spatialApi: {
     getRoomInventory: vi.fn(),
     downloadAssetOriginalFile: vi.fn(),
-    downloadAssetOriginalFilesBatch: vi.fn(),
+    downloadAssetHandoffPack: vi.fn(),
   },
 }))
 
@@ -112,7 +112,7 @@ describe('房间场景资产画廊', () => {
     const table = wrapper.get('table.asset-table')
     expect(table.findAll('tbody tr')).toHaveLength(2)
     expect(table.findAll('button.download-link').map((button) => button.text())).toEqual(['下载原文件', '下载原文件'])
-    expect(wrapper.get('[data-testid="download-selected-original-files"]').text()).toBe('下载所选原文件')
+    expect(wrapper.get('[data-testid="export-selected-handoff-pack"]').text()).toBe('导出所选交接资产包')
     expect(spatialApi.getRoomInventory).toHaveBeenCalledWith(1, 'all')
   })
 
@@ -264,7 +264,7 @@ describe('房间场景资产画廊', () => {
       { href: 'https://api.example.test/spatial/api/asset-models/44/download', filename: 'point-cloud.ply' },
     ])
     expect(spatialApi.downloadAssetOriginalFile).not.toHaveBeenCalled()
-    expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
+    expect(spatialApi.downloadAssetHandoffPack).not.toHaveBeenCalled()
     expect(URL.createObjectURL).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="scene-asset-card"][data-asset-id="EQ-PLY"]').find('img').exists()).toBe(false)
   })
@@ -313,7 +313,7 @@ describe('房间场景资产画廊', () => {
     expect(savedFiles).toEqual([{ href: 'blob:scene-asset-original', filename: 'Room Models.zip' }])
     expect(gallery.get('[role="status"]').text()).toContain('Room Models.zip')
     expect(spatialApi.downloadAssetOriginalFile).not.toHaveBeenCalled()
-    expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
+    expect(spatialApi.downloadAssetHandoffPack).not.toHaveBeenCalled()
   })
 
   it('没有关联模型时显示提示并禁用模型 ZIP 下载', async () => {
@@ -449,7 +449,7 @@ describe('房间场景资产画廊', () => {
     expect(URL.createObjectURL).toHaveBeenCalledWith(file.blob)
     expect(downloads).toEqual([{ href: 'blob:scene-asset-original', filename: '设备说明书.pdf' }])
     expect(wrapper.text()).toContain('已下载资产 EQ-MANUAL 的原文件')
-    expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
+    expect(spatialApi.downloadAssetHandoffPack).not.toHaveBeenCalled()
   })
 
   it('表格原文件下载失败仍保留画廊卡片，并显示原有文件操作错误提示', async () => {

@@ -10,7 +10,7 @@ vi.mock('../src/services/api', () => ({
     moveAssets: vi.fn(),
     uploadAssetOriginalFile: vi.fn(),
     downloadAssetOriginalFile: vi.fn(),
-    downloadAssetOriginalFilesBatch: vi.fn(),
+    downloadAssetHandoffPack: vi.fn(),
   },
 }))
 
@@ -63,10 +63,12 @@ beforeEach(() => {
     file_name: 'manual.pdf',
     size: 6,
   })
-  vi.mocked(spatialApi.downloadAssetOriginalFilesBatch).mockResolvedValue({
+  vi.mocked(spatialApi.downloadAssetHandoffPack).mockResolvedValue({
     blob: new Blob(['zip'], { type: 'application/zip' }),
+    filename: '空间资源交接包.zip',
     missingAssetIds: [],
     exportedCount: 1,
+    missingFileCount: 0,
   })
   vi.stubGlobal('URL', {
     createObjectURL: vi.fn(() => 'blob:download'),
@@ -80,35 +82,37 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('房间设备原文件下载与上传', () => {
-  it('只将选中的资产编号提交给批量下载接口', async () => {
+describe('房间设备交接包与原文件上传', () => {
+  it('只将选中的资产编号提交给交接包接口', async () => {
     const wrapper = mount(RoomAssetInventoryPage, {
       props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
     })
     await flushPromises()
 
     await wrapper.get('input[aria-label="选择设备 电子天平（EQ-102）"]').setValue(true)
-    await wrapper.get('button.download-button').trigger('click')
+    await wrapper.get('[data-testid="export-selected-handoff-pack"]').trigger('click')
     await flushPromises()
 
-    expect(spatialApi.downloadAssetOriginalFilesBatch).toHaveBeenCalledTimes(1)
-    expect(spatialApi.downloadAssetOriginalFilesBatch).toHaveBeenCalledWith(['EQ-102'])
-    expect(wrapper.get('[role="status"]').text()).toContain('批量下载完成，共导出 1 个文件')
-    expect(wrapper.get('[role="status"]').text()).toContain(
-      '导出说明.csv 列出资产编号、资产名称、标签、来源房间、详情链接、归档文件名和导出状态',
+    expect(spatialApi.downloadAssetHandoffPack).toHaveBeenCalledTimes(1)
+    expect(spatialApi.downloadAssetHandoffPack).toHaveBeenCalledWith(['EQ-102'])
+    expect(wrapper.get('[role="status"]').text()).toBe(
+      '交接资产包已下载（全部文件均已归档）：已归档文件 1 个，缺失文件 0 个。详情见 ZIP 内“清单.csv”。',
     )
     expect(wrapper.get('button.download-link').text()).toBe('下载原文件')
     wrapper.unmount()
   })
 
-  it('未选择资产时禁用批量下载且不调用接口', async () => {
+  it('未选择资产时提示先选择设备且不调用接口', async () => {
     const wrapper = mount(RoomAssetInventoryPage, {
       props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
     })
     await flushPromises()
 
-    expect((wrapper.get('button.download-button').element as HTMLButtonElement).disabled).toBe(true)
-    expect(spatialApi.downloadAssetOriginalFilesBatch).not.toHaveBeenCalled()
+    const exportButton = wrapper.get('[data-testid="export-selected-handoff-pack"]')
+    expect((exportButton.element as HTMLButtonElement).disabled).toBe(false)
+    await exportButton.trigger('click')
+    expect(wrapper.get('[role="alert"]').text()).toContain('请先勾选至少一台设备')
+    expect(spatialApi.downloadAssetHandoffPack).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

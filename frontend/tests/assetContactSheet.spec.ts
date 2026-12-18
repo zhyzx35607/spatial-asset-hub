@@ -149,7 +149,7 @@ describe('设备图片与模型联系表', () => {
       expect((wrapper.get(`[aria-label="选择设备 ${selectedAsset.name}（${selectedAsset.asset_id}）"]`).element as HTMLInputElement).checked).toBe(isModelOnly)
     }
     expect((wrapper.get('[data-testid="print-room-asset-labels"]').element as HTMLButtonElement).disabled).toBe(false)
-    expect((wrapper.get('[data-testid="download-selected-original-files"]').element as HTMLButtonElement).disabled).toBe(false)
+    expect((wrapper.get('[data-testid="export-selected-handoff-pack"]').element as HTMLButtonElement).disabled).toBe(false)
     expect((wrapper.get('button.move-button').element as HTMLButtonElement).disabled).toBe(false)
     wrapper.unmount()
   })
