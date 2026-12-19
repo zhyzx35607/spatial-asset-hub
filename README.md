@@ -159,7 +159,7 @@ bash scripts/smoke_model_dimensions.sh
 
 本地命令将 `.gltf` 所在目录作为配套文件根目录，支持中文、空格和 URI 百分号转义。例如模型中的 `textures/%E5%BA%95%E8%89%B2%20%E5%9B%BE.png` 对应模型旁的 `textures/底色 图.png`，磁盘文件名不是带 `%20` 的字符串；命令行传入的模型路径本身使用正常文件路径，不要改成 URI。
 
-默认输出中文检查结果和补件说明；`--json` 输出结构化结果，其中 `repair_items` 的每项包含 `model`、原始 `uri`、`expected_path`，`repair_text` 是可复制的中文补件清单。本地命令中的 `expected_path` 是应放置文件的本机绝对路径：从原始交付资料找回对应文件，保持目录结构放到该位置后，先将 `$MODEL` 设为本地 `.gltf` 文件路径，再运行 `python spatial_asset_hub/asset_models/gltf_dependencies.py "$MODEL" --json` 复查；本地引用齐全时退出码为 `0`。检查不会自动下载、复制或生成缺件，也不会修改模型 URI。被阻止的引用应由资料提供者修正，不能靠把文件放到模型目录外来绕过检查。
+默认输出中文检查结果和补件说明；`--json` 输出结构化结果，其中 `repair_items` 的每项包含 `model`、原始 `uri`、`expected_path`，`repair_text` 是可复制的中文补件清单。发现缺失贴图时，先核对原始 `uri` 和 `expected_path`：从原始交付资料找回对应贴图，按预期位置恢复并保留相对目录结构；不要改模型 URI，也不要用其他图片代替。找不到原始文件时应向模型提供方索取。本地命令中的 `expected_path` 是应放置文件的本机绝对路径；恢复后在仓库根目录将 `$MODEL` 设为本地 `.gltf` 文件路径，再运行 `python spatial_asset_hub/asset_models/gltf_dependencies.py "$MODEL" --json` 复查；本地引用齐全时退出码为 `0`。检查本身不会自动下载、复制或生成缺件，也不会修改模型 URI。被阻止的引用应由资料提供者修正，不能靠把文件放到模型目录外来绕过检查。
 
 退出码：`0` 表示本地引用齐全（允许内嵌资源）；`1` 表示存在本地缺件或被阻止的引用；`2` 表示输入错误，例如模型不存在、不是 `.gltf`、无法读取或 JSON 无效。`data:` 及图片 `bufferView` 属于内嵌资源，无需另建图片文件；其所属缓冲区若仍是外部文件，仍需补齐。远程引用仅标为未检查，绝不联网；退出码 `0` 不保证远程资源可用，也不代表模型内容、贴图渲染或离线打包已经通过验证。
 
@@ -207,13 +207,13 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 
 首次与恢复后应返回 `0`；移走贴图后应返回 `1`，补件清单应指向临时示例中的 `模型 目录/贴图 目录/底色 图.png`。临时示例保留供核对；完成后可在仓库目录执行 `rm -rf -- "$GLTF_DEMO" "$GLTF_WORK"` 清理。标准库专项冒烟可从任意目录运行 `TMPDIR="${TMPDIR:-/tmp}" python "$SPATIAL_HUB_REPO/scripts/smoke_gltf_path_first_use.py"`，其中 `TMPDIR` 必须为仓库外已存在的临时目录，无需安装网页或浏览器依赖。
 
-也可在仓库根目录运行恢复烟测。`TMPDIR` 必须为仓库外已存在的目录；下例仅在未设置时使用 `/tmp`：
+也可在仓库根目录运行正式模型资源检查的恢复烟测。`TMPDIR` 必须为仓库外已存在的目录；下例仅在未设置时使用 `/tmp`：
 
 ```bash
 TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_spatial_current_ci_recovery.py
 ```
 
-脚本使用真实正式 CLI `spatial_asset_hub/asset_models/gltf_dependencies.py`，依次验证资源齐全 `0` → 移走贴图后缺件 `1` → 按原位置补回贴图后恢复 `0`，并打印每次调用的完整 `stdout`、`stderr` 和退出码（临时路径脱敏）。三轮符合预期时烟测本身返回 `0`，临时示例退出时自动清理；正式检查始终只读。此烟测只验证临时示例和正式 CLI，不修复真实模型，也不替代完整 GitHub Actions CI。实际缺件的补回位置与复查方法见上面的 `repair_items`、`repair_text` 说明。
+该命令使用正式 CLI `spatial_asset_hub/asset_models/gltf_dependencies.py` 检查临时生成的模型，实际复验资源齐全 `0` → 移走贴图后缺件 `1` → 将贴图按原位置补回后恢复 `0`，并打印每次调用的完整 `stdout`、`stderr` 和退出码（临时路径脱敏）。缺件阶段会核对中文清单及 `repair_items.expected_path`；恢复阶段还会确认贴图内容与初始一致。三轮符合预期时烟测本身返回 `0`，临时示例退出时自动清理；检查命令始终只读。此烟测只验证临时示例和正式 CLI，不修复真实模型，也不替代完整 GitHub Actions CI。真实模型缺贴图时，应按上面的 `repair_items`、`repair_text` 找回并恢复原贴图，再从仓库根目录用实际模型路径运行 `python spatial_asset_hub/asset_models/gltf_dependencies.py "$MODEL" --json` 复查；缺件清单为空且本地引用齐全时退出码为 `0`。
 
 #### 在详情页检查已上传模型
 
