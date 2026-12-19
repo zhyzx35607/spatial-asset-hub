@@ -48,6 +48,14 @@ spatial-gltf-check "/path/to/模型 目录/场景.gltf"
 
 命令会按模型所在目录检查外置缓冲文件与贴图，列出缺失相对路径和可复制的预期放置路径；退出码 `0` 表示本地依赖齐全，`1` 表示有缺件或受阻引用，`2` 表示模型输入无效。找回缺件后，按提示恢复原相对目录结构，再对同一个模型重跑 `spatial-gltf-check "/path/to/模型 目录/场景.gltf"` 复查。详细输出和 JSON 格式见下方“本地模型路径检查（无需启动网页）”。
 
+开发者可从仓库根目录运行发行包安装烟测。`TMPDIR` 须指向仓库外已存在的目录，未设置时使用 `/tmp`。
+
+```bash
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_installed_model_check.py
+```
+
+脚本构建 wheel，用 `pip install` 将该文件装入新的虚拟环境，并从仓库外运行 `spatial-gltf-check`。它验证模型依赖齐全、移走贴图、补回贴图时的退出码依次为 `0`、`1`、`0`，并核对缺失贴图的预期放置路径。各阶段的 `.log` 文件保存在 `$TMPDIR/spatial-installed-model-check-*/`，通过后会在同一目录生成 `report.json` 并打印实际目录。
+
 ### 本地启动
 
 在第一个终端从仓库根目录准备虚拟环境并启动后端：
