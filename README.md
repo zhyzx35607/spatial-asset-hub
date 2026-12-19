@@ -13,20 +13,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 运行浏览器冒烟测试还需要 Python Playwright 和可启动的 Chromium。Docker 与持续集成使用 Python 3.12。
 - 只检查本机 `.gltf` 路径时，仅需 Python 3.11+ 标准库；不需要安装后端依赖、Node.js、浏览器或启动服务器。
 
-### 不启动网页：检查本地 glTF
-
-已有仓库副本和 Python 3.11+ 即可运行，无需 `pip install`。先在仓库根目录记录绝对路径，之后可从任意工作目录检查仓库外的模型。以下假定 Python 可通过 `python` 运行；若系统仅有 `python3`，将命令中的 `python` 改为 `python3`：
-
-```bash
-export SPATIAL_HUB_REPO="$(pwd -P)"
-MODEL="$SPATIAL_HUB_REPO/examples/asset_download/sample-triangle.gltf"
-python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL"
-python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL" --json
-```
-
-上面的仓库样例使用内嵌缓冲区，无需配套文件；检查自己的资料时，将 `MODEL` 换为实际模型路径。相对路径按运行命令时的当前目录解释，所有路径变量都应保留双引号。检查与详情页共用既有检查实现，且只读、不改写模型或配套文件。缺件修复规则及仓库外模型的可复制示例见下方“本地模型路径检查（无需启动网页）”。若需使用网页上传、检查与下载离线包，再按以下步骤安装并启动应用。
-
-### 安装检查命令：无需克隆仓库
+### 无需克隆仓库：安装后检查本地 glTF
 
 若不希望保留源码仓库，可由发布方提供 `spatial_asset_hub_backend` wheel 安装包（`.whl`），然后在本机 Python 3.11+ 虚拟环境中安装。当前仓库没有配置公共 PyPI 发布；拿到仓库副本的开发者可先在仓库根目录构建 wheel，再将生成的文件交给使用者：
 
@@ -55,6 +42,19 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_installed_model_check.py
 ```
 
 脚本构建 wheel，用 `pip install` 将该文件装入新的虚拟环境，并从仓库外运行 `spatial-gltf-check`。它验证模型依赖齐全、移走贴图、补回贴图时的退出码依次为 `0`、`1`、`0`，并核对缺失贴图的预期放置路径。各阶段的 `.log` 文件保存在 `$TMPDIR/spatial-installed-model-check-*/`，通过后会在同一目录生成 `report.json` 并打印实际目录。
+
+### 已有仓库副本：直接检查本地 glTF
+
+已有仓库副本和 Python 3.11+ 即可运行，无需 `pip install`。先在仓库根目录记录绝对路径，之后可从任意工作目录检查仓库外的模型。以下假定 Python 可通过 `python` 运行；若系统仅有 `python3`，将命令中的 `python` 改为 `python3`：
+
+```bash
+export SPATIAL_HUB_REPO="$(pwd -P)"
+MODEL="$SPATIAL_HUB_REPO/examples/asset_download/sample-triangle.gltf"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL" --json
+```
+
+上面的仓库样例使用内嵌缓冲区，无需配套文件；检查自己的资料时，将 `MODEL` 换为实际模型路径。相对路径按运行命令时的当前目录解释，所有路径变量都应保留双引号。检查与详情页共用既有检查实现，且只读、不改写模型或配套文件。缺件修复规则及仓库外模型的可复制示例见下方“本地模型路径检查（无需启动网页）”。若需使用网页上传、检查与下载离线包，再按以下步骤安装并启动应用。
 
 ### 本地启动
 
