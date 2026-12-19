@@ -207,6 +207,14 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 
 首次与恢复后应返回 `0`；移走贴图后应返回 `1`，补件清单应指向临时示例中的 `模型 目录/贴图 目录/底色 图.png`。临时示例保留供核对；完成后可在仓库目录执行 `rm -rf -- "$GLTF_DEMO" "$GLTF_WORK"` 清理。标准库专项冒烟可从任意目录运行 `TMPDIR="${TMPDIR:-/tmp}" python "$SPATIAL_HUB_REPO/scripts/smoke_gltf_path_first_use.py"`，其中 `TMPDIR` 必须为仓库外已存在的临时目录，无需安装网页或浏览器依赖。
 
+也可在仓库根目录运行恢复烟测。`TMPDIR` 必须为仓库外已存在的目录；下例仅在未设置时使用 `/tmp`：
+
+```bash
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_spatial_current_ci_recovery.py
+```
+
+脚本使用真实正式 CLI `spatial_asset_hub/asset_models/gltf_dependencies.py`，依次验证资源齐全 `0` → 移走贴图后缺件 `1` → 按原位置补回贴图后恢复 `0`，并打印每次调用的完整 `stdout`、`stderr` 和退出码（临时路径脱敏）。三轮符合预期时烟测本身返回 `0`，临时示例退出时自动清理；正式检查始终只读。实际缺件的补回位置与复查方法见上面的 `repair_items`、`repair_text` 说明。
+
 #### 在详情页检查已上传模型
 
 打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制模型、原始 URI 和预期目标位置，便于交接补齐。网页/API 的目标位置相对于配置的配套根目录，不暴露服务器绝对路径，与上面本地命令输出本机绝对路径的用途不同。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
@@ -339,6 +347,7 @@ python scripts/smoke_linked_comparison_recovery.py --output-dir "$TMPDIR/linked-
 pip install -r backend/requirements.txt
 (cd backend && pytest -v)
 python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_path_first_use.py
 pip install -r examples/asset_labels/requirements-smoke.txt
 python scripts/smoke-asset-labels.py
 (cd backend && ruff check --select E9,F63,F7,F82 app tests benchmarks)
@@ -361,6 +370,7 @@ TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_preview_catalog.py
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_type_inventory.py
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_duplicate_review.py
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_dependency_check.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" SMOKE_OUTPUT_DIR="${RUNNER_TEMP:-/tmp}/gltf-offline-package-smoke" SMOKE_STATIC_DIR="$(pwd)/frontend/dist" python scripts/smoke_gltf_offline_package.py
 ```
 
 历史 PR #19 的本地完整工作流记录为：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；当时的联动浏览器烟测报告为 `passed`（15/15）。这些数字属于历史 #19，不是本次任务的完整 CI 结果，也不证明 GitHub Actions 全绿。
