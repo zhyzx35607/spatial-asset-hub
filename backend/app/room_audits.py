@@ -262,6 +262,13 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
 <tbody id="model-dependencies-rows"></tbody></table></div>
 <h3>缺件列表</h3><p id="model-dependencies-missing-summary"></p>
 <ul id="model-dependencies-missing-list"></ul>
+<div id="model-dependencies-repair-results" hidden>
+<p id="model-dependencies-repair-note">预期本地位置相对于模型关联文件根目录；请在该位置补齐文件后重新检查。</p>
+<div class="model-dependencies-table-wrapper"><table id="model-dependencies-repair-table" aria-describedby="model-dependencies-repair-note">
+<caption>缺件修复清单</caption>
+<thead><tr><th scope="col">模型</th><th scope="col">原始引用</th><th scope="col">预期本地位置</th></tr></thead>
+<tbody id="model-dependencies-repair-rows"></tbody></table></div>
+</div>
 <button id="model-dependencies-copy" type="button" class="secondary" disabled>复制中文缺件清单</button>
 <p id="model-dependencies-copy-status" role="status" aria-live="polite"></p>
 <label id="model-dependencies-copy-label" for="model-dependencies-copy-text" hidden>请手动复制中文缺件清单</label>
@@ -1233,6 +1240,8 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
     const dependenciesRows = document.getElementById("model-dependencies-rows");
     const missingSummary = document.getElementById("model-dependencies-missing-summary");
     const missingList = document.getElementById("model-dependencies-missing-list");
+    const repairResults = document.getElementById("model-dependencies-repair-results");
+    const repairRows = document.getElementById("model-dependencies-repair-rows");
     const copyButton = document.getElementById("model-dependencies-copy");
     const copyStatus = document.getElementById("model-dependencies-copy-status");
     const copyLabel = document.getElementById("model-dependencies-copy-label");
@@ -1254,6 +1263,8 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       dependenciesTable.hidden = false;
       dependenciesRows.replaceChildren();
       missingList.replaceChildren();
+      repairRows.replaceChildren();
+      repairResults.hidden = true;
       missingSummary.textContent = "";
       missingText = "";
       copyStatus.textContent = "";
@@ -1262,9 +1273,18 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       copyLabel.hidden = true;
       dependenciesStatus.textContent = "";
     }};
-    const renderMissingFiles = (paths, summary, text) => {{
+    const renderMissingFiles = (paths, summary, text, repairItems = []) => {{
       missingList.replaceChildren();
       for (const path of paths) addText(missingList, "li", path);
+      repairRows.replaceChildren();
+      for (const item of repairItems) {{
+        const row = document.createElement("tr");
+        addText(row, "td", item.model);
+        addText(row, "td", item.uri);
+        addText(row, "td", item.expected_path);
+        repairRows.appendChild(row);
+      }}
+      repairResults.hidden = repairItems.length === 0;
       missingSummary.textContent = summary;
       missingText = text;
       copyButton.disabled = false;
@@ -1284,15 +1304,21 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
         ? "缺失以下外部文件："
         : uncheckedCount ? "已检查的本地外部文件未发现缺失；未检查项不代表文件存在。"
         : "未发现缺失的外部文件。";
-      renderMissingFiles(body.missing_files, summary, body.missing_text);
+      renderMissingFiles(body.missing_files, summary,
+        typeof body.repair_text === "string" ? body.repair_text : body.missing_text,
+        Array.isArray(body.repair_items) ? body.repair_items : []);
       return uncheckedCount;
     }};
-    const renderPackageRejection = (message, missing, unpackaged) => {{
+    const renderPackageRejection = (message, missing, unpackaged, inspection = {{}}) => {{
       packageErrorSummary.textContent = `离线包未生成：${{message}}`;
       if (missing.length) {{
         dependenciesTable.hidden = true;
         missingList.replaceChildren();
-        renderMissingFiles(missing, "离线包缺失以下外部文件，未生成 ZIP：", ["缺失文件：", ...missing].join("\\n"));
+        renderMissingFiles(missing, "离线包缺失以下外部文件，未生成 ZIP：",
+          typeof inspection.repair_text === "string" ? inspection.repair_text
+            : typeof inspection.missing_text === "string" ? inspection.missing_text
+            : ["缺失文件：", ...missing].join("\\n"),
+          Array.isArray(inspection.repair_items) ? inspection.repair_items : []);
       }}
       for (const reference of unpackaged) {{
         addText(packageUnsupportedList, "li", `${{reference.path}}：${{reference.reason}}`);
@@ -1413,7 +1439,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
           const reasons = [];
           if (preflight.missing_files.length) reasons.push("存在缺失文件");
           if (unsupported.length) reasons.push("存在远程或不安全引用");
-          renderPackageRejection(`已检查关联文件，${{reasons.join("且")}}。`, preflight.missing_files, unsupported);
+          renderPackageRejection(`已检查关联文件，${{reasons.join("且")}}。`, preflight.missing_files, unsupported, preflight);
           return;
         }}
         packageStatus.textContent = "文件齐全，正在生成离线包…";

@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSET_ID = "EQ-A105-001"
 BUFFER_PATH = "geometry/triangle.bin"
 IMAGE_PATH = "textures/albedo.png"
+IMAGE_URI = "./textures/albedo%2Epng"
 
 
 def require(condition: bool, message: str) -> None:
@@ -136,7 +137,7 @@ def create_fixture(source: Path) -> dict[str, bytes]:
             {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
             {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"},
         ],
-        "images": [{"uri": IMAGE_PATH}],
+        "images": [{"uri": IMAGE_URI}],
         "textures": [{"source": 0}],
         "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "doubleSided": True}],
     }
@@ -217,7 +218,8 @@ def downloaded_hash(context, path: str) -> str:
 
 
 def check_state(page, context, model_id: int, source: Path, files: Path, expected_hashes: dict[str, str],
-                original_hash: str, missing: bool, name: str, output: Path) -> dict[str, object]:
+                original_hash: str, missing: bool, name: str, output: Path,
+                legacy: bool = False) -> dict[str, object]:
     from playwright.sync_api import expect
 
     before = directory_hashes(files)
@@ -240,6 +242,22 @@ def check_state(page, context, model_id: int, source: Path, files: Path, expecte
     require(isinstance(payload.get("missing_text"), str) and "缺" in payload["missing_text"], "缺少中文缺件清单。")
     if missing:
         require(payload["missing_text"].count(IMAGE_PATH) == 1, "中文缺件清单应且仅应包含缺失贴图一次。")
+    expected_repair_items = [{
+        "model": source.name,
+        "uri": IMAGE_URI,
+        "expected_path": f"{model_id}/{IMAGE_PATH}",
+    }] if missing and not legacy else []
+    if legacy:
+        require("repair_items" not in payload and "repair_text" not in payload, "旧接口兼容场景不应包含新增字段。")
+        copy_text = payload["missing_text"]
+    else:
+        require(payload.get("repair_items") == expected_repair_items, f"缺件修复项目不符：{payload}")
+        require(isinstance(payload.get("repair_text"), str) and bool(payload["repair_text"].strip()), "缺少中文缺件修复清单。")
+        copy_text = payload["repair_text"]
+        if missing:
+            for value in (source.name, IMAGE_URI, f"{model_id}/{IMAGE_PATH}"):
+                require(value in copy_text, f"中文缺件修复清单未包含 {value}。")
+    require(str(files.parent) not in json.dumps(payload, ensure_ascii=False), "接口泄露了服务端模型关联文件绝对路径。")
 
     expect(page.locator("#model-dependencies-results")).to_be_visible()
     expect(page.locator("#model-dependencies-status")).to_have_text(
@@ -253,10 +271,20 @@ def check_state(page, context, model_id: int, source: Path, files: Path, expecte
         "缺失以下外部文件：" if missing else "未发现缺失的外部文件。"
     )
     expect(page.locator("#model-dependencies-missing-list li")).to_have_text([IMAGE_PATH] if missing else [])
+    repair_results = page.locator("#model-dependencies-repair-results")
+    repair_rows = page.locator("#model-dependencies-repair-rows tr")
+    expect(repair_rows).to_have_count(len(expected_repair_items))
+    if expected_repair_items:
+        expect(repair_results).to_be_visible()
+        expect(page.locator("#model-dependencies-repair-table th")).to_have_text(["模型", "原始引用", "预期本地位置"])
+        expect(repair_rows.nth(0).locator("td")).to_have_text([source.name, IMAGE_URI, f"{model_id}/{IMAGE_PATH}"])
+        expect(page.locator("#model-dependencies-repair-note")).to_contain_text("相对于模型关联文件根目录")
+    else:
+        expect(repair_results).to_be_hidden()
     page.locator("#model-dependencies-copy").click()
     expect(page.locator("#model-dependencies-copy-status")).to_have_text("中文缺件清单已复制。")
     clipboard = page.evaluate("async () => await navigator.clipboard.readText()")
-    require(clipboard == payload["missing_text"], "剪贴板内容与接口中文缺件清单不一致。")
+    require(clipboard == copy_text, "剪贴板内容与接口优先提供的中文缺件修复清单不一致。")
     expect(page.locator("#model-dependencies-copy-text")).to_be_hidden()
     expect(page.locator('label[for="model-dependencies-copy-text"]')).to_be_hidden()
     screenshot = output / f"{name}.png"
@@ -347,6 +375,23 @@ def verify(output: Path, temp_parent: Path) -> dict[str, object]:
                         texture.rename(moved_texture)
                         missing_hashes = {path: digest for path, digest in all_hashes.items() if path != IMAGE_PATH}
                         states["missing"] = check_state(page, context, model_id, source, files, missing_hashes, original_hash, True, "02-missing", output)
+                        endpoint = f"**/api/asset-models/{model_id}/dependencies"
+
+                        def legacy_response(route) -> None:
+                            response = route.fetch()
+                            payload = response.json()
+                            payload.pop("repair_items", None)
+                            payload.pop("repair_text", None)
+                            route.fulfill(response=response, json=payload)
+
+                        page.route(endpoint, legacy_response)
+                        try:
+                            states["legacy_missing"] = check_state(
+                                page, context, model_id, source, files, missing_hashes, original_hash,
+                                True, "02-legacy-missing", output, legacy=True,
+                            )
+                        finally:
+                            page.unroute(endpoint, legacy_response)
                         moved_texture.rename(texture)
                         states["restored"] = check_state(page, context, model_id, source, files, all_hashes, original_hash, False, "03-restored", output)
                         require(states["complete"]["api_response"] == states["restored"]["api_response"], "补回贴图后未恢复原始检查结果。")
@@ -356,7 +401,9 @@ def verify(output: Path, temp_parent: Path) -> dict[str, object]:
                         report["checks"] = [
                             "真实浏览器上传含外部 buffer 和 PNG 贴图的有效 glTF 2.0 模型",
                             "配套文件齐全、移走贴图、补回贴图三态接口与中文 UI 完全一致",
-                            "三态复制按钮均将接口中文清单原样写入真实系统剪贴板",
+                            "三态缺件修复清单展示模型、原始引用与相对于关联文件根目录的预期位置",
+                            "三态复制按钮均将接口 repair_text 原样写入真实系统剪贴板",
+                            "旧接口缺少 repair_items、repair_text 时仍展示缺件路径并原样复制 missing_text",
                             "检查前后依赖目录、上传源与原文件下载 SHA-256 保持不变",
                             "console.error、pageerror、HTTP 5xx 和外部联网请求均为零",
                         ]

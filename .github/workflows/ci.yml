@@ -36,6 +36,12 @@ jobs:
         working-directory: .
         run: python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
 
+      - name: 验证目录外模型检查、缺件定位与补回恢复
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_gltf_path_first_use.py
+
       - name: Install asset label smoke dependencies
         working-directory: .
         run: pip install -r examples/asset_labels/requirements-smoke.txt
