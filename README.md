@@ -11,6 +11,20 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 一键运行需要 Docker Engine 和 Docker Compose。使用本地开发方式时，需要 Python 3.11+、Node.js 22 和 npm。
 - 后端依赖由 `backend/requirements.txt` 管理，前端依赖按 `frontend/package-lock.json` 锁定并使用 `npm ci` 安装。
 - 运行浏览器冒烟测试还需要 Python Playwright 和可启动的 Chromium。Docker 与持续集成使用 Python 3.12。
+- 只检查本机 `.gltf` 路径时，仅需 Python 3.11+ 标准库；不需要安装后端依赖、Node.js、浏览器或启动服务器。
+
+### 不启动网页：检查本地 glTF
+
+已有仓库副本和 Python 3.11+ 即可运行，无需 `pip install`。先在仓库根目录记录绝对路径，之后可从任意工作目录检查仓库外的模型。以下假定 Python 可通过 `python` 运行；若系统仅有 `python3`，将命令中的 `python` 改为 `python3`：
+
+```bash
+export SPATIAL_HUB_REPO="$(pwd -P)"
+MODEL="$SPATIAL_HUB_REPO/examples/asset_download/sample-triangle.gltf"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL" --json
+```
+
+上面的仓库样例使用内嵌缓冲区，无需配套文件；检查自己的资料时，将 `MODEL` 换为实际模型路径。相对路径按运行命令时的当前目录解释，所有路径变量都应保留双引号。检查与详情页共用既有检查实现，且只读、不改写模型或配套文件。缺件修复规则及仓库外模型的可复制示例见下方“本地模型路径检查（无需启动网页）”。若需使用网页上传、检查与下载离线包，再按以下步骤安装并启动应用。
 
 ### 本地启动
 
@@ -141,7 +155,61 @@ bash scripts/smoke_model_dimensions.sh
 
 ### glTF 关联文件检查与离线包
 
-打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制缺失文件的相对路径，便于交接补齐。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
+#### 本地模型路径检查（无需启动网页）
+
+本地命令将 `.gltf` 所在目录作为配套文件根目录，支持中文、空格和 URI 百分号转义。例如模型中的 `textures/%E5%BA%95%E8%89%B2%20%E5%9B%BE.png` 对应模型旁的 `textures/底色 图.png`，磁盘文件名不是带 `%20` 的字符串；命令行传入的模型路径本身使用正常文件路径，不要改成 URI。
+
+默认输出中文检查结果和补件说明；`--json` 输出结构化结果，其中 `repair_items` 的每项包含 `model`、原始 `uri`、`expected_path`，`repair_text` 是可复制的中文补件清单。本地命令中的 `expected_path` 是应放置文件的本机绝对路径：从原始交付资料找回对应文件，保持目录结构放到该位置后，再运行同一命令复查。检查不会自动下载、复制或生成缺件，也不会修改模型 URI。被阻止的引用应由资料提供者修正，不能靠把文件放到模型目录外来绕过检查。
+
+退出码：`0` 表示本地引用齐全（允许内嵌资源）；`1` 表示存在本地缺件或被阻止的引用；`2` 表示输入错误，例如模型不存在、不是 `.gltf`、无法读取或 JSON 无效。`data:` 及图片 `bufferView` 属于内嵌资源，无需另建图片文件；其所属缓冲区若仍是外部文件，仍需补齐。远程引用仅标为未检查，绝不联网；退出码 `0` 不保证远程资源可用，也不代表模型内容、贴图渲染或离线打包已经通过验证。
+
+以下完整示例从仓库根目录复制执行即可，仅使用标准库。它在系统临时目录生成合法三角形模型、外置缓冲区及 PNG 贴图，使用中文和空格路径、转义 URI，并切换到另一个临时工作目录检查绝对路径和相对路径。`mv` 仅用于人工模拟缺件及恢复，检查命令本身始终只读：
+
+```bash
+export SPATIAL_HUB_REPO="$(pwd -P)"
+export GLTF_DEMO="$(mktemp -d "${TMPDIR:-/tmp}/spatial-gltf-demo.XXXXXX")"
+GLTF_WORK="$(mktemp -d "${TMPDIR:-/tmp}/spatial-gltf-cwd.XXXXXX")"
+(
+set -eu
+python - <<'PY'
+import base64
+import json
+import os
+from pathlib import Path
+from urllib.parse import quote
+
+root = Path(os.environ["GLTF_DEMO"]) / "模型 目录"
+(root / "贴图 目录").mkdir(parents=True)
+sample = Path(os.environ["SPATIAL_HUB_REPO"]) / "examples/asset_download/sample-triangle.gltf"
+document = json.loads(sample.read_text(encoding="utf-8"))
+buffer = document["buffers"][0]
+(root / "缓冲 数据.bin").write_bytes(base64.b64decode(buffer["uri"].split(",", 1)[1]))
+buffer["uri"] = quote("缓冲 数据.bin")
+image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwbToBAAJvAYA+lmcTAAAAAElFTkSuQmCC"
+(root / "贴图 目录/底色 图.png").write_bytes(base64.b64decode(image))
+document["images"] = [{"uri": quote("贴图 目录/底色 图.png")}]
+(root / "场景 模型.gltf").write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
+PY
+MODEL="$GLTF_DEMO/模型 目录/场景 模型.gltf"
+cd "$GLTF_WORK"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL"
+REL_MODEL="$(python -c 'import os, sys; print(os.path.relpath(sys.argv[1]))' "$MODEL")"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$REL_MODEL" --json
+mv "$GLTF_DEMO/模型 目录/贴图 目录/底色 图.png" "$GLTF_DEMO/底色 图.png"
+missing_exit=0
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL" || missing_exit=$?
+test "$missing_exit" -eq 1
+printf '缺件检查退出码：1（符合预期）。\n'
+mv "$GLTF_DEMO/底色 图.png" "$GLTF_DEMO/模型 目录/贴图 目录/底色 图.png"
+python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "$MODEL"
+)
+```
+
+首次与恢复后应返回 `0`；移走贴图后应返回 `1`，补件清单应指向临时示例中的 `模型 目录/贴图 目录/底色 图.png`。临时示例保留供核对；完成后可在仓库目录执行 `rm -rf -- "$GLTF_DEMO" "$GLTF_WORK"` 清理。标准库专项冒烟可从任意目录运行 `TMPDIR="${TMPDIR:-/tmp}" python "$SPATIAL_HUB_REPO/scripts/smoke_gltf_path_first_use.py"`，其中 `TMPDIR` 必须为仓库外已存在的临时目录，无需安装网页或浏览器依赖。
+
+#### 在详情页检查已上传模型
+
+打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制模型、原始 URI 和预期目标位置，便于交接补齐。网页/API 的目标位置相对于配置的配套根目录，不暴露服务器绝对路径，与上面本地命令输出本机绝对路径的用途不同。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
 
 检查读取既有上传数据库中保存的模型原文，仅解析 `.gltf` JSON 的 `buffers` 和 `images` 引用，不扩展 `.glb` 检查、格式转换或三维贴图渲染。它只检查本地配套文件是否存在，不验证缓冲区长度、图片内容、材质或模型能否正确渲染，也不会修复或改写模型、移动配套文件。
 
