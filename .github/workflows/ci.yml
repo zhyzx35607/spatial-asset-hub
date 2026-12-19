@@ -32,6 +32,22 @@ jobs:
       - name: Run pytest suite
         run: pytest -v
 
+      - name: 验证 wheel 安装后的正式 glTF 检查入口
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_installed_model_check.py
+
+      - name: 上传 wheel 安装与模型检查证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-gltf-check-evidence
+          path: |
+            ${{ runner.temp }}/spatial-installed-model-check-*/*.log
+            ${{ runner.temp }}/spatial-installed-model-check-*/report.json
+          retention-days: 7
+
       - name: Run asset label tests
         working-directory: .
         run: python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q

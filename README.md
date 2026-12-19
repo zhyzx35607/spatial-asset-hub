@@ -26,6 +26,28 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 
 上面的仓库样例使用内嵌缓冲区，无需配套文件；检查自己的资料时，将 `MODEL` 换为实际模型路径。相对路径按运行命令时的当前目录解释，所有路径变量都应保留双引号。检查与详情页共用既有检查实现，且只读、不改写模型或配套文件。缺件修复规则及仓库外模型的可复制示例见下方“本地模型路径检查（无需启动网页）”。若需使用网页上传、检查与下载离线包，再按以下步骤安装并启动应用。
 
+### 安装检查命令：无需克隆仓库
+
+若不希望保留源码仓库，可由发布方提供 `spatial_asset_hub_backend` wheel 安装包（`.whl`），然后在本机 Python 3.11+ 虚拟环境中安装。当前仓库没有配置公共 PyPI 发布；拿到仓库副本的开发者可先在仓库根目录构建 wheel，再将生成的文件交给使用者：
+
+```bash
+WHEEL_DIR="${TMPDIR:-/tmp}/spatial-asset-hub-wheel"
+mkdir -p "$WHEEL_DIR"
+python -m pip wheel --no-deps --wheel-dir "$WHEEL_DIR" ./backend
+```
+
+使用者只需拿到 wheel 文件，不需要克隆仓库或安装前端、启动服务。以下示例将 `WHEEL` 替换为收到的 wheel 文件路径；首次安装会按发行包声明安装后端运行依赖：
+
+```bash
+WHEEL="/path/to/spatial_asset_hub_backend-1.0.0-py3-none-any.whl"
+python3 -m venv "$HOME/.venvs/spatial-gltf-check"
+source "$HOME/.venvs/spatial-gltf-check/bin/activate"
+python -m pip install "$WHEEL"
+spatial-gltf-check "/path/to/模型 目录/场景.gltf"
+```
+
+命令会按模型所在目录检查外置缓冲文件与贴图，列出缺失相对路径和可复制的预期放置路径；退出码 `0` 表示本地依赖齐全，`1` 表示有缺件或受阻引用，`2` 表示模型输入无效。找回缺件后，按提示恢复原相对目录结构，再对同一个模型重跑 `spatial-gltf-check "/path/to/模型 目录/场景.gltf"` 复查。详细输出和 JSON 格式见下方“本地模型路径检查（无需启动网页）”。
+
 ### 本地启动
 
 在第一个终端从仓库根目录准备虚拟环境并启动后端：

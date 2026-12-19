@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "spatial-asset-hub-backend"
 version = "1.0.0"
-description = "Full-lifecycle campus & workplace spatial asset management engine with pure-Python DXF parser, quota accounting, and optimistic-locked approval workflows."
+description = "Spatial asset management backend and local glTF dependency checker."
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
@@ -20,6 +20,9 @@ dependencies = [
   "reportlab>=4.2.0",
 ]
 
+[project.scripts]
+spatial-gltf-check = "spatial_asset_hub.asset_models.gltf_dependencies:main"
+
 [project.optional-dependencies]
 dev = [
   "pytest>=8.0.0",
@@ -33,3 +36,11 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra -q"
+
+[tool.setuptools]
+package-dir = {"" = ".", "spatial_asset_hub" = "../spatial_asset_hub"}
+
+[tool.setuptools.packages.find]
+where = [".", ".."]
+include = ["app*", "spatial_asset_hub*"]
+exclude = ["tests*", "benchmarks*", "sample_data*"]
