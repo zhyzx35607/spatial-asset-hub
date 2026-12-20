@@ -4,6 +4,7 @@ import hashlib
 import json
 import socket
 from io import BytesIO
+from urllib.parse import quote
 from zipfile import ZipFile
 
 import pytest
@@ -685,3 +686,277 @@ def test_invalid_gltf_returns_safe_422_without_modifying_upload(
     assert "Traceback" not in response.text
     assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
     assert client.get(f"/api/asset-models/{model_id}/download").content == source
+
+
+@pytest.mark.parametrize("configured_root", [False, True], ids=["default", "env"])
+def test_gltf_preview_serves_original_scene_and_only_declared_local_resources(
+    client, tmp_path, monkeypatch, configured_root
+):
+    files_root = tmp_path / ("external-model-files" if configured_root else "model-files")
+    if configured_root:
+        monkeypatch.setenv("SPATIAL_HUB_MODEL_FILES_ROOT", str(files_root))
+    else:
+        monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    filename = "装配模型.GLTF"
+    model_id, source = _upload_model(
+        client,
+        {
+            "asset": {"version": "2.0"},
+            "buffers": [
+                {"uri": "./geometry/mesh%20data.bin", "byteLength": 4},
+                {"uri": "data:application/octet-stream;base64,bWVzaA==", "byteLength": 4},
+            ],
+            "images": [{"uri": "textures/%E8%B4%B4%E5%9B%BE%20one.png"}],
+        },
+        filename,
+    )
+    model_directory = files_root / str(model_id)
+    (model_directory / "geometry").mkdir(parents=True)
+    (model_directory / "textures").mkdir()
+    (model_directory / "geometry" / "mesh data.bin").write_bytes(b"mesh")
+    (model_directory / "textures" / "贴图 one.png").write_bytes(b"texture")
+    (model_directory / "private.bin").write_text(PRIVATE_CONTENT, encoding="utf-8")
+    base = f"/api/asset-models/{model_id}/gltf"
+
+    for path, expected, media_type in [
+        (filename, source, "model/gltf+json"),
+        ("geometry/mesh data.bin", b"mesh", "application/octet-stream"),
+        ("textures/贴图 one.png", b"texture", "image/png"),
+    ]:
+        response = client.get(f"{base}/{quote(path, safe='/')}")
+        assert response.status_code == 200, response.text
+        assert response.content == expected
+        assert response.headers["content-type"] == media_type
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+    undeclared = client.get(f"{base}/private.bin")
+    assert undeclared.status_code == 404
+    assert PRIVATE_CONTENT not in undeclared.text
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_gltf_preview_embedded_resources_need_no_dependency_directory(client):
+    model_id, source = _upload_model(
+        client,
+        {
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "data:application/octet-stream;base64,bWVzaA=="}],
+            "images": [{"bufferView": 0, "mimeType": "image/png"}],
+        },
+    )
+
+    response = client.get(f"/api/asset-models/{model_id}/gltf/assembly.gltf")
+
+    assert response.status_code == 200, response.text
+    assert response.content == source
+
+
+def test_gltf_preview_blocks_scene_until_missing_dependency_is_repaired(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin"}]}
+    )
+    base = f"/api/asset-models/{model_id}/gltf"
+
+    response = client.get(f"{base}/assembly.gltf")
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["missing_files"] == ["mesh.bin"]
+    assert client.get(f"{base}/mesh.bin").status_code == 404
+
+    dependency = tmp_path / "model-files" / str(model_id) / "mesh.bin"
+    dependency.parent.mkdir(parents=True)
+    dependency.write_bytes(b"mesh")
+    assert client.get(f"{base}/assembly.gltf").content == source
+    assert client.get(f"{base}/mesh.bin").content == b"mesh"
+
+    dependency.unlink()
+    assert client.get(f"{base}/assembly.gltf").status_code == 409
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://example.invalid/mesh.bin",
+        "//example.invalid/mesh.bin",
+        "../private.bin",
+        "%2e%2e/private.bin",
+        "file:///server/private.bin",
+    ],
+    ids=["https", "scheme-relative", "traversal", "encoded-traversal", "file-uri"],
+)
+def test_gltf_preview_blocks_remote_and_unsafe_references_without_network(
+    client, tmp_path, monkeypatch, uri
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": uri}]}
+    )
+    files_root = tmp_path / "model-files"
+    files_root.mkdir()
+    (files_root / "private.bin").write_text(PRIVATE_CONTENT, encoding="utf-8")
+
+    def reject_network(*arguments, **keywords):
+        pytest.fail("glTF preview must not resolve or contact remote hosts")
+
+    monkeypatch.setattr(socket, "getaddrinfo", reject_network)
+    monkeypatch.setattr(socket.socket, "connect", reject_network)
+    base = f"/api/asset-models/{model_id}/gltf"
+    scene = client.get(f"{base}/assembly.gltf")
+    resource = client.get(f"{base}/{quote(uri, safe='')}")
+
+    assert scene.status_code == 409, scene.text
+    assert resource.status_code == 404, resource.text
+    for response in (scene, resource):
+        assert str(tmp_path) not in response.text
+        assert PRIVATE_CONTENT not in response.text
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_gltf_preview_rejects_oversized_scene_dependency_and_direct_resource(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    monkeypatch.setattr(asset_model_api, "MAX_GLTF_PREVIEW_RESOURCE_BYTES", 4)
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin"}]}
+    )
+    dependency = tmp_path / "model-files" / str(model_id) / "mesh.bin"
+    dependency.parent.mkdir(parents=True)
+    dependency.write_bytes(b"mesh!")
+    base = f"/api/asset-models/{model_id}/gltf"
+
+    assert client.get(f"{base}/assembly.gltf").status_code == 409
+    assert client.get(f"{base}/mesh.bin").status_code == 409
+
+    dependency.write_bytes(b"mesh")
+    assert client.get(f"{base}/assembly.gltf").content == source
+    assert client.get(f"{base}/mesh.bin").content == b"mesh"
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_gltf_preview_total_size_counts_unique_dependencies_and_rejects_excess(
+    client, tmp_path, monkeypatch
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    monkeypatch.setattr(asset_model_api, "MAX_GLTF_PREVIEW_RESOURCE_BYTES", 8)
+    monkeypatch.setattr(asset_model_api, "MAX_GLTF_PREVIEW_TOTAL_BYTES", 8)
+    model_id, source = _upload_model(
+        client,
+        {
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "mesh.bin"}, {"uri": "./mesh.bin"}],
+            "images": [{"uri": "pixel.png"}],
+        },
+    )
+    model_directory = tmp_path / "model-files" / str(model_id)
+    model_directory.mkdir(parents=True)
+    (model_directory / "mesh.bin").write_bytes(b"mesh")
+    texture = model_directory / "pixel.png"
+    texture.write_bytes(b"rgba")
+    base = f"/api/asset-models/{model_id}/gltf"
+    assert client.get(f"{base}/assembly.gltf").content == source
+
+    texture.write_bytes(b"rgba!")
+    assert client.get(f"{base}/assembly.gltf").status_code == 409
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+@pytest.mark.parametrize("symlink_kind", ["file", "directory", "model-directory"])
+def test_gltf_preview_rejects_symlink_dependencies_outside_model_directory(
+    client, tmp_path, monkeypatch, symlink_kind
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    outside_directory = tmp_path / "server-private"
+    outside_directory.mkdir()
+    outside_file = outside_directory / "private.bin"
+    outside_file.write_text(PRIVATE_CONTENT, encoding="utf-8")
+    relative_path = {
+        "file": "linked.bin",
+        "directory": "linked/private.bin",
+        "model-directory": "private.bin",
+    }[symlink_kind]
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": relative_path}]}
+    )
+    model_directory = tmp_path / "model-files" / str(model_id)
+    model_directory.parent.mkdir()
+    if symlink_kind == "model-directory":
+        model_directory.symlink_to(outside_directory, target_is_directory=True)
+    else:
+        model_directory.mkdir()
+        if symlink_kind == "file":
+            (model_directory / "linked.bin").symlink_to(outside_file)
+        else:
+            (model_directory / "linked").symlink_to(outside_directory, target_is_directory=True)
+    base = f"/api/asset-models/{model_id}/gltf"
+
+    for path, expected_status in [("assembly.gltf", 409), (relative_path, 404)]:
+        response = client.get(f"{base}/{path}")
+        assert response.status_code == expected_status, response.text
+        assert str(tmp_path) not in response.text
+        assert PRIVATE_CONTENT not in response.text
+    assert outside_file.read_text(encoding="utf-8") == PRIVATE_CONTENT
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+@pytest.mark.parametrize("path", ["assembly.gltf", "mesh.bin"], ids=["scene", "resource"])
+def test_gltf_preview_rechecks_symlink_swaps_after_dependency_inspection(
+    client, tmp_path, monkeypatch, path
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    model_id, source = _upload_model(
+        client, {"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin"}]}
+    )
+    dependency = tmp_path / "model-files" / str(model_id) / "mesh.bin"
+    dependency.parent.mkdir(parents=True)
+    dependency.write_bytes(b"mesh")
+    outside = tmp_path / "private.bin"
+    outside.write_text(PRIVATE_CONTENT, encoding="utf-8")
+    original_inspector = asset_model_api.inspect_gltf_dependencies
+
+    def inspect_then_replace(*arguments):
+        result = original_inspector(*arguments)
+        assert result["dependencies"][0]["status"] == "present"
+        dependency.unlink()
+        dependency.symlink_to(outside)
+        return result
+
+    monkeypatch.setattr(asset_model_api, "inspect_gltf_dependencies", inspect_then_replace)
+    response = client.get(f"/api/asset-models/{model_id}/gltf/{path}")
+
+    assert response.status_code == 409, response.text
+    assert str(tmp_path) not in response.text
+    assert PRIVATE_CONTENT not in response.text
+    assert _model_hash(client, model_id) == hashlib.sha256(source).hexdigest()
+
+
+def test_gltf_preview_requires_login_and_allows_reader_roles(
+    tmp_path, authenticated_client_factory, monkeypatch
+):
+    monkeypatch.delenv("SPATIAL_HUB_MODEL_FILES_ROOT", raising=False)
+    app = create_app(tmp_path / "gltf-preview-access.db")
+    with authenticated_client_factory(app) as admin:
+        model_id, source = _upload_model(
+            admin, {"asset": {"version": "2.0"}, "buffers": [{"uri": "mesh.bin"}]}
+        )
+        dependency = tmp_path / "model-files" / str(model_id) / "mesh.bin"
+        dependency.parent.mkdir(parents=True)
+        dependency.write_bytes(b"mesh")
+
+    base = f"/api/asset-models/{model_id}/gltf"
+    with TestClient(app) as anonymous:
+        assert anonymous.get(f"{base}/assembly.gltf").status_code == 401
+        assert anonymous.get(f"{base}/mesh.bin").status_code == 401
+        assert anonymous.get("/api/asset-models/999999999/gltf/assembly.gltf").status_code == 401
+
+    for role in ("requester", "auditor"):
+        with authenticated_client_factory(
+            app, f"{role}.test", f"synthetic-{role}-pass"
+        ) as reader:
+            assert reader.get(f"{base}/assembly.gltf").content == source
+            assert reader.get(f"{base}/mesh.bin").content == b"mesh"
+            assert reader.get("/api/asset-models/999999999/gltf/assembly.gltf").status_code == 404

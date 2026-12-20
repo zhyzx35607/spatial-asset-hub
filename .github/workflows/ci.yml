@@ -167,6 +167,11 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_gltf_dependency_check.py
+      - name: Verify glTF preview blocking and recovery in Chromium
+        env:
+          TMPDIR: ${{ runner.temp }}
+          SPATIAL_HUB_STATIC_DIR: ${{ github.workspace }}/frontend/dist
+        run: python scripts/smoke_spatial_asset_ci_recovery.py
       - name: Verify glTF offline package downloads and missing-file rejection
         env:
           TMPDIR: ${{ runner.temp }}

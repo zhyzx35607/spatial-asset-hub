@@ -229,6 +229,16 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
             else:
                 content = image
             description = f'{model["triangle_count"]:,} 个三角面'
+        elif model.get("gltf_preview_url"):
+            preview_url = html.escape(model["gltf_preview_url"], quote=True)
+            content = (
+                f'<iframe id="gltf-model-preview" src="{preview_url}" '
+                f'title="{filename} 的 glTF 模型、材质与贴图预览" '
+                'width="720" height="560" style="max-width:100%;border:0"></iframe>'
+                f'<p><a href="{preview_url}" target="_blank" rel="noopener">'
+                '单独打开 glTF 预览</a></p>'
+            )
+            description = "检查关联文件后加载模型、材质与贴图"
         else:
             description = "暂不支持预览"
         content += (
@@ -276,7 +286,7 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
 </div></div>'''
     if can_manage:
         content += f"""<form id="asset-model-form">
-<p id="model-help">OBJ、STL 可预览并查看尺寸，其他格式仅保存原文件。尺寸包含已写入顶点的变换，文件未声明物理单位时使用模型单位。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
+<p id="model-help">OBJ、STL 可预览并查看尺寸；glTF 可检查关联文件并预览模型、材质与贴图，需先补齐本地关联文件；其他格式仅保存原文件。尺寸包含已写入顶点的变换，文件未声明物理单位时使用模型单位。单个文件不超过 10 MiB，文件名和缩略图随清单公开。</p>
 <div class="actions"><input type="file" name="file" aria-label="选择模型文件" aria-describedby="model-help" required>
 <button type="submit">{'替换模型' if model else '导入模型'}</button></div>
 <p role="status"></p></form>"""

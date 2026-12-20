@@ -66,11 +66,15 @@ def model_metadata(
     base = f"/api/asset-models/{model_id}"
     dimensions = spatial_data.get("dimensions") if spatial_data else None
     return {
+        "model_id": model_id,
         "filename": filename,
         "format": model_format(filename),
         "triangle_count": triangle_count,
         "thumbnail_url": f"{base}/thumbnail" if triangle_count else None,
         "preview_url": f"{base}/preview" if triangle_count else None,
+        "gltf_preview_url": f"/gltf-preview.html?model={model_id}"
+        if model_format(filename).casefold() == "gltf"
+        else None,
         "download_url": f"{base}/download",
         "dimensions": dimensions,
         "unit_label": UNIT_LABEL if dimensions is not None else None,
