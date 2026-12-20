@@ -62,7 +62,7 @@ npm run dev -- --host 0.0.0.0
 python -m zipfile -e "模型离线包.zip" ./offline-model
 ```
 
-然后在支持 glTF 的本地工具中打开 `offline-model/scene.gltf`。若模型包含 `buffers/` 或 `textures/` 等目录，请与主文件一起保留。详情页下载、依赖目录配置和缺件处理见下方“glTF 关联文件检查与离线包”。
+然后在支持 glTF 的本地工具中打开 `offline-model/sample-triangle.gltf`。若模型包含 `buffers/` 或 `textures/` 等目录，请与主文件一起保留。详情页下载、依赖目录配置和缺件处理见下方“glTF 关联文件检查与离线包”。
 
 ### 最小冒烟命令
 
@@ -144,7 +144,17 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_scene_asset_bundle.py
 
 ## 资产模型快速预览
 
-`admin` 或 `manager` 可导入或替换模型，单个文件上限为 10 MiB。**OBJ 和 STL（ASCII 或二进制）支持预览**，系统按几何形状生成静态等距预览图，不显示材质或纹理；PLY 等其他格式会保留原文件，但不生成预览，并显示文件名、类型和“暂不支持预览”提示。缩略图和文件名随设备列表公开显示，查看详情大图或下载原文件需登录。
+`admin` 或 `manager` 可导入或替换模型，单个文件上限为 10 MiB。当前网页模型预览能力如下：
+
+| 模型格式 | 网页静态几何预览 | 说明 |
+| --- | --- | --- |
+| OBJ | 支持 | 生成静态等距预览图，不显示材质或纹理。 |
+| STL | 支持 ASCII 和二进制格式 | 生成静态等距预览图，不显示材质或纹理。 |
+| PLY | 暂不支持 | 保留原文件，并显示文件名、类型和“暂不支持预览”提示。 |
+| glTF | 暂不支持 | `.gltf` 可在详情页检查关联缓冲区和图片引用，并在依赖齐备时下载离线包；网页不渲染 glTF 材质或贴图。`.glb` 不参与关联文件检查或离线打包。 |
+| 其他格式 | 暂不支持 | 保留原文件，并显示文件名、类型和“暂不支持预览”提示。 |
+
+缩略图和文件名随设备列表公开显示，查看详情大图或下载原文件需登录。
 
 支持预览的模型会显示沿 X、Y、Z 模型坐标轴对齐的包围盒尺寸，并可切换包围盒显示；单位未知时标为“模型单位（文件未声明物理单位）”。比例参考以最长轴为 1，仅表示三轴的相对长度，不表示米或毫米。已烘焙到顶点坐标中的变换会计入尺寸；当前解析链不支持场景节点变换。
 
@@ -221,16 +231,15 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_spatial_asset_ci_recovery.py
 ```
 
-脚本仅使用标准库，在仓库外的临时目录建立 `scene.gltf` 和 `textures/albedo.png` 路径夹具，从另一个工作目录调用正式检查器，随后移走并移回贴图文件；退出时自动清理夹具。预期输出为：
+脚本仅使用标准库，在仓库外的临时目录建立 `scene.gltf`、外置几何 buffer 和 `textures/albedo.png` 路径夹具，从另一个工作目录调用正式检查器，随后移走并移回贴图文件；退出时自动清理夹具。三阶段结果如下：
 
-```text
-资源齐全：检查器退出码 0，贴图状态为 present。
-移走贴图：检查器退出码 1，中文提示明确列出缺失路径。
-移回贴图：检查器退出码 0，状态恢复为 present。
-空间资产 CI 恢复 smoke 通过。
-```
+| 阶段 | buffer 状态 | 贴图状态 | 检查器退出码 | 结果 |
+| --- | --- | --- | --- | --- |
+| 完整 | `present` | `present` | `0` | 本地引用齐全，模型及材质贴图关联保持不变。 |
+| 移走贴图 | `present` | `missing` | `1` | 缺件清单列出贴图 URI 和应放置的路径，模型及 buffer 保持不变。 |
+| 移回贴图 | `present` | `present` | `0` | 检查状态恢复为完整，且贴图字节与移走前一致。 |
 
-检查器退出码依次为 `0 → 1 → 0`，中间的 `1` 是预期缺件结果，整个冒烟脚本成功时返回 `0`。这只验证路径存在性和恢复状态，不验证图片内容或三维渲染，也不证明远端 CI 已恢复。
+中间的退出码 `1` 是预期缺件结果，整个冒烟脚本成功时返回 `0`。该脚本验证路径状态、修复清单及恢复字节，不验证三维渲染，也不证明远端 CI 已恢复。
 
 #### 在详情页检查已上传模型
 
@@ -358,6 +367,8 @@ python scripts/smoke_linked_comparison_recovery.py --output-dir "$TMPDIR/linked-
 
 2026 年 12 月 14 日核对了两次失败运行及其提交 SHA：[#114 `b5c8681`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49347251155) 的浏览器烟测错误地拿详情页预览与联系表 PNG 比较；它们不是同一数据源。修复后测试从上传响应的 `thumbnail_url` 读取预期缩略图，并保留联系表内嵌 PNG 字节相等、原文件下载字节相等和联系表离线打开断言。随后 [#115 `42fe790`](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49358668684) 的浏览器步骤尚未进入测试，就因 `playwright install --with-deps chromium` 在 apt 系统包下载阶段耗尽 6 分钟 job 限时而取消；现改为只安装 Chromium 浏览器，不在该 job 更新系统包。没有删除 CI job、测试、失败阻断或 Pages 对四个检查的依赖。完整日志链接、各 job 结果和 SHA 见[验证记录](docs/linked-model-comparison-validation.md)。
 
+CI #145（2026-12-17，运行 [49969415855](https://github.com/zhyzx35607/spatial-asset-hub/actions/runs/49969415855)）确认失败的 job 为 `Linked Model Comparison Browser Smoke`，首个失败步骤为 `Verify asset catalog filtering and linked scene selection`，该步骤执行 `python scripts/smoke_asset_filter.py`。目前没有该次运行的完整 traceback，无法据此确认根因。glTF 冒烟通过不能替代资产筛选步骤或本次提交对应的远端 CI 核验。
+
 从仓库根目录按 `.github/workflows/ci.yml` 复现全部 CI 命令（需 Python、Node/npm 和 Playwright 支持的 Chromium 环境）：
 
 ```bash
@@ -366,6 +377,7 @@ pip install -r backend/requirements.txt
 python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
 pip install -r examples/asset_labels/requirements-smoke.txt
 python scripts/smoke-asset-labels.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_path_first_use.py
 (cd backend && ruff check --select E9,F63,F7,F82 app tests benchmarks)
 (cd backend && python -m benchmarks.dxf_suite --output ../docs/dxf-benchmark-ci.json)
 (cd frontend && npm ci)
@@ -386,6 +398,16 @@ TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_preview_catalog.py
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_type_inventory.py
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_asset_duplicate_review.py
 TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_dependency_check.py
+TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_offline_package.py
+```
+
+只复现 CI #145 已确认失败的筛选步骤时，依赖和 Chromium 准备好后，在仓库根目录构建 API 版前端并运行：
+
+```bash
+(cd frontend && env -u GITHUB_ACTIONS npm run build)
+ASSET_FILTER_TMPDIR="$(mktemp -d /tmp/spatial-hub-asset-filter.XXXXXX)"
+TMPDIR="$ASSET_FILTER_TMPDIR" python scripts/smoke_asset_filter.py
+rm -rf -- "$ASSET_FILTER_TMPDIR"
 ```
 
 历史 PR #19 的本地完整工作流记录为：后端 192 项通过，资产标签测试 9 项通过且 PDF/二维码烟测成功，前端 106 项通过并构建成功，BVH 6 项通过且合成查询验证为 `ok`；当时的联动浏览器烟测报告为 `passed`（15/15）。这些数字属于历史 #19，不是本次任务的完整 CI 结果，也不证明 GitHub Actions 全绿。
@@ -601,29 +623,7 @@ python -m pip install -r backend/requirements.txt
 
 ## 本地开发
 
-需要 Python 3.11+（Docker 与持续集成使用 3.12）、Node.js 22 和 npm。以下命令均从仓库根目录开始；后端依赖由 `backend/requirements.txt` 安装，前端依赖按 `frontend/package-lock.json` 锁定版本安装。
-
-在第一个终端启动后端：
-
-```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-mkdir -p "$TMPDIR/venv/spatial-asset-hub"
-python3 -m venv "$TMPDIR/venv/spatial-asset-hub"
-source "$TMPDIR/venv/spatial-asset-hub/bin/activate"
-python -m pip install -r backend/requirements.txt
-export SPATIAL_HUB_SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-admin-pass-local-only","role":"admin"},"demo-user1":{"password":"demo-user1-pass-local-only","role":"requester"}}'
-export SPATIAL_HUB_COOKIE_SECURE=false
-uvicorn app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
-```
-
-在第二个终端回到仓库根目录后启动前端：
-
-```bash
-cd frontend
-npm ci
-npm run dev -- --host 0.0.0.0
-```
+需要 Python 3.11+（Docker 与持续集成使用 3.12）、Node.js 22 和 npm。后端依赖由 `backend/requirements.txt` 管理，前端依赖按 `frontend/package-lock.json` 锁定。启动前后端请按[本地启动](#本地启动)操作。
 
 前端开发地址为 <http://localhost:5173>；登录可访问 <http://localhost:5173/auth/login?next=/>，认证请求由 Vite 转发至后端。后端接口文档为 <http://localhost:8000/docs>。如需手机访问，把前端命令中的监听地址保留为 `0.0.0.0`，并在同一局域网中使用开发机的实际地址。
 
@@ -688,8 +688,6 @@ python scripts/smoke-asset-labels.py
 ```
 
 上述命令与 GitHub Actions 的后端、前端和 BVH 检查保持一致。仓库变量 `ENABLE_GITHUB_PAGES` 设为 `true` 时，推送到 `main` 后会继续部署 Pages 离线演示；未配置 Pages 的仓库默认跳过部署，不影响 CI 检查结果。借还功能的接口和浏览器冒烟脚本位于 `backend/tests/`、`frontend/tests/` 和 `scripts/`；测试使用临时 SQLite，不会覆盖开发数据。
-
-浏览器 job `Linked Model Comparison Browser Smoke` 已确认的历史首败步骤（CI #145，2026-12-17）是 `Verify asset catalog filtering and linked scene selection`，执行 `python scripts/smoke_asset_filter.py`。本地复现应先按工作流安装依赖，并用 `(cd frontend && env -u GITHUB_ACTIONS npm run build)` 构建 API 版前端，再设置仓库外的 `TMPDIR` 运行该脚本。尚未取得该次失败的完整 traceback，不能仅凭步骤名推断根因；后续 glTF 冒烟通过也不能替代该步骤及本次提交的远端 CI 核验。
 
 ## 数据与目录
 

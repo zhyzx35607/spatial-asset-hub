@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import math
+import base64
+import json
+import re
 import struct
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePath
+from typing import Callable
+from urllib.parse import unquote_to_bytes, urlsplit
 
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -24,6 +29,10 @@ class ModelPreview:
     preview_png: bytes
     dimensions: tuple[float, float, float]
     box_corners: tuple[tuple[float, float], ...]
+    material_count: int | None = None
+    texture_count: int | None = None
+    textured_material_count: int | None = None
+    missing_texture_count: int | None = None
 
 
 class _PreviewError(ValueError):
@@ -144,7 +153,7 @@ def _parse_model(filename: str, data: bytes) -> tuple[list[tuple[float, float, f
     if suffix == ".stl":
         parsed = _parse_binary_stl(data)
         return parsed if parsed is not None else _parse_ascii_stl(data)
-    _fail("仅支持 OBJ 和 STL 模型。")
+    _fail("仅支持 glTF、OBJ 和 STL 模型。")
 
 
 def _cross(

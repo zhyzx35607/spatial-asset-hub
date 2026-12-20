@@ -196,6 +196,20 @@ def run_smoke() -> None:
         image.rename(parked_image)
         missing = inspect(model, working_directory, temporary_root, 1)
         require_state(missing, "missing", missing=True)
+        repair_items = missing.get("repair_items")
+        expected_repair_items = [
+            {"model": str(model), "uri": IMAGE_PATH, "expected_path": str(image)}
+        ]
+        require(
+            repair_items == expected_repair_items,
+            f"修复清单应为 {expected_repair_items!r}，实际为 {repair_items!r}。",
+        )
+        repair_text = missing.get("repair_text")
+        expected_repair_lines = {f"模型：{model}", f"引用 URI：{IMAGE_PATH}", f"预期路径：{image}"}
+        require(
+            isinstance(repair_text, str) and expected_repair_lines.issubset(repair_text.splitlines()),
+            f"中文修复说明未准确列出模型、引用 URI 和预期路径：{repair_text!r}",
+        )
         require_model_links(model, model_bytes, buffer, buffer_bytes)
         print(f"移走贴图：退出码 1，{BUFFER_PATH} 仍为 present。", flush=True)
         print(missing["missing_text"], flush=True)
