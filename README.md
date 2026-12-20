@@ -66,6 +66,14 @@ python -m zipfile -e "模型离线包.zip" ./offline-model
 
 ### 最小冒烟命令
 
+以下两项仅使用 Python 标准库，不需要后端、前端或浏览器依赖。从仓库根目录运行，`TMPDIR` 必须指向仓库外已存在的目录：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+python scripts/smoke_gltf_path_first_use.py
+python scripts/smoke_spatial_asset_ci_recovery.py
+```
+
 安装后端和前端依赖、完成前端构建后，可从仓库根目录运行以下命令。浏览器冒烟命令还需要已安装的 Playwright 和 Chromium：
 
 ```bash
@@ -206,6 +214,23 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 ```
 
 首次与恢复后应返回 `0`；移走贴图后应返回 `1`，补件清单应指向临时示例中的 `模型 目录/贴图 目录/底色 图.png`。临时示例保留供核对；完成后可在仓库目录执行 `rm -rf -- "$GLTF_DEMO" "$GLTF_WORK"` 清理。标准库专项冒烟可从任意目录运行 `TMPDIR="${TMPDIR:-/tmp}" python "$SPATIAL_HUB_REPO/scripts/smoke_gltf_path_first_use.py"`，其中 `TMPDIR` 必须为仓库外已存在的临时目录，无需安装网页或浏览器依赖。
+
+只验证“完整 → 缺图 → 恢复”的最小回归，可从仓库根目录运行：
+
+```bash
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_spatial_asset_ci_recovery.py
+```
+
+脚本仅使用标准库，在仓库外的临时目录建立 `scene.gltf` 和 `textures/albedo.png` 路径夹具，从另一个工作目录调用正式检查器，随后移走并移回贴图文件；退出时自动清理夹具。预期输出为：
+
+```text
+资源齐全：检查器退出码 0，贴图状态为 present。
+移走贴图：检查器退出码 1，中文提示明确列出缺失路径。
+移回贴图：检查器退出码 0，状态恢复为 present。
+空间资产 CI 恢复 smoke 通过。
+```
+
+检查器退出码依次为 `0 → 1 → 0`，中间的 `1` 是预期缺件结果，整个冒烟脚本成功时返回 `0`。这只验证路径存在性和恢复状态，不验证图片内容或三维渲染，也不证明远端 CI 已恢复。
 
 #### 在详情页检查已上传模型
 
@@ -663,6 +688,8 @@ python scripts/smoke-asset-labels.py
 ```
 
 上述命令与 GitHub Actions 的后端、前端和 BVH 检查保持一致。仓库变量 `ENABLE_GITHUB_PAGES` 设为 `true` 时，推送到 `main` 后会继续部署 Pages 离线演示；未配置 Pages 的仓库默认跳过部署，不影响 CI 检查结果。借还功能的接口和浏览器冒烟脚本位于 `backend/tests/`、`frontend/tests/` 和 `scripts/`；测试使用临时 SQLite，不会覆盖开发数据。
+
+浏览器 job `Linked Model Comparison Browser Smoke` 已确认的历史首败步骤（CI #145，2026-12-17）是 `Verify asset catalog filtering and linked scene selection`，执行 `python scripts/smoke_asset_filter.py`。本地复现应先按工作流安装依赖，并用 `(cd frontend && env -u GITHUB_ACTIONS npm run build)` 构建 API 版前端，再设置仓库外的 `TMPDIR` 运行该脚本。尚未取得该次失败的完整 traceback，不能仅凭步骤名推断根因；后续 glTF 冒烟通过也不能替代该步骤及本次提交的远端 CI 核验。
 
 ## 数据与目录
 
