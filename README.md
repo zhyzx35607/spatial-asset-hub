@@ -66,13 +66,15 @@ python -m zipfile -e "模型离线包.zip" ./offline-model
 
 ### 最小冒烟命令
 
-以下命令从仓库根目录运行；后端和前端测试分别需要安装对应依赖。`smoke_gltf_path_first_use.py` 单独运行时只需 Python 3.11+ 标准库，且 `TMPDIR` 应指向仓库外已有目录；后两个 glTF 命令是浏览器烟测，还需要 Python Playwright、Chromium 和已有前端构建：
+以下命令从仓库根目录运行。先将 `TMPDIR` 指向仓库外已存在的临时目录，并安装后端和前端依赖。`smoke_gltf_path_first_use.py` 可以仅用 Python 3.11+ 标准库单独运行。最后三个脚本需要 Python Playwright、Chromium 和前端构建，准备步骤见下方“浏览器烟测与证据输出”。
 
 ```bash
+export TMPDIR="${TMPDIR:?请先将 TMPDIR 指向仓库外已有目录}"
 (cd backend && python -m pytest -q)
-(cd frontend && npm run test && npm run build)
-TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_gltf_path_first_use.py
+(cd frontend && npm run test && env -u GITHUB_ACTIONS npm run build)
+python scripts/smoke_gltf_path_first_use.py
 python scripts/smoke_gltf_dependency_check.py
+python scripts/smoke_gltf_preview_recovery.py
 python scripts/smoke_gltf_offline_package.py
 ```
 
@@ -83,6 +85,7 @@ python scripts/smoke_gltf_offline_package.py
 - 在资产详情查看和管理资产标签，在资产目录组合筛选资产类型与标签，并在房间设备清单按标签筛选；标签保存在 SQLite 中，应用重启后仍会保留。
 - 为设备导入三维模型，在设备列表查看缩略图，在资产详情查看大图或下载模型原文件；还可在房间设备清单中选中多台设备，预览并下载包含缩略图、名称和编号的 SVG 联系表，优先展示另行上传的图片原文件，并通过名称或缩略图打开资产详情。
 - 在资产详情检查已上传 `.gltf` 模型引用的外部缓冲区和贴图，区分已找到、缺失、内嵌、远程未检查和不安全路径，并复制中文缺件清单；依赖齐备时可下载包含模型原文及所引用本地文件的离线 ZIP，检查和打包均不会修改模型原文件。
+- 在资产详情旋转和缩放 `.gltf` 模型的 WebGL 预览，并查看 Mesh、Material、Texture 统计。
 - 从同一清单导出自包含的 HTML 缩略图目录，离线按设备名称搜索，并查看资产编号、房间、类型、状态、标签、序列号和已有模型信息；导出不会修改源文件。
 - 在“房间设备清单”的场景资产画廊中按房间浏览模型预览和资产基础信息，并跟随设备状态和标签筛选；可下载单个关联模型原文件，或选择可见模型卡片并打包下载模型 ZIP。画廊模型选择与下方表格批量操作相互独立。
 - 在房间设备清单另行逐项上传或替换资产原文件，支持单项下载和批量 ZIP 归档；ZIP 附带包含资产名称、标签、房间、详情链接和导出状态的 CSV 清单，并自动区分重名文件、列出缺失原文件。
@@ -212,7 +215,7 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 
 打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制模型、原始 URI 和预期目标位置，便于交接补齐。网页/API 的目标位置相对于配置的配套根目录，不暴露服务器绝对路径，与上面本地命令输出本机绝对路径的用途不同。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
 
-检查读取既有上传数据库中保存的模型原文，仅解析 `.gltf` JSON 的 `buffers` 和 `images` 引用，不扩展 `.glb` 检查、格式转换或三维贴图渲染。它只检查本地配套文件是否存在，不验证缓冲区长度、图片内容、材质或模型能否正确渲染，也不会修复或改写模型、移动配套文件。
+检查读取既有上传数据库中保存的模型原文，仅解析 `.gltf` JSON 的 `buffers` 和 `images` 引用，不扩展 `.glb` 检查或格式转换。它只检查本地配套文件是否存在，不验证缓冲区长度、图片内容、材质或模型能否正确渲染，也不会修复或改写模型、移动配套文件。
 
 **配套文件由部署者放到后端文件系统中，界面目前只上传模型本身。** 为后端配置 `SPATIAL_HUB_MODEL_FILES_ROOT`，将每个模型的配套文件放在其下的 `<model_id>/` 目录，保持 `.gltf` 引用的相对目录结构。未配置时，根目录默认为当前 SQLite 数据库所在目录下的 `model-files/`。`model_id` 可从模型上传接口 `PUT /api/assets/{asset_id}/model` 返回的 `download_url`（例如 `/api/asset-models/42/download`）取得，其中末尾数字 `42` 是模型 ID，不是资产编号；每次上传替换会分配新的模型 ID，须为新 ID 重新放置配套文件。模型 JSON 原文保存在数据库中，无需再复制到此目录。
 
@@ -228,6 +231,12 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
 ```
 
 若检查提示缺件，不会生成可用的离线包；点击“复制中文缺件清单”，按清单从原始交付资料补齐上述 `<model_id>/` 目录中的文件，并保持引用目录结构，然后再次点击“检查关联文件”确认恢复。`data:` URI 和通过 `bufferView` 内嵌的图片无需单独提供外部文件；若该 `bufferView` 所属缓冲区仍引用外部 `.bin`，则仍需提供该 `.bin`。`http`、`https` 远程引用显示为未检查，检查过程不会联网，不能据此判定远程文件存在。绝对路径、越出模型目录的相对路径或指向模型目录外的符号链接引用会被阻止，模型目录本身也不得为符号链接；不读取被阻止引用的目标，也不在结果中暴露服务器绝对路径。中文缺件清单只列出本地缺失文件；“未发现缺失文件”不代表远程引用、被阻止的引用或文件内容已通过验证。
+
+#### 在详情页验证预览恢复
+
+1. 在试验用资产详情的“三维模型”区域导入带外置贴图的 `.gltf`，按上面的目录结构准备配套文件。点击“单独打开 glTF 预览”，预览页会自动检查依赖。显示“三维模型已加载。”（`ready`）时，可以拖动旋转或用滚轮缩放画布，并在底部看到 Mesh、Material、Texture 统计。
+2. 在后端文件系统把该模型的贴图临时移出，例如将 `<model_id>/textures/base-color.png` 移到备份目录。刷新同一个预览页，确认状态变为 `blocked`，列表显示 `缺失：textures/base-color.png`，画布和统计隐藏。存在远程引用或不安全路径时，预览也会列出受阻引用并进入 `blocked`。
+3. 把贴图放回原路径，再刷新预览。确认状态恢复为 `ready`，画布和统计重新出现。
 
 #### 从详情页下载与解压使用
 
@@ -250,7 +259,7 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
        └── base-color.png
    ```
 
-4. 在支持 glTF 的本地工具中导入 `offline-model/scene.gltf`，保持 `buffers/`、`textures/` 与主文件的相对位置。包内不附带查看器；本功能不增加网页 glTF 贴图渲染能力，也不保证源模型内容本身有效。
+4. 在支持 glTF 的本地工具中导入 `offline-model/scene.gltf`，保持 `buffers/`、`textures/` 与主文件的相对位置。
 
 离线包接口为 `GET /api/asset-models/{model_id}/offline-package`，只支持 `.gltf`。ZIP 根目录保存经过安全文件名处理的模型原文件，其字节和 URI 不改写，所引用的本地依赖按原有相对目录归档；不会递归打包整个模型目录，不包含未被引用的文件、其他模型、预览图或资产原文件。
 
@@ -258,27 +267,47 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
 
 #### 浏览器烟测与证据输出
 
-可从仓库根目录运行真实浏览器验证，需要 Python 3.11+、`backend/requirements.txt` 中的后端依赖、Python Playwright、已有前端构建，以及已安装且能启动的 Chromium。准备前端依赖和构建时使用 Node.js 22 与 npm；烟测本身不安装依赖、不构建前端、不下载浏览器，会自行启动和清理临时后端，无需预先启动应用。复用已有的 Playwright 浏览器时，先将 `PLAYWRIGHT_BROWSERS_PATH` 设置为其现有缓存目录；也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已有的 Chromium。以下命令优先沿用现有 `$TMPDIR`（应位于仓库外），未设置时通过 `mktemp -d` 创建系统临时目录，将新建虚拟环境、依赖缓存和测试夹具保留在该目录内；依赖和前端构建已就绪时，可跳过对应安装、构建步骤：
+从仓库根目录运行，使用 Python 3.11+、Node.js 22 和 npm。将 `TMPDIR` 指向仓库外已存在的临时目录，用于新建虚拟环境、依赖缓存、测试夹具和证据。依赖与前端构建已就绪时，可跳过对应的安装和构建步骤。
 
 ```bash
-export TMPDIR="${TMPDIR:-$(mktemp -d)}"
-mkdir -p "$TMPDIR"
+export TMPDIR="${TMPDIR:?请先将 TMPDIR 指向仓库外已有目录}"
 export TMP="$TMPDIR" TEMP="$TMPDIR"
 export PIP_CACHE_DIR="$TMPDIR/pip-cache" npm_config_cache="$TMPDIR/npm-cache" XDG_CACHE_HOME="$TMPDIR/cache"
 export PYTHONDONTWRITEBYTECODE=1
-python3 -m venv "$TMPDIR/venv/gltf-dependency-check"
-source "$TMPDIR/venv/gltf-dependency-check/bin/activate"
+python3 -m venv "$TMPDIR/venv/gltf-smoke"
+source "$TMPDIR/venv/gltf-smoke/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
 (cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
+```
+
+取消 `GITHUB_ACTIONS` 可生成连接真实 API 的前端构建。若构建报 `JavaScript heap out of memory`，且本机有足够可用内存，可先执行 `export NODE_OPTIONS=--max-old-space-size=2048` 再重试构建。
+
+烟测会复用本机已有的 Chromium，不安装或下载浏览器。默认检查 `$HOME/.cache/ms-playwright`，也可在运行前将 `PLAYWRIGHT_BROWSERS_PATH` 设为已有 Playwright 浏览器缓存路径，或将 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 设为已有且可执行的 Chromium 文件路径。以下检查要求所选路径已存在：
+
+```bash
+if [ -n "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" ]; then
+  test -x "$PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH" || { echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH 必须指向已有的可执行 Chromium 文件" >&2; exit 1; }
+else
+  export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+  test -d "$PLAYWRIGHT_BROWSERS_PATH" || { echo "请将 PLAYWRIGHT_BROWSERS_PATH 设为已有 Playwright 浏览器缓存目录" >&2; exit 1; }
+fi
+```
+
+三个脚本默认使用 `frontend/dist`，运行时各自启动临时后端，使用隔离的 SQLite 数据库和虚构模型。若复用其他构建目录，预览恢复脚本读取 `SPATIAL_HUB_STATIC_DIR`，依赖检查和离线包脚本读取 `SMOKE_STATIC_DIR`。
+
+```bash
 python scripts/smoke_gltf_dependency_check.py
+python scripts/smoke_gltf_preview_recovery.py
 python scripts/smoke_gltf_offline_package.py
 ```
 
-构建时取消 `GITHUB_ACTIONS` 是为了连接真实后端，而不是生成静态演示模式。脚本默认使用 `frontend/dist`，也可通过 `SMOKE_STATIC_DIR` 指向已有前端构建目录。两个脚本均使用隔离的临时 SQLite 数据库和虚构模型，不会覆盖现有业务数据库。
-
 - `smoke_gltf_dependency_check.py` 在真实浏览器中上传模型，依次检查配套文件完整、移走贴图后显示缺件、补回后恢复完整，同时验证中文缺件清单和检查前后模型原文件的 SHA-256 不变。产物默认保存在 `$TMPDIR/gltf-dependency-check-smoke/`，包含页面截图、实际接口响应与验证报告。
+- `smoke_gltf_preview_recovery.py` 通过两个试验资产详情页分别打开目标模型和对照模型的独立 glTF 预览。它只移走并补回目标模型的一张外置贴图，验证目标模型的 `ready → blocked → ready` 状态和缺件相对路径，并在各阶段检查对照模型为 `ready`。模型就绪时检查可见的 WebGL 画布，Mesh、Material、Texture 统计应为 `1/1/1`。缺件时检查目标模型的画布和统计均隐藏。
+- 预览烟测默认为每次运行创建 `$TMPDIR/gltf-preview-recovery-evidence-*` 目录。`complete.png`、`missing.png`、`restored.png` 分别并排记录三个阶段的目标与对照预览。`report.json` 的 `phases.<phase>.<target|control>.preview.state` 记录预览状态，缺件阶段的 `.missing_paths` 记录相对路径。`browser-errors.json` 记录控制台错误、页面异常、HTTP `5xx`、失败请求和外部请求，`app.log` 保存临时后端日志。
 - `smoke_gltf_offline_package.py` 从真实详情页下载 ZIP，逐一解析包中 glTF 的本地缓冲区和嵌套贴图 URI，核对依赖字节，并检查无关文件未被打包；随后移走贴图，验证页面预检查显示缺件、不请求 ZIP 且浏览器未触发下载，并另外调用离线包接口验证 HTTP `409`。成功与拒绝操作前后均校验模型原文件 SHA-256 不变，并记录控制台错误、页面错误、HTTP `5xx` 和外部请求。
-- 离线包烟测产物默认位于 `$TMPDIR/gltf-offline-package-smoke/`：`offline-package.zip`、`01-package-downloaded.png`、`02-missing-texture-rejected.png`、`browser-errors.json`、`browser-events.json`、`missing-texture-api-response.json`、`report.json` 和 `app.log`；失败时尽可能另存 `failure.png`。`report.json` 记录归档成员、URI 解析、哈希和缺件拒绝响应。可在单次运行前设置 `SMOKE_OUTPUT_DIR` 自定义证据目录，该目录必须位于仓库外的 `$TMPDIR` 内；若分别运行两个脚本，应使用不同目录以免覆盖同名报告。通过与否以本次报告及退出码为准，这里不预设验收结果。
+- 离线包烟测默认在 `$TMPDIR/gltf-offline-package-smoke/` 保存 `offline-package.zip`、`01-package-downloaded.png`、`02-missing-texture-rejected.png`、`browser-errors.json`、`browser-events.json`、`missing-texture-api-response.json`、`report.json` 和 `app.log`，失败时尽可能另存 `failure.png`。`report.json` 记录归档成员、URI 解析、哈希和缺件拒绝响应。
+
+三个脚本均可通过 `SMOKE_OUTPUT_DIR` 指定仓库外 `$TMPDIR` 下的证据目录。预览恢复脚本要求该目录是新目录或空目录；其默认值是每次新建的 `$TMPDIR/gltf-preview-recovery-evidence-*` 目录。通过与否以脚本退出码和本次 `report.json` 为准。
 
 ### 模型对照样例与尺寸边界
 

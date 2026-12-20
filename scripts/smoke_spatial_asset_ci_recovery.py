@@ -467,12 +467,15 @@ def run_browser_smoke(
                 )
 
             context.on("page", monitor)
-            context.route(
-                "**/*",
-                lambda route: route.abort()
-                if urlsplit(route.request.url).netloc != urlsplit(base_url).netloc
-                else route.continue_(),
-            )
+
+            def restrict_requests(route) -> None:
+                if urlsplit(route.request.url).netloc != urlsplit(base_url).netloc:
+                    failures["external_requests"].append(route.request.url)
+                    route.abort()
+                else:
+                    route.continue_()
+
+            context.route("**/*", restrict_requests)
             page = context.new_page()
             page.set_default_timeout(15_000)
             page.goto(f"{base_url}/auth/login?next=%2F")
@@ -486,15 +489,52 @@ def run_browser_smoke(
             form.locator('input[type="file"]').set_input_files(
                 {"name": "scene.gltf", "mimeType": "model/gltf+json", "buffer": model_bytes}
             )
+            upload_endpoint = f"/api/assets/{ASSET_ID}/model"
+            page.evaluate(
+                """expectedPath => {
+                  const key = "__spatialAssetRecoveryUpload";
+                  localStorage.removeItem(key);
+                  const originalFetch = window.fetch.bind(window);
+                  window.fetch = async (...args) => {
+                    const response = await originalFetch(...args);
+                    const request = args[0];
+                    const requestUrl = typeof request === "string" ? request : request.url;
+                    const method = (args[1]?.method ?? request.method ?? "GET").toUpperCase();
+                    const path = new URL(requestUrl, window.location.href).pathname;
+                    if (method === "PUT" && path === expectedPath) {
+                      const body = await response.clone().json().catch(() => null);
+                      localStorage.setItem(key, JSON.stringify({status: response.status, body}));
+                    }
+                    return response;
+                  };
+                }""",
+                upload_endpoint,
+            )
             with page.expect_response(
                 lambda response: response.request.method == "PUT"
-                and urlsplit(response.url).path == f"/api/assets/{ASSET_ID}/model"
+                and urlsplit(response.url).path == upload_endpoint
             ) as upload_response_info:
                 with page.expect_navigation(wait_until="load"):
                     form.locator('button[type="submit"]').click()
             upload_response = upload_response_info.value
-            require(upload_response.status == 200, f"浏览器表单上传失败：HTTP {upload_response.status}。")
-            metadata = upload_response.json()
+            upload_capture = page.evaluate(
+                """() => {
+                  const key = "__spatialAssetRecoveryUpload";
+                  const value = localStorage.getItem(key);
+                  localStorage.removeItem(key);
+                  return value ? JSON.parse(value) : null;
+                }"""
+            )
+            require(
+                isinstance(upload_capture, dict),
+                "模型上传成功响应未在页面导航前捕获。",
+            )
+            require(
+                upload_response.status == upload_capture.get("status") == 200,
+                f"浏览器表单上传失败：HTTP {upload_response.status}。",
+            )
+            metadata = upload_capture.get("body")
+            require(isinstance(metadata, dict), f"上传响应格式无效：{metadata!r}")
             model_id = metadata.get("model_id")
             require(type(model_id) is int and model_id > 0, f"上传响应缺少有效模型编号：{metadata!r}")
 
