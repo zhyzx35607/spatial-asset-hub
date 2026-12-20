@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
-"""验证 glTF 贴图缺失后恢复时，依赖检查 CLI 状态正确回归。"""
+"""验证 glTF 贴图缺失后恢复时，CLI、依赖 API 与预览资源正确回归。"""
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
+from contextlib import contextmanager
+from html.parser import HTMLParser
 from pathlib import Path
+from unittest.mock import patch
+from urllib.error import URLError
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRYPOINT = ROOT / "spatial_asset_hub" / "asset_models" / "gltf_dependencies.py"
 BUFFER_PATH = "geometry/triangle.bin"
 IMAGE_PATH = "textures/albedo.png"
+ASSET_ID = "EQ-STK-101-003"
 
 
 def require(condition: bool, message: str) -> None:
@@ -155,6 +165,376 @@ def require_state(payload: dict, status: str, missing: bool) -> None:
         require("未发现缺失文件" in missing_text, f"完整状态提示不明确：{missing_text!r}")
 
 
+def require_preview_entry(client, model_id: int) -> None:
+    class Links(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.urls: list[str] = []
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag == "a":
+                self.urls.extend(value for name, value in attrs if name == "href" and value)
+
+    response = client.get(f"/assets/{ASSET_ID}")
+    require(response.status_code == 200, f"无法打开资产详情：HTTP {response.status_code}。")
+    links = Links()
+    links.feed(response.text)
+    require(
+        any(
+            urlsplit(url).path == "/gltf-preview.html"
+            and parse_qs(urlsplit(url).query).get("model") == [str(model_id)]
+            for url in links.urls
+        ),
+        f"资产详情未提供当前模型 {model_id} 的 glTF 预览入口。",
+    )
+
+
+def inspect_api(
+    client,
+    model_id: int,
+    model_bytes: bytes,
+    buffer_bytes: bytes,
+    image_bytes: bytes,
+    missing: bool,
+) -> dict:
+    base = f"/api/asset-models/{model_id}"
+    response = client.get(f"{base}/dependencies")
+    require(
+        response.status_code == 200,
+        f"依赖 API 应返回 HTTP 200，实际为 {response.status_code}：{response.text[:400]}",
+    )
+    require(response.headers.get("cache-control") == "private, no-store", "依赖 API 缓存策略不符。")
+    payload = response.json()
+    require(payload.get("model_id") == model_id, "依赖 API 返回了错误的模型编号。")
+    require(payload.get("filename") == "scene.gltf", "依赖 API 返回了错误的模型文件名。")
+    require_state(payload, "missing" if missing else "present", missing=missing)
+
+    original = client.get(f"{base}/download")
+    require(
+        original.status_code == 200 and original.content == model_bytes,
+        "API 检查或预览流程改写了上传模型的原始字节。",
+    )
+    model = client.get(f"{base}/gltf/scene.gltf")
+    if missing:
+        require(
+            model.status_code == 409,
+            f"缺贴图时预览模型应返回 HTTP 409，实际为 {model.status_code}。",
+        )
+        detail = model.json().get("detail")
+        require(
+            isinstance(detail, dict) and detail.get("missing_files") == [IMAGE_PATH],
+            f"预览拒绝响应未准确列出缺失贴图：{detail!r}",
+        )
+    else:
+        require(
+            model.status_code == 200 and model.content == model_bytes,
+            f"完整状态未返回原始 glTF：HTTP {model.status_code}。",
+        )
+        require(
+            model.headers.get("content-type", "").split(";")[0] == "model/gltf+json",
+            "预览模型未使用 glTF JSON 内容类型。",
+        )
+    buffer = client.get(f"{base}/gltf/{BUFFER_PATH}")
+    require(
+        buffer.status_code == 200 and buffer.content == buffer_bytes,
+        f"几何 buffer 在恢复流程中不可用或内容改变：HTTP {buffer.status_code}。",
+    )
+    image = client.get(f"{base}/gltf/{IMAGE_PATH}")
+    if missing:
+        require(
+            image.status_code == 404,
+            f"移走贴图后资源应返回 HTTP 404，实际为 {image.status_code}。",
+        )
+    else:
+        require(
+            image.status_code == 200 and image.content == image_bytes,
+            f"贴图资源不可用或内容改变：HTTP {image.status_code}。",
+        )
+        require(image.headers.get("content-type") == "image/png", "贴图内容类型不符。")
+    require_preview_entry(client, model_id)
+    return payload
+
+
+def run_api_smoke(
+    temporary_root: Path, model_bytes: bytes, buffer_bytes: bytes, image_bytes: bytes
+) -> None:
+    db_path = temporary_root / "api.db"
+    files_root = temporary_root / "api-model-files"
+    environment = {
+        "TMPDIR": str(temporary_root),
+        "SPATIAL_HUB_DB_PATH": str(db_path),
+        "SPATIAL_HUB_MODEL_FILES_ROOT": str(files_root),
+        "SPATIAL_HUB_SESSION_SECRET": "ci-recovery-only-secret-with-at-least-32-bytes",
+        "SPATIAL_HUB_AUTH_USERS_JSON": json.dumps(
+            {"ci-recovery.test": {"password": "synthetic-ci-recovery-pass", "role": "admin"}}
+        ),
+        "SPATIAL_HUB_COOKIE_SECURE": "false",
+    }
+    with patch.dict(os.environ, environment):
+        sys.path.insert(0, str(ROOT))
+        from backend.app.main import create_app
+        from fastapi.testclient import TestClient
+
+        with TestClient(create_app(db_path=db_path, seed=True)) as client:
+            login = client.post(
+                "/auth/login",
+                data={
+                    "username": "ci-recovery.test",
+                    "password": "synthetic-ci-recovery-pass",
+                    "next": "/",
+                },
+                follow_redirects=False,
+            )
+            require(login.status_code == 303, f"合成用户登录失败：HTTP {login.status_code}。")
+            upload = client.put(
+                f"/api/assets/{ASSET_ID}/model",
+                files={"file": ("scene.gltf", model_bytes, "model/gltf+json")},
+            )
+            require(upload.status_code == 200, f"上传 glTF 失败：HTTP {upload.status_code}。")
+            model_id = upload.json().get("model_id")
+            require(type(model_id) is int and model_id > 0, "上传响应缺少有效模型编号。")
+            model_directory = files_root / str(model_id)
+            buffer = model_directory / BUFFER_PATH
+            image = model_directory / IMAGE_PATH
+            buffer.parent.mkdir(parents=True)
+            image.parent.mkdir(parents=True)
+            buffer.write_bytes(buffer_bytes)
+            image.write_bytes(image_bytes)
+
+            complete = inspect_api(client, model_id, model_bytes, buffer_bytes, image_bytes, False)
+            print("API 资源齐全：详情提供 glTF 入口，模型、buffer 和贴图均返回 HTTP 200。", flush=True)
+
+            parked_image = temporary_root / "api-parked-albedo.png"
+            image.rename(parked_image)
+            inspect_api(client, model_id, model_bytes, buffer_bytes, image_bytes, True)
+            require(not image.exists(), "API 检查意外重新创建了缺失贴图。")
+            print("API 移走贴图：依赖为 missing，模型预览 HTTP 409，贴图 HTTP 404，buffer 仍可读取。", flush=True)
+
+            parked_image.rename(image)
+            restored = inspect_api(client, model_id, model_bytes, buffer_bytes, image_bytes, False)
+            require(restored == complete, "API 恢复后的依赖结果未与初始完整状态一致。")
+            require(buffer.read_bytes() == buffer_bytes, "API 流程改写或移走了几何 buffer。")
+            require(image.read_bytes() == image_bytes, "API 流程改写了恢复后的贴图。")
+            print("API 修复后：同一模型及依赖全部恢复 HTTP 200，原文件和依赖字节保持不变。", flush=True)
+
+
+def chromium_executable(playwright) -> str:
+    configured = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH")
+    if configured:
+        executable = Path(configured).expanduser()
+        require(executable.is_file() and os.access(executable, os.X_OK), f"Chromium 不可执行：{executable}")
+        return str(executable)
+    cache = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or Path.home() / ".cache/ms-playwright").expanduser()
+    candidates = sorted(
+        cache.glob("chromium_headless_shell-*/chrome-headless-shell-linux*/chrome-headless-shell"),
+        reverse=True,
+    )
+    candidates.append(Path(playwright.chromium.executable_path))
+    for pattern in (
+        "chromium-*/chrome-linux*/chrome",
+        "chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
+        "chromium-*/chrome-win*/chrome.exe",
+    ):
+        candidates.extend(sorted(cache.glob(pattern), reverse=True))
+    for executable in candidates:
+        if executable.is_file() and os.access(executable, os.X_OK):
+            return str(executable)
+    raise RuntimeError(
+        "未找到现有 Chromium；请设置 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH "
+        "或 PLAYWRIGHT_BROWSERS_PATH。本脚本不会下载浏览器。"
+    )
+
+
+@contextmanager
+def running_app(environment: dict[str, str], log_path: Path):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    with log_path.open("w", encoding="utf-8") as log:
+        process = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "backend.app.main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+            ],
+            cwd=ROOT,
+            env=environment,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    log.flush()
+                    raise RuntimeError(f"FastAPI 启动失败：\n{log_path.read_text(encoding='utf-8')[-4000:]}")
+                try:
+                    with urlopen(f"{base_url}/api/health", timeout=1) as response:
+                        if response.status == 200:
+                            yield base_url
+                            return
+                except (URLError, TimeoutError):
+                    time.sleep(0.2)
+            log.flush()
+            raise RuntimeError(f"等待 FastAPI 启动超时：\n{log_path.read_text(encoding='utf-8')[-4000:]}")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
+def inspect_preview_state(page, missing: bool) -> dict[str, object]:
+    from playwright.sync_api import expect
+
+    status = page.locator("#gltf-preview-status")
+    canvas = page.locator("#gltf-preview-canvas")
+    counts = page.locator("#gltf-preview-counts")
+    dependencies = page.locator("#gltf-preview-dependencies")
+    if missing:
+        expect(status).to_have_attribute("data-state", "blocked")
+        expect(dependencies).to_be_visible()
+        expect(dependencies.locator("li")).to_have_text([f"缺失：{IMAGE_PATH}"])
+        expect(canvas).to_be_hidden()
+        expect(counts).to_be_hidden()
+        return {"state": "blocked", "missing_paths": [IMAGE_PATH], "canvas_visible": False, "counts_visible": False}
+
+    expect(status).to_have_attribute("data-state", "ready")
+    expect(canvas).to_be_visible()
+    expect(counts).to_be_visible()
+    values = {
+        "meshes": page.locator("#gltf-mesh-count").inner_text(),
+        "materials": page.locator("#gltf-material-count").inner_text(),
+        "textures": page.locator("#gltf-texture-count").inner_text(),
+    }
+    require(values == {"meshes": "1", "materials": "1", "textures": "1"}, f"预览场景统计应为 1/1/1，实际为 {values!r}。")
+    return {"state": "ready", "counts": {key: int(value) for key, value in values.items()}, "canvas_visible": True, "counts_visible": True}
+
+
+def run_browser_smoke(
+    temporary_root: Path, model_bytes: bytes, buffer_bytes: bytes, image_bytes: bytes
+) -> None:
+    try:
+        from playwright.sync_api import expect, sync_playwright
+    except ImportError as exc:
+        raise RuntimeError("真实浏览器 smoke 需要已安装的 Playwright Python 包；请先完成仓库依赖安装。") from exc
+
+    static_dir = Path(os.environ.get("SPATIAL_HUB_STATIC_DIR", ROOT / "frontend/dist")).expanduser().resolve()
+    require(
+        (static_dir / "index.html").is_file() and (static_dir / "gltf-preview.html").is_file(),
+        f"缺少 frontend/dist 构建产物：{static_dir}；请先运行 npm ci && npm run build，或设置 SPATIAL_HUB_STATIC_DIR。",
+    )
+    username = "ci-recovery-browser"
+    password = secrets.token_urlsafe(24)
+    files_root = temporary_root / "browser-model-files"
+    environment = {
+        **os.environ,
+        "TMPDIR": str(temporary_root),
+        "SPATIAL_HUB_DB_PATH": str(temporary_root / "browser.db"),
+        "SPATIAL_HUB_MODEL_FILES_ROOT": str(files_root),
+        "SPATIAL_HUB_STATIC_DIR": str(static_dir),
+        "SPATIAL_HUB_SESSION_SECRET": secrets.token_hex(32),
+        "SPATIAL_HUB_AUTH_USERS_JSON": json.dumps(
+            {username: {"password": password, "role": "admin"}}
+        ),
+        "SPATIAL_HUB_COOKIE_SECURE": "false",
+    }
+    failures: dict[str, list[str]] = {"console_errors": [], "page_errors": [], "server_errors": [], "external_requests": []}
+
+    with running_app(environment, temporary_root / "browser-app.log") as base_url, sync_playwright() as playwright:
+        executable = chromium_executable(playwright)
+        browser = playwright.chromium.launch(executable_path=executable, args=["--enable-unsafe-swiftshader"])
+        try:
+            context = browser.new_context(base_url=base_url, viewport={"width": 1280, "height": 900})
+
+            def monitor(page) -> None:
+                page.on("console", lambda message: failures["console_errors"].append(message.text) if message.type == "error" else None)
+                page.on("pageerror", lambda error: failures["page_errors"].append(str(error)))
+                page.on(
+                    "response",
+                    lambda response: failures["server_errors"].append(
+                        f"{response.status} {response.request.method} {urlsplit(response.url).path}"
+                    ) if response.status >= 500 else None,
+                )
+
+            context.on("page", monitor)
+            context.route(
+                "**/*",
+                lambda route: route.abort()
+                if urlsplit(route.request.url).netloc != urlsplit(base_url).netloc
+                else route.continue_(),
+            )
+            page = context.new_page()
+            page.set_default_timeout(15_000)
+            page.goto(f"{base_url}/auth/login?next=%2F")
+            page.get_by_label("账号").fill(username)
+            page.get_by_label("密码").fill(password)
+            page.get_by_role("button", name="登录", exact=True).click()
+            expect(page).to_have_url(base_url + "/")
+
+            page.goto(f"{base_url}/assets/{ASSET_ID}")
+            form = page.locator("#asset-model-form")
+            form.locator('input[type="file"]').set_input_files(
+                {"name": "scene.gltf", "mimeType": "model/gltf+json", "buffer": model_bytes}
+            )
+            with page.expect_response(
+                lambda response: response.request.method == "PUT"
+                and urlsplit(response.url).path == f"/api/assets/{ASSET_ID}/model"
+            ) as upload_response_info:
+                with page.expect_navigation(wait_until="load"):
+                    form.locator('button[type="submit"]').click()
+            upload_response = upload_response_info.value
+            require(upload_response.status == 200, f"浏览器表单上传失败：HTTP {upload_response.status}。")
+            metadata = upload_response.json()
+            model_id = metadata.get("model_id")
+            require(type(model_id) is int and model_id > 0, f"上传响应缺少有效模型编号：{metadata!r}")
+
+            model_directory = files_root / str(model_id)
+            buffer_path = model_directory / BUFFER_PATH
+            image_path = model_directory / IMAGE_PATH
+            buffer_path.parent.mkdir(parents=True)
+            image_path.parent.mkdir(parents=True)
+            buffer_path.write_bytes(buffer_bytes)
+            image_path.write_bytes(image_bytes)
+
+            with page.expect_popup() as popup_info:
+                page.get_by_role("link", name="单独打开 glTF 预览").click()
+            preview = popup_info.value
+            preview.set_default_timeout(15_000)
+            expected_path = f"/gltf-preview.html?model={model_id}"
+            expect(preview).to_have_url(base_url + expected_path)
+            states: dict[str, object] = {"complete": inspect_preview_state(preview, missing=False)}
+            print("浏览器预览完整状态：ready，Mesh/Material/Texture = 1/1/1。", flush=True)
+
+            parked_image = temporary_root / "browser-parked-albedo.png"
+            image_path.rename(parked_image)
+            preview.reload(wait_until="domcontentloaded")
+            states["missing"] = inspect_preview_state(preview, missing=True)
+            require(not image_path.exists(), "浏览器预览检查意外重新创建了缺失贴图。")
+            print(f"浏览器预览缺件状态：blocked，明确列出 {IMAGE_PATH}，画布和统计隐藏。", flush=True)
+
+            parked_image.rename(image_path)
+            preview.reload(wait_until="domcontentloaded")
+            states["restored"] = inspect_preview_state(preview, missing=False)
+            require(states["restored"] == states["complete"], "补回贴图后浏览器预览未恢复到初始 ready 和 1/1/1 统计。")
+            require(buffer_path.read_bytes() == buffer_bytes, "浏览器预览流程改写了几何 buffer。")
+            require(image_path.read_bytes() == image_bytes, "浏览器预览流程改写了恢复后的贴图。")
+            require(not any(failures.values()), f"浏览器或网络错误：{failures}")
+            print("浏览器预览恢复状态：ready，计数恢复为 1/1/1；console、页面异常、HTTP 5xx 和外部请求均为零。", flush=True)
+            print(f"Chromium：{executable}", flush=True)
+        finally:
+            browser.close()
+
+
 def run_smoke() -> None:
     configured_tmpdir = os.environ.get("TMPDIR", "")
     require(bool(configured_tmpdir), "必须设置指向仓库外现有目录的 TMPDIR。")
@@ -225,12 +605,14 @@ def run_smoke() -> None:
             "未发现缺失文件，模型/材质关联保持不变。",
             flush=True,
         )
+        run_api_smoke(temporary_root, model_bytes, buffer_bytes, image_bytes)
+        run_browser_smoke(temporary_root, model_bytes, buffer_bytes, image_bytes)
 
 
 def main() -> int:
     try:
         run_smoke()
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+    except (ImportError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"失败诊断：{exc}", file=sys.stderr)
         return 1
     print("空间资产 CI 恢复 smoke 通过。")

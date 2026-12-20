@@ -66,12 +66,17 @@ python -m zipfile -e "模型离线包.zip" ./offline-model
 
 ### 最小冒烟命令
 
-以下两项仅使用 Python 标准库，不需要后端、前端或浏览器依赖。从仓库根目录运行，`TMPDIR` 必须指向仓库外已存在的目录：
+本地 glTF 路径专项冒烟仅使用 Python 标准库，不需要后端、前端或浏览器依赖。从仓库根目录运行，`TMPDIR` 必须指向仓库外已存在的目录：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
 python scripts/smoke_gltf_path_first_use.py
-python scripts/smoke_spatial_asset_ci_recovery.py
+```
+
+恢复烟测会同时检查 CLI 和后端 API，包括模型依赖状态、预览入口及缺件期间的资源响应。运行前需在 Python 环境中安装 `backend/requirements.txt`；它使用 FastAPI `TestClient`，不需启动服务或安装浏览器。`TMPDIR` 同样必须指向仓库外已存在的目录：
+
+```bash
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_spatial_asset_ci_recovery.py
 ```
 
 安装后端和前端依赖、完成前端构建后，可从仓库根目录运行以下命令。浏览器冒烟命令还需要已安装的 Playwright 和 Chromium：
@@ -146,12 +151,12 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_scene_asset_bundle.py
 
 `admin` 或 `manager` 可导入或替换模型，单个文件上限为 10 MiB。当前网页模型预览能力如下：
 
-| 模型格式 | 网页静态几何预览 | 说明 |
+| 模型格式 | 网页预览能力 | 说明 |
 | --- | --- | --- |
-| OBJ | 支持 | 生成静态等距预览图，不显示材质或纹理。 |
-| STL | 支持 ASCII 和二进制格式 | 生成静态等距预览图，不显示材质或纹理。 |
+| OBJ | 静态几何预览 | 生成静态等距预览图，不显示材质或纹理。 |
+| STL | 支持 ASCII 和二进制格式的静态几何预览 | 生成静态等距预览图，不显示材质或纹理。 |
 | PLY | 暂不支持 | 保留原文件，并显示文件名、类型和“暂不支持预览”提示。 |
-| glTF | 暂不支持 | `.gltf` 可在详情页检查关联缓冲区和图片引用，并在依赖齐备时下载离线包；网页不渲染 glTF 材质或贴图。`.glb` 不参与关联文件检查或离线打包。 |
+| glTF | `.gltf` 交互式 WebGL 预览 | 在资产详情的独立预览页旋转、缩放、平移或重置视角，并查看 Mesh、Material 和 Texture 数量。加载前会检查依赖；缺失、远程或不安全引用会阻止预览。每个外部依赖最多 32 MiB，依赖总量最多 100 MiB；浏览器需支持 WebGL。`.glb` 不参与此预览、关联文件检查或离线打包。 |
 | 其他格式 | 暂不支持 | 保留原文件，并显示文件名、类型和“暂不支持预览”提示。 |
 
 缩略图和文件名随设备列表公开显示，查看详情大图或下载原文件需登录。
@@ -225,27 +230,27 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 
 首次与恢复后应返回 `0`；移走贴图后应返回 `1`，补件清单应指向临时示例中的 `模型 目录/贴图 目录/底色 图.png`。临时示例保留供核对；完成后可在仓库目录执行 `rm -rf -- "$GLTF_DEMO" "$GLTF_WORK"` 清理。标准库专项冒烟可从任意目录运行 `TMPDIR="${TMPDIR:-/tmp}" python "$SPATIAL_HUB_REPO/scripts/smoke_gltf_path_first_use.py"`，其中 `TMPDIR` 必须为仓库外已存在的临时目录，无需安装网页或浏览器依赖。
 
-只验证“完整 → 缺图 → 恢复”的最小回归，可从仓库根目录运行：
+只验证“完整 → 缺图 → 恢复”的最小回归，可从仓库根目录运行。此脚本会导入后端并通过 FastAPI `TestClient` 测试 API，因此需先安装并激活 `backend/requirements.txt` 对应环境；无需运行服务或安装浏览器。`TMPDIR` 必须指向仓库外已存在的目录：
 
 ```bash
 TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_spatial_asset_ci_recovery.py
 ```
 
-脚本仅使用标准库，在仓库外的临时目录建立 `scene.gltf`、外置几何 buffer 和 `textures/albedo.png` 路径夹具，从另一个工作目录调用正式检查器，随后移走并移回贴图文件；退出时自动清理夹具。三阶段结果如下：
+脚本在仓库外的临时目录建立 `scene.gltf`、外置几何 buffer 和 `textures/albedo.png` 夹具，从另一个工作目录调用正式检查器，并在隔离数据库中上传同一模型及配套文件。每个阶段都会检查 CLI 结果、依赖 API、模型与资源响应、资产详情的预览入口及原文件字节；随后移走并移回贴图，退出时自动清理夹具。三阶段结果如下：
 
-| 阶段 | buffer 状态 | 贴图状态 | 检查器退出码 | 结果 |
-| --- | --- | --- | --- | --- |
-| 完整 | `present` | `present` | `0` | 本地引用齐全，模型及材质贴图关联保持不变。 |
-| 移走贴图 | `present` | `missing` | `1` | 缺件清单列出贴图 URI 和应放置的路径，模型及 buffer 保持不变。 |
-| 移回贴图 | `present` | `present` | `0` | 检查状态恢复为完整，且贴图字节与移走前一致。 |
+| 阶段 | CLI 退出码 | 依赖 API | 原模型下载 | 预览模型 | buffer | 贴图 | 结果 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 完整 | `0` | HTTP `200`，`present` | HTTP `200` | HTTP `200` | HTTP `200` | HTTP `200` | 本地引用齐全，详情提供预览入口，模型和依赖字节保持不变。 |
+| 移走贴图 | `1` | HTTP `200`，`missing` | HTTP `200` | HTTP `409` | HTTP `200` | HTTP `404` | CLI 和 API 均报告缺件；预览拒绝缺件模型，原模型下载及 buffer 仍可用。 |
+| 移回贴图 | `0` | HTTP `200`，`present` | HTTP `200` | HTTP `200` | HTTP `200` | HTTP `200` | 检查和预览恢复完整，且模型、buffer 和贴图字节保持不变。 |
 
-中间的退出码 `1` 是预期缺件结果，整个冒烟脚本成功时返回 `0`。该脚本验证路径状态、修复清单及恢复字节，不验证三维渲染，也不证明远端 CI 已恢复。
+中间的 CLI 退出码 `1` 和预览模型 HTTP `409` 是预期缺件结果；整个冒烟脚本成功时返回 `0`。脚本检查依赖状态、资源响应和原文件字节，不启动浏览器，因此不验证实际 WebGL 渲染，也不证明远端 CI 已恢复。
 
 #### 在详情页检查已上传模型
 
 打开真实资产详情页 `/assets/{asset_id}`，在“三维模型”区域使用“检查关联文件”，查看当前关联 `.gltf` 的检查结果；点击“复制中文缺件清单”可复制模型、原始 URI 和预期目标位置，便于交接补齐。网页/API 的目标位置相对于配置的配套根目录，不暴露服务器绝对路径，与上面本地命令输出本机绝对路径的用途不同。模型仍通过该区域原有的“导入模型”或“替换模型”上传，不是通过房间清单的资产原文件入口上传。导入或替换需要 `admin` 或 `manager` 权限，查看和检查沿用模型详情的登录权限。
 
-检查读取既有上传数据库中保存的模型原文，仅解析 `.gltf` JSON 的 `buffers` 和 `images` 引用，不扩展 `.glb` 检查、格式转换或三维贴图渲染。它只检查本地配套文件是否存在，不验证缓冲区长度、图片内容、材质或模型能否正确渲染，也不会修复或改写模型、移动配套文件。
+关联文件检查读取既有上传数据库中保存的模型原文，仅解析 `.gltf` JSON 的 `buffers` 和 `images` 引用，不扩展 `.glb` 检查或格式转换。它只检查本地配套文件是否存在，不验证缓冲区长度、图片内容、材质或模型能否正确渲染，也不会修复或改写模型、移动配套文件；实际 WebGL 预览由详情页的独立预览页提供。
 
 **配套文件由部署者放到后端文件系统中，界面目前只上传模型本身。** 为后端配置 `SPATIAL_HUB_MODEL_FILES_ROOT`，将每个模型的配套文件放在其下的 `<model_id>/` 目录，保持 `.gltf` 引用的相对目录结构。未配置时，根目录默认为当前 SQLite 数据库所在目录下的 `model-files/`。`model_id` 可从模型上传接口 `PUT /api/assets/{asset_id}/model` 返回的 `download_url`（例如 `/api/asset-models/42/download`）取得，其中末尾数字 `42` 是模型 ID，不是资产编号；每次上传替换会分配新的模型 ID，须为新 ID 重新放置配套文件。模型 JSON 原文保存在数据库中，无需再复制到此目录。
 
@@ -283,7 +288,7 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
        └── base-color.png
    ```
 
-4. 在支持 glTF 的本地工具中导入 `offline-model/scene.gltf`，保持 `buffers/`、`textures/` 与主文件的相对位置。包内不附带查看器；本功能不增加网页 glTF 贴图渲染能力，也不保证源模型内容本身有效。
+4. 在支持 glTF 的本地工具中导入 `offline-model/scene.gltf`，保持 `buffers/`、`textures/` 与主文件的相对位置。ZIP 内不附带查看器；已上传的 `.gltf` 也可从资产详情打开 WebGL 预览页。预览读取已检查的本地依赖，不验证源模型内容是否适合其他工具。
 
 离线包接口为 `GET /api/asset-models/{model_id}/offline-package`，只支持 `.gltf`。ZIP 根目录保存经过安全文件名处理的模型原文件，其字节和 URI 不改写，所引用的本地依赖按原有相对目录归档；不会递归打包整个模型目录，不包含未被引用的文件、其他模型、预览图或资产原文件。
 

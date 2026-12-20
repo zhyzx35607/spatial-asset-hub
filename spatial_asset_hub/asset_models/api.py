@@ -2,6 +2,7 @@
 
 import sqlite3
 import json
+import mimetypes
 import os
 import stat
 import unicodedata
@@ -19,6 +20,8 @@ from .geometry import build_preview
 from .gltf_dependencies import inspect_gltf_dependencies
 
 MAX_MODEL_BYTES = 10 * 1024 * 1024
+MAX_GLTF_PREVIEW_RESOURCE_BYTES = 32 * 1024 * 1024
+MAX_GLTF_PREVIEW_TOTAL_BYTES = 100 * 1024 * 1024
 
 
 class RoomModelBatchDownloadRequest(BaseModel):
@@ -56,7 +59,12 @@ def _model_files_root(app) -> Path:
     )
 
 
-def _read_model_dependency(files_root: Path, model_id: int, relative_path: str) -> bytes:
+def _read_model_dependency(
+    files_root: Path,
+    model_id: int,
+    relative_path: str,
+    max_bytes: int | None = None,
+) -> bytes:
     files_directory = files_root.resolve(strict=True)
     model_directory = files_directory / str(model_id)
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -80,9 +88,15 @@ def _read_model_dependency(files_root: Path, model_id: int, relative_path: str) 
             dir_fd=directory_descriptor,
         )
         with os.fdopen(descriptor, "rb") as dependency_file:
-            if not stat.S_ISREG(os.fstat(dependency_file.fileno()).st_mode):
+            metadata = os.fstat(dependency_file.fileno())
+            if not stat.S_ISREG(metadata.st_mode):
                 raise ValueError("依赖文件不安全。")
-            return dependency_file.read()
+            if max_bytes is not None and metadata.st_size > max_bytes:
+                raise ValueError("依赖文件超过预览大小限制。")
+            content = dependency_file.read(max_bytes + 1 if max_bytes is not None else -1)
+            if max_bytes is not None and len(content) > max_bytes:
+                raise ValueError("依赖文件超过预览大小限制。")
+            return content
 
 
 def register_asset_model_routes(app, get_db, auth) -> None:
@@ -170,6 +184,100 @@ def register_asset_model_routes(app, get_db, auth) -> None:
             raise HTTPException(422, str(exc)) from exc
         response.headers["Cache-Control"] = "private, no-store"
         return result
+
+    @app.get(
+        "/api/asset-models/{model_id}/gltf/{path:path}",
+        tags=["Assets"],
+        dependencies=[reader],
+    )
+    def gltf_preview_resource(
+        model_id: int, path: str, conn: sqlite3.Connection = Depends(get_db)
+    ) -> Response:
+        row = conn.execute(
+            "SELECT filename, original FROM asset_models WHERE id = ?", (model_id,)
+        ).fetchone()
+        if not row or model_format(row[0]).casefold() != "gltf":
+            raise HTTPException(404, "glTF 模型文件不存在。")
+
+        files_root = _model_files_root(app)
+        try:
+            dependencies = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+        if path == row[0]:
+            unavailable = [
+                item for item in dependencies["dependencies"]
+                if item["status"] not in {"present", "embedded"}
+            ]
+            if unavailable:
+                raise HTTPException(
+                    409,
+                    detail={
+                        "message": "glTF 资源不完整，已阻止预览加载。",
+                        "missing_files": dependencies["missing_files"],
+                        "unavailable_count": len(unavailable),
+                    },
+                )
+
+            dependency_paths = {
+                item["path"]
+                for item in dependencies["dependencies"]
+                if item["status"] == "present"
+            }
+            if row[0] in dependency_paths:
+                raise HTTPException(409, "依赖路径与主模型文件冲突，已阻止预览加载。")
+
+            total_bytes = 0
+            try:
+                for dependency_path in dependency_paths:
+                    content = _read_model_dependency(
+                        files_root,
+                        model_id,
+                        dependency_path,
+                        max_bytes=MAX_GLTF_PREVIEW_RESOURCE_BYTES,
+                    )
+                    total_bytes += len(content)
+                    if total_bytes > MAX_GLTF_PREVIEW_TOTAL_BYTES:
+                        raise ValueError("glTF 依赖总大小超过预览限制。")
+            except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+                raise HTTPException(409, "glTF 依赖已缺失或超过预览大小限制。") from exc
+
+            return Response(
+                row[1],
+                media_type="model/gltf+json",
+                headers={
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "private, no-store",
+                },
+            )
+
+        allowed_paths = {
+            item["path"]
+            for item in dependencies["dependencies"]
+            if item["status"] == "present"
+        }
+        if path not in allowed_paths or path == row[0]:
+            raise HTTPException(404, "此 glTF 资源不在模型声明的本地依赖中。")
+
+        try:
+            content = _read_model_dependency(
+                files_root,
+                model_id,
+                path,
+                max_bytes=MAX_GLTF_PREVIEW_RESOURCE_BYTES,
+            )
+        except (FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(409, "glTF 依赖已缺失或超过预览大小限制。") from exc
+        media_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        return Response(
+            content,
+            media_type=media_type,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
 
     @app.get(
         "/api/asset-models/{model_id}/offline-package",
