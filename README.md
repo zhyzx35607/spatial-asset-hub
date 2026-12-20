@@ -66,11 +66,12 @@ python -m zipfile -e "模型离线包.zip" ./offline-model
 
 ### 最小冒烟命令
 
-安装后端和前端依赖、完成前端构建后，可从仓库根目录运行以下命令。浏览器冒烟命令还需要已安装的 Playwright 和 Chromium：
+以下命令从仓库根目录运行；后端和前端测试分别需要安装对应依赖。`smoke_gltf_path_first_use.py` 单独运行时只需 Python 3.11+ 标准库，且 `TMPDIR` 应指向仓库外已有目录；后两个 glTF 命令是浏览器烟测，还需要 Python Playwright、Chromium 和已有前端构建：
 
 ```bash
 (cd backend && python -m pytest -q)
 (cd frontend && npm run test && npm run build)
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_gltf_path_first_use.py
 python scripts/smoke_gltf_dependency_check.py
 python scripts/smoke_gltf_offline_package.py
 ```
@@ -226,7 +227,7 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
         └── base-color.png
 ```
 
-补齐文件后再次点击“检查关联文件”即可重新读取当前状态。`data:` URI 和通过 `bufferView` 内嵌的图片无需单独提供外部文件；若该 `bufferView` 所属缓冲区仍引用外部 `.bin`，则仍需提供该 `.bin`。`http`、`https` 远程引用显示为未检查，检查过程不会联网，不能据此判定远程文件存在。绝对路径、越出模型目录的相对路径或指向模型目录外的符号链接引用会被阻止，模型目录本身也不得为符号链接；不读取被阻止引用的目标，也不在结果中暴露服务器绝对路径。中文缺件清单只列出本地缺失文件；“未发现缺失文件”不代表远程引用、被阻止的引用或文件内容已通过验证。
+若检查提示缺件，不会生成可用的离线包；点击“复制中文缺件清单”，按清单从原始交付资料补齐上述 `<model_id>/` 目录中的文件，并保持引用目录结构，然后再次点击“检查关联文件”确认恢复。`data:` URI 和通过 `bufferView` 内嵌的图片无需单独提供外部文件；若该 `bufferView` 所属缓冲区仍引用外部 `.bin`，则仍需提供该 `.bin`。`http`、`https` 远程引用显示为未检查，检查过程不会联网，不能据此判定远程文件存在。绝对路径、越出模型目录的相对路径或指向模型目录外的符号链接引用会被阻止，模型目录本身也不得为符号链接；不读取被阻止引用的目标，也不在结果中暴露服务器绝对路径。中文缺件清单只列出本地缺失文件；“未发现缺失文件”不代表远程引用、被阻止的引用或文件内容已通过验证。
 
 #### 从详情页下载与解压使用
 
