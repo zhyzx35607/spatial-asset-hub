@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from backend.app.qr_auth import Principal
+from app.qr_auth import Principal
 
 REPAIR_ROLES = ("admin", "manager", "requester")
 READ_REPAIR_ROLES = (*REPAIR_ROLES, "auditor")

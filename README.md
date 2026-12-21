@@ -54,7 +54,13 @@ npm run dev -- --host 0.0.0.0
 
 浏览器访问 <http://localhost:5173/auth/login?next=/>，使用 `demo-admin` / `demo-admin-pass-local-only` 登录。后端接口文档位于 <http://localhost:8000/docs>。也可以按下方“安装与一键运行”使用 Docker Compose，在 <http://localhost:8000/auth/login?next=/> 访问应用。
 
-后端启动时自动初始化 SQLite 并写入虚构的演示空间和设备，无需手动导入房间 CSV。默认数据库为 `backend/spatial_asset_hub.db`，重启后保留数据；模型样例不会自动关联资产，需要按下方步骤手动导入。以上账号、口令与非安全 Cookie 仅适用于本机开发。
+后端启动时自动初始化 SQLite 并写入虚构的演示空间和设备，无需手动导入房间 CSV。默认数据库为 `backend/spatial_asset_hub.db`，重启后保留数据；模型样例不会自动关联资产，需要手动导入。以上账号、口令与非安全 Cookie 仅适用于本机开发。
+
+导入两份 OBJ 样例后，可在 STK-101 房间设备清单的场景资产预览画廊查看模型：
+
+1. 打开资产详情 `/assets/EQ-STK-101-001`（研发工作站），在“三维模型”区域导入 [comparison-workstation.obj](frontend/public/sample-data/models/comparison-workstation.obj)。
+2. 打开 `/assets/EQ-STK-101-002`（热成像巡检仪），同样导入 [comparison-inspection-camera.obj](frontend/public/sample-data/models/comparison-inspection-camera.obj)。已有模型时点击“替换模型”。
+3. 返回首页“房间设备清单”，选择 **STK-101**，即可在“场景资产预览画廊”查看两台设备的模型预览；资产详情也可查看单台模型大图。
 
 ### 详情页下载与解压示例
 
@@ -146,11 +152,7 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_scene_asset_bundle.py
 
 支持预览的模型会显示沿 X、Y、Z 模型坐标轴对齐的包围盒尺寸，并可切换包围盒显示；单位未知时标为“模型单位（文件未声明物理单位）”。比例参考以最长轴为 1，仅表示三轴的相对长度，不表示米或毫米。已烘焙到顶点坐标中的变换会计入尺寸；当前解析链不支持场景节点变换。
 
-先按“本地启动”或“安装与一键运行”启动应用，再用 `demo-admin` 登录。演示设备未预置模型，可手动导入两份外形不同的 OBJ 样例：
-
-1. 打开资产详情 `/assets/EQ-STK-101-001`（研发工作站），在“三维模型”区域选择 [comparison-workstation.obj](frontend/public/sample-data/models/comparison-workstation.obj)，点击“导入模型”（已有模型时为“替换模型”）。
-2. 打开 `/assets/EQ-STK-101-002`（热成像巡检仪），同样导入 [comparison-inspection-camera.obj](frontend/public/sample-data/models/comparison-inspection-camera.obj)。详情页可查看大图。
-3. 返回首页顶部的“房间设备清单”，选择 **STK-101**，在“场景资产预览画廊”查看两台设备的模型预览。样例的尺寸与单位边界见下方“模型对照样例与尺寸边界”。
+演示设备未预置模型。按“快速上手”导入两份外形不同的 OBJ 样例，并在 **STK-101** 的“房间设备清单”上方“场景资产预览画廊”查看预览；详情页可查看单台模型大图。样例的尺寸与单位边界见下方“模型对照样例与尺寸边界”。
 
 如需验证格式回退，可为 `EQ-A105-001` 导入旧样例 [workstation.obj](backend/sample_data/models/workstation.obj)，为 `EQ-A105-002` 导入 [camera.ply](backend/sample_data/models/camera.ply)。后者会提示“暂不支持预览”，但仍保留文件名、类型和可下载的原文件；A105 的“房间设备清单”中也可查看对应状态。
 
@@ -161,7 +163,7 @@ export TMPDIR="${TMPDIR:-/tmp}"
 bash scripts/smoke_model_dimensions.sh
 ```
 
-验证当前模型上传、详情页 PNG 预览、资产目录缩略图、由缩略图重新打开详情及“下载原文件”操作，可运行真实浏览器烟测。它会自动启动并关闭独立的 FastAPI 服务，将 SQLite 数据库、模型存储和日志置于临时目录。运行需要后端依赖、Python Playwright、已有 Chromium，以及 API 模式的生产前端构建。激活项目虚拟环境后，可从仓库根目录执行以下命令。
+真实浏览器烟测会登录应用，通过资产详情表单为 `EQ-STK-101-001` 上传工作站 OBJ 样例，检查模型元数据和详情页 PNG 预览，再下载原文件并比对字节。随后它会检查资产目录缩略图，点击缩略图重新打开对应详情并检查大图；三处 PNG 都会验证响应、成功解码且含有可见几何像素。烟测还会验证匿名访问和缓存策略，并自动启动、关闭独立的 FastAPI 服务，将 SQLite 数据库、模型存储和日志置于临时目录。运行需要后端依赖、Python Playwright、已有 Chromium，以及 API 模式的生产前端构建。激活项目虚拟环境后，可从仓库根目录执行以下命令。
 
 ```bash
 python -m pip install -r backend/requirements.txt playwright
@@ -170,7 +172,7 @@ export TMPDIR="${TMPDIR:-/tmp}"
 python scripts/smoke_spatial_current_preview.py "$TMPDIR/spatial-current-preview-smoke"
 ```
 
-烟测复用本机已准备好的 Chromium，默认检查 Playwright 可执行路径及 `$HOME/.cache/ms-playwright`。缓存位于其他位置时设置 `PLAYWRIGHT_BROWSERS_PATH`，也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。证据保留在指定的 `$TMPDIR/spatial-current-preview-smoke/`，包括三张成功流程截图、页面操作失败时尝试保存的 `99-failure-*.png`、`report.json`、`browser-errors.json` 和脱敏后的 `app.log`。报告会列出同源 PNG 与几何像素检查、原文件下载字节比对结果及浏览器错误。
+烟测复用本机已准备好的 Chromium，默认检查 Playwright 可执行路径及 `$HOME/.cache/ms-playwright`。缓存位于其他位置时设置 `PLAYWRIGHT_BROWSERS_PATH`，也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。证据保留在指定的 `$TMPDIR/spatial-current-preview-smoke/`：成功流程生成 `01-uploaded-detail.png`、`02-catalog-thumbnail.png` 和 `03-reopened-detail.png`；页面操作失败时会尝试保存 `99-failure-*.png`；同时写入 `report.json`、`browser-errors.json` 和脱敏后的 `app.log`。报告记录上传和原文件下载字节比对、三处图像检查、浏览器捕获的资源响应、匿名访问状态、截图名称及浏览器错误。
 
 ### glTF 关联文件检查与离线包
 

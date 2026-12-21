@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from backend.app.qr_auth import Principal
+from app.qr_auth import Principal
 
 LOCAL_TIMEZONE = ZoneInfo("Asia/Shanghai")
 BOOKING_ROLES = ("admin", "manager", "requester")

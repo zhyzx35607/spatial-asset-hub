@@ -29,8 +29,13 @@ dev = [
   "zxing-cpp>=2.2.0",
 ]
 
+[tool.setuptools.package-dir]
+"" = "."
+spatial_asset_hub = "../spatial_asset_hub"
+
 [tool.setuptools.packages.find]
-include = ["app*"]
+where = [".", ".."]
+include = ["app*", "spatial_asset_hub*"]
 exclude = ["sample_data*"]
 
 [tool.pytest.ini_options]

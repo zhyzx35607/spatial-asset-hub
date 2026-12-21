@@ -12,7 +12,7 @@ from fastapi import Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.app.qr_auth import Principal
+from app.qr_auth import Principal
 
 READ_ROLES = ("admin", "manager", "requester", "auditor")
 WRITE_ROLES = ("admin", "manager", "requester")

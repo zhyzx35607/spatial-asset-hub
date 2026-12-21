@@ -6,7 +6,7 @@ import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from backend.app.depreciation import money, straight_line_value
+from app.depreciation import money, straight_line_value
 
 
 def warranty_status(expiry_date: str | date | None, today: date | None = None) -> str:

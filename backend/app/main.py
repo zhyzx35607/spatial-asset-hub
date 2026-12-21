@@ -28,6 +28,7 @@ for source_root in Path(__file__).resolve().parents:
     if (source_root / "spatial_asset_hub").is_dir():
         sys.path.insert(0, str(source_root))
         break
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from .analytics import capture_utilization
 from spatial_asset_hub.asset_labels.api import register_asset_label_routes

@@ -27,7 +27,7 @@ from spatial_asset_hub.asset_checkout import (
     update_due_date,
 )
 
-from backend.app.qr_auth import Principal
+from app.qr_auth import Principal
 
 CHECKOUT_ROLES = ("admin", "manager", "requester")
 
