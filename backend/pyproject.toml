@@ -29,6 +29,10 @@ dev = [
   "zxing-cpp>=2.2.0",
 ]
 
+[tool.setuptools.packages.find]
+include = ["app*"]
+exclude = ["sample_data*"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

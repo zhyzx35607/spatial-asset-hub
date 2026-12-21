@@ -42,7 +42,7 @@ export SPATIAL_HUB_COOKIE_SECURE=false
 uvicorn app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
 ```
 
-在第二个终端启动前端开发服务器：
+在第二个终端从仓库根目录启动前端开发服务器：
 
 ```bash
 cd frontend
@@ -51,6 +51,8 @@ npm run dev -- --host 0.0.0.0
 ```
 
 浏览器访问 <http://localhost:5173/auth/login?next=/>，使用 `demo-admin` / `demo-admin-pass-local-only` 登录。后端接口文档位于 <http://localhost:8000/docs>。也可以按下方“安装与一键运行”使用 Docker Compose，在 <http://localhost:8000/auth/login?next=/> 访问应用。
+
+后端启动时自动初始化 SQLite 并写入虚构的演示空间和设备，无需手动导入房间 CSV。默认数据库为 `backend/spatial_asset_hub.db`，重启后保留数据；模型样例不会自动关联资产，需要按下方步骤手动导入。以上账号、口令与非安全 Cookie 仅适用于本机开发。
 
 ### 详情页下载与解压示例
 
@@ -140,11 +142,13 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_scene_asset_bundle.py
 
 支持预览的模型会显示沿 X、Y、Z 模型坐标轴对齐的包围盒尺寸，并可切换包围盒显示；单位未知时标为“模型单位（文件未声明物理单位）”。比例参考以最长轴为 1，仅表示三轴的相对长度，不表示米或毫米。已烘焙到顶点坐标中的变换会计入尺寸；当前解析链不支持场景节点变换。
 
-先按“安装与一键运行”或“本地开发”启动应用，再用 `demo-admin` 登录。演示设备未预置模型，可手动导入仓库中的两个样例：
+先按“本地启动”或“安装与一键运行”启动应用，再用 `demo-admin` 登录。演示设备未预置模型，可手动导入两份外形不同的 OBJ 样例：
 
-1. 打开“资产借还与到期”中的“设备登记与二维码标签”，搜索 `EQ-A105-001`，点击设备名称 **Edge AI Workstation** 进入独立资产详情页，而不是点击“登记借还”。
-2. 选择 [workstation.obj](backend/sample_data/models/workstation.obj)，点击“导入模型”（已有模型时为“替换模型”）。在详情页查看大图，返回并刷新列表查看缩略图。A105 的“房间设备清单”也显示该缩略图。
-3. 用同样的方式为 `EQ-A105-002`（Thermal Inspection Camera）导入 [camera.ply](backend/sample_data/models/camera.ply)。对于不支持预览的格式，页面会提示“暂不支持预览”，仍保留文件名、类型和可下载的原文件。
+1. 打开资产详情 `/assets/EQ-STK-101-001`（研发工作站），在“三维模型”区域选择 [comparison-workstation.obj](frontend/public/sample-data/models/comparison-workstation.obj)，点击“导入模型”（已有模型时为“替换模型”）。
+2. 打开 `/assets/EQ-STK-101-002`（热成像巡检仪），同样导入 [comparison-inspection-camera.obj](frontend/public/sample-data/models/comparison-inspection-camera.obj)。详情页可查看大图。
+3. 返回首页顶部的“房间设备清单”，选择 **STK-101**，在“场景资产预览画廊”查看两台设备的模型预览。样例的尺寸与单位边界见下方“模型对照样例与尺寸边界”。
+
+如需验证格式回退，可为 `EQ-A105-001` 导入旧样例 [workstation.obj](backend/sample_data/models/workstation.obj)，为 `EQ-A105-002` 导入 [camera.ply](backend/sample_data/models/camera.ply)。后者会提示“暂不支持预览”，但仍保留文件名、类型和可下载的原文件；A105 的“房间设备清单”中也可查看对应状态。
 
 模型尺寸和包围盒的真实浏览器冒烟测试可在仓库根目录运行：
 
@@ -152,6 +156,17 @@ TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_scene_asset_bundle.py
 export TMPDIR="${TMPDIR:-/tmp}"
 bash scripts/smoke_model_dimensions.sh
 ```
+
+验证当前模型预览上传、资产目录缩略图与重新打开详情页，可运行真实浏览器烟测。它会自动启动并关闭独立的 FastAPI 服务，使用临时 SQLite 数据库、模型存储和日志，不会改动本地开发数据；需要后端依赖、Python Playwright、已有 Chromium，以及 API 模式的生产前端构建。激活项目虚拟环境后，从仓库根目录运行：
+
+```bash
+python -m pip install -r backend/requirements.txt playwright
+(cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
+export TMPDIR="${TMPDIR:-/tmp}"
+python scripts/smoke_spatial_current_preview.py "$TMPDIR/spatial-current-preview-smoke"
+```
+
+烟测复用现有 Chromium，不安装或下载浏览器：默认检查 Playwright 可执行路径及 `$HOME/.cache/ms-playwright`；缓存位于其他位置时设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。证据保留在指定的 `$TMPDIR/spatial-current-preview-smoke/`，包括三张成功流程截图、失败时的 `99-failure-*.png`、`report.json`、`browser-errors.json` 和脱敏后的 `app.log`；报告会列出预览检查结果及浏览器错误。
 
 ### glTF 关联文件检查与离线包
 
