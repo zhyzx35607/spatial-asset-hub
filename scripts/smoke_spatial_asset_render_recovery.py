@@ -156,20 +156,6 @@ def _api_json(response, failures: dict[str, list[dict | str]]) -> dict:
     return response.json()
 
 
-def _upload_model(page, base_url: str, model_path: Path, failures) -> dict:
-    response = page.request.put(
-        f"{base_url}/api/assets/{MODEL_ASSET_ID}/model",
-        multipart={
-            "file": {
-                "name": model_path.name,
-                "mimeType": "application/octet-stream",
-                "buffer": model_path.read_bytes(),
-            }
-        },
-    )
-    return _api_json(response, failures)
-
-
 def _assert_png(image, expected_thumbnail_url: str) -> dict:
     image.wait_for(state="visible")
     details = image.evaluate(
@@ -308,6 +294,7 @@ def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: 
                     page.get_by_label("密码").fill(password)
                     page.get_by_role("button", name="登录", exact=True).click()
                     expect(page).to_have_url(f"{base_url}/")
+                    expect(page.get_by_test_id("room-assets-tab")).to_be_visible()
                     report.setdefault("page_render_checks", {})["application"] = (
                         _assert_page_rendered(page, "空间资产管理")
                     )
@@ -318,24 +305,100 @@ def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: 
                         raise AssertionError(f"登录会话身份异常：{session_user}")
                     report["checks"].append("真实登录进入生产构建的空间资产管理界面")
 
-                    model = _upload_model(page, base_url, MODEL_SAMPLE, failures)
-                    thumbnail_url = model.get("thumbnail_url")
-                    if not thumbnail_url or not model.get("download_url"):
-                        raise AssertionError("模型上传未返回预览图和模型原文件地址。")
-
-                    page.goto(f"{base_url}/assets/{MODEL_ASSET_ID}")
-                    detail = page.locator("#asset-model-preview")
-                    expect(detail).to_contain_text(MODEL_SAMPLE.name)
-                    report["page_render_checks"]["asset_detail"] = _assert_page_rendered(
-                        page, "资产详情"
+                    page.goto(f"{base_url}/")
+                    page.get_by_test_id("room-assets-tab").click()
+                    inventory_page = page.locator(".room-assets-page")
+                    room_picker = inventory_page.get_by_label("选择房间")
+                    room_picker.select_option(label=f"{ROOM_CODE} · 房间盘点演示间")
+                    expect(inventory_page.locator(".selected-room-line")).to_contain_text(ROOM_CODE)
+                    table_row = inventory_page.locator(".asset-table tbody tr").filter(
+                        has_text=MODEL_ASSET_ID
                     )
-                    preview_url = model.get("preview_url")
-                    if not preview_url:
-                        raise AssertionError("模型上传未返回详情页预览图地址。")
+                    expect(table_row).to_contain_text("研发工作站")
+
+                    with page.expect_popup() as detail_popup:
+                        table_row.locator("a.detail-link").click()
+                    detail_page = detail_popup.value
+                    detail_page.wait_for_url(f"{base_url}/assets/{MODEL_ASSET_ID}")
+                    model_form = detail_page.locator("#asset-model-form")
+                    model_input = model_form.get_by_label("选择模型文件")
+                    model_input.set_input_files(str(MODEL_SAMPLE))
+                    detail_page.evaluate(
+                        """expectedPath => {
+                          const key = "__spatialAssetRenderRecoveryUpload";
+                          localStorage.removeItem(key);
+                          const originalFetch = window.fetch.bind(window);
+                          window.fetch = async (...args) => {
+                            const response = await originalFetch(...args);
+                            const request = args[0];
+                            const requestUrl = typeof request === "string" ? request : request.url;
+                            const method = (args[1]?.method ?? request.method ?? "GET").toUpperCase();
+                            const path = new URL(requestUrl, window.location.href).pathname;
+                            if (method === "PUT" && path === expectedPath && response.ok) {
+                              localStorage.setItem(key, JSON.stringify(await response.clone().json()));
+                            }
+                            return response;
+                          };
+                        }""",
+                        f"/api/assets/{MODEL_ASSET_ID}/model",
+                    )
+                    with detail_page.expect_navigation(wait_until="load"):
+                        with detail_page.expect_response(
+                            lambda response: (
+                                response.request.method == "PUT"
+                                and urlsplit(response.url).path
+                                == f"/api/assets/{MODEL_ASSET_ID}/model"
+                            )
+                        ) as upload_response:
+                            model_form.get_by_role("button", name="导入模型").click()
+                    if upload_response.value.status != 200:
+                        raise AssertionError(
+                            "资产详情中的模型表单上传失败，"
+                            f"HTTP {upload_response.value.status}。"
+                        )
+                    upload = detail_page.evaluate(
+                        """() => {
+                          const key = "__spatialAssetRenderRecoveryUpload";
+                          const value = localStorage.getItem(key);
+                          localStorage.removeItem(key);
+                          return value ? JSON.parse(value) : null;
+                        }"""
+                    )
+                    if not isinstance(upload, dict) or upload.get("filename") != MODEL_SAMPLE.name:
+                        raise AssertionError(
+                            f"资产详情中的模型表单未导入预期文件：{upload}"
+                        )
+                    report["checks"].append(
+                        "通过资产详情中的可见模型表单导入本地 OBJ 样例"
+                    )
+
+                    detail = detail_page.locator("#asset-model-preview")
+                    expect(detail).to_contain_text(MODEL_SAMPLE.name)
+                    preview_image = detail.locator("img")
+                    preview_url = upload.get("preview_url")
+                    thumbnail_url = upload.get("thumbnail_url")
+                    download_url = upload.get("download_url")
+                    download_link_url = detail.get_by_role(
+                        "link", name="下载原文件"
+                    ).get_attribute("href")
+                    if not preview_url or not thumbnail_url or not download_url:
+                        raise AssertionError("模型上传未返回预览图和模型原文件地址。")
+                    if preview_image.get_attribute("src") != preview_url:
+                        raise AssertionError("资产详情预览图地址与模型上传响应不一致。")
+                    if download_link_url != download_url:
+                        raise AssertionError("资产详情下载链接与模型上传响应不一致。")
+                    report["page_render_checks"]["asset_detail"] = _assert_page_rendered(
+                        detail_page, "资产详情"
+                    )
                     detail_png = _assert_png(detail.locator("img"), preview_url)
                     report["screenshots"].append("detail-preview.png")
-                    page.screenshot(path=str(output_dir / "detail-preview.png"), full_page=True)
-                    report["checks"].append("资产详情预览成功解码为真实 PNG")
+                    detail_page.screenshot(
+                        path=str(output_dir / "detail-preview.png"), full_page=True
+                    )
+                    report["checks"].append(
+                        "资产详情预览成功解码为真实 PNG"
+                    )
+                    detail_page.close()
 
                     page.goto(f"{base_url}/")
                     page.get_by_test_id("room-assets-tab").click()
@@ -347,18 +410,19 @@ def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: 
                     card = gallery.locator(
                         f".scene-asset-card[data-asset-id='{MODEL_ASSET_ID}']"
                     )
-                    expect(card).to_contain_text(MODEL_SAMPLE.name)
-                    expect(card).to_contain_text("OBJ")
-                    gallery_png = _assert_png(card.locator("img"), thumbnail_url)
-                    report["page_render_checks"]["room_inventory"] = _assert_page_rendered(
-                        page, "房间资产清单"
-                    )
                     table_row = inventory_page.locator(".asset-table tbody tr").filter(
                         has_text=MODEL_ASSET_ID
                     )
                     expect(table_row).to_contain_text(MODEL_SAMPLE.name)
-                    table_png = _assert_png(
+                    expect(card).to_contain_text(MODEL_SAMPLE.name)
+                    expect(card).to_contain_text("OBJ")
+
+                    list_png = _assert_png(
                         table_row.locator(".asset-model-preview img"), thumbnail_url
+                    )
+                    gallery_png = _assert_png(card.locator("img"), thumbnail_url)
+                    report["page_render_checks"]["room_inventory"] = _assert_page_rendered(
+                        page, "房间资产清单"
                     )
                     report["screenshots"].append("room-list-thumbnail-loaded.png")
                     page.screenshot(
@@ -368,6 +432,7 @@ def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: 
                     report["checks"].append(
                         "房间资产列表中的模型预览成功解码为带非背景像素的真实 PNG"
                     )
+
                     report["screenshots"].append("gallery-thumbnail-loaded.png")
                     page.screenshot(
                         path=str(output_dir / "gallery-thumbnail-loaded.png"),
@@ -471,7 +536,7 @@ def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: 
                     _assert_no_unexpected_browser_errors(failures)
                     report["png_checks"] = {
                         "detail": detail_png,
-                        "room_list": table_png,
+                        "room_list": list_png,
                         "gallery": gallery_png,
                     }
                     page.wait_for_load_state("networkidle")
