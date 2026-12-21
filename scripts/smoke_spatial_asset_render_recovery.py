@@ -244,6 +244,16 @@ def _assert_page_rendered(page, label: str) -> dict:
     return details
 
 
+@contextmanager
+def _changed_directory(path: Path):
+    previous = Path.cwd()
+    os.chdir(path)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
+
+
 def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: dict, sensitive: list[str]) -> None:
     from playwright.sync_api import expect, sync_playwright
 
@@ -276,10 +286,31 @@ def _verify_browser(work_dir: Path, output_dir: Path, static_dir: Path, report: 
     }
     expected_paths: set[str] = set()
     report["browser_errors"] = failures
-    with sync_playwright() as playwright:
+    # Chromium's process-singleton socket has a 108-byte Unix pathname limit.
+    # The factory workspace can make an absolute TMPDIR long enough to exceed
+    # that limit, so launch the browser from the isolated work directory with
+    # relative temporary/XDG paths.  The working directory is still inside the
+    # caller-provided TMPDIR, keeping every browser temporary file there.
+    browser_environment = {
+        **environment,
+        "TMPDIR": ".",
+        "TMP": ".",
+        "TEMP": ".",
+        "HOME": ".",
+        "XDG_CONFIG_HOME": "./xdg-config",
+        "XDG_CACHE_HOME": "./xdg-cache",
+        "XDG_RUNTIME_DIR": "./xdg-runtime",
+    }
+    for directory in ("xdg-config", "xdg-cache", "xdg-runtime"):
+        (work_dir / directory).mkdir()
+    # Keep the short working directory until Chromium and its Playwright
+    # driver have both shut down.  Some launch-time helpers resolve relative
+    # XDG paths in the parent process as well as in Chromium itself.
+    with _changed_directory(work_dir), sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=_chromium_executable(playwright),
             args=["--no-sandbox"],
+            env=browser_environment,
         )
         try:
             with browser.new_context(
