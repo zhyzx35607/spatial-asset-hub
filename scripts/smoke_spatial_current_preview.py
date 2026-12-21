@@ -11,7 +11,7 @@ import secrets
 import socket
 import sys
 import tempfile
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,9 +32,10 @@ def sanitize(value, replacements: dict[str, str]):
     if isinstance(value, list):
         return [sanitize(item, replacements) for item in value]
     if isinstance(value, str):
-        for original, replacement in replacements.items():
+        for original, replacement in sorted(replacements.items(), key=lambda item: len(item[0]), reverse=True):
             value = value.replace(original, replacement)
-        return re.sub(r"https?://[^\s\"'<>]+", lambda match: urlsplit(match[0]).path, value)
+        value = re.sub(r"https?://[^\s\"'<>]+", lambda match: urlsplit(match[0]).path, value)
+        return re.sub(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?![\w.])", "<address>", value)
     return value
 
 
@@ -58,6 +59,8 @@ def inspect_image(image, expected_path: str) -> dict:
         """async (image) => {
           await image.decode();
           const response = await fetch(image.currentSrc, {cache: 'no-store'});
+          const source = new URL(image.currentSrc);
+          const resource = new URL(response.url);
           const bytes = new Uint8Array(await response.arrayBuffer());
           const width = image.naturalWidth;
           const height = image.naturalHeight;
@@ -87,7 +90,10 @@ def inspect_image(image, expected_path: str) -> dict:
           }
           const bounds = image.getBoundingClientRect();
           return {
-            path: new URL(image.currentSrc).pathname,
+            path: source.pathname + source.search + source.hash,
+            response_path: resource.pathname + resource.search,
+            same_origin: source.origin === location.origin && resource.origin === location.origin,
+            redirected: response.redirected,
             status: response.status,
             content_type: response.headers.get('content-type'),
             cache_control: response.headers.get('cache-control'),
@@ -102,7 +108,9 @@ def inspect_image(image, expected_path: str) -> dict:
           };
         }"""
     )
-    require(result["path"] == expected_path, f"预览指向错误的模型资源：{result}")
+    require(result["path"] == expected_path and result["response_path"] == expected_path
+            and result["same_origin"] and not result["redirected"],
+            f"预览指向错误的模型资源：{result}")
     require(
         result["status"] == 200
         and (result["content_type"] or "").startswith("image/png")
@@ -133,6 +141,7 @@ def attach_monitors(context, errors: dict, resources: list) -> None:
             errors["http_errors"].append(f"{response.status} {response.request.method} {path}")
         if re.fullmatch(r"/api/asset-models/\d+/(?:thumbnail|preview|download)", path):
             resources.append({"path": path, "status": response.status,
+                              "resource_type": response.request.resource_type,
                               "content_type": response.headers.get("content-type")})
 
     def watch_failed_request(request):
@@ -146,21 +155,49 @@ def attach_monitors(context, errors: dict, resources: list) -> None:
 
 def browser_check(base_url: str, username: str, password: str, evidence: Path, report: dict) -> None:
     from playwright.sync_api import expect, sync_playwright
-    from smoke_scene_asset_gallery import _chromium_executable
+    from smoke_scene_asset_gallery import _chromium_executable, _download_and_compare
 
     with tempfile.TemporaryDirectory(
         prefix="spatial-browser-", dir=tempfile.gettempdir()
-    ) as scratch, sync_playwright() as runtime:
+    ) as scratch, sync_playwright() as runtime, ExitStack() as cleanup:
+        browser_tmpdir = scratch
+        if sys.platform == "linux":
+            # Keep Unix socket paths short while all files remain inside TMPDIR.
+            scratch_fd = os.open(scratch, os.O_RDONLY | os.O_DIRECTORY)
+            cleanup.callback(os.close, scratch_fd)
+            browser_tmpdir = f"/proc/{os.getpid()}/fd/{scratch_fd}"
         browser = runtime.chromium.launch(
-            executable_path=_chromium_executable(runtime), env={**os.environ, "TMPDIR": scratch}
+            executable_path=_chromium_executable(runtime), env={**os.environ, "TMPDIR": browser_tmpdir}
         )
+        cleanup.callback(browser.close)
         context = browser.new_context(viewport={"width": 1440, "height": 1100})
+        cleanup.callback(context.close)
         context.set_default_timeout(30_000)
         attach_monitors(context, report["browser_errors"], report["resource_responses"])
         page = context.new_page()
 
         def screenshot(target, filename: str):
-            target.screenshot(path=str(evidence / filename), full_page=True)
+            target.locator("input").evaluate_all(
+                """(inputs, account) => {
+                  for (const input of inputs) {
+                    if (input.value === account) {
+                      input.setAttribute('data-smoke-account-mask', '');
+                    }
+                  }
+                }""",
+                username,
+            )
+            account_fields = target.locator("input[data-smoke-account-mask]")
+            try:
+                target.screenshot(
+                    path=str(evidence / filename),
+                    full_page=True,
+                    mask=[target.locator('input[type="password"]'), account_fields],
+                )
+            finally:
+                account_fields.evaluate_all(
+                    "fields => fields.forEach(field => field.removeAttribute('data-smoke-account-mask'))"
+                )
             report["screenshots"].append(filename)
 
         try:
@@ -203,6 +240,12 @@ def browser_check(base_url: str, username: str, password: str, evidence: Path, r
             )
             screenshot(page, "01-uploaded-detail.png")
 
+            browser_download = _download_and_compare(
+                page,
+                page.locator("#asset-model-preview").get_by_role("link", name="下载原文件", exact=True),
+                MODEL,
+                Path(scratch) / "downloaded-original.obj",
+            )
             original = context.request.get(base_url + model["download_url"])
             require(original.status == 200 and original.body() == MODEL.read_bytes(),
                     "原文件下载未返回刚上传的真实模型字节。")
@@ -210,7 +253,7 @@ def browser_check(base_url: str, username: str, password: str, evidence: Path, r
                     and original.headers.get("x-content-type-options") == "nosniff",
                     "原文件下载的隐私或 MIME 防护发生变化。")
             report["download"] = {"status": original.status, "byte_length": len(original.body()),
-                                  "matches_uploaded_sample": True}
+                                  "matches_uploaded_sample": True, "browser": browser_download}
 
             row = catalog_row(page, base_url)
             card = row.locator(".asset-model-preview")
@@ -243,6 +286,13 @@ def browser_check(base_url: str, username: str, password: str, evidence: Path, r
             report["checks"].append("下载字节与样例一致；缩略图公开，预览和原文件保持登录限制及缓存策略")
             page.wait_for_load_state("networkidle")
             popup.wait_for_load_state("networkidle")
+            for kind in ("thumbnail", "preview"):
+                require(any(resource["path"] == model[f"{kind}_url"]
+                            and resource["resource_type"] == "image"
+                            and resource["status"] == 200
+                            and (resource["content_type"] or "").startswith("image/png")
+                            for resource in report["resource_responses"]),
+                        f"未捕获浏览器实际加载的 {kind} PNG 响应。")
             require(not any(report["browser_errors"].values()),
                     f"浏览器出现错误：{report['browser_errors']}")
         except Exception:
@@ -250,8 +300,6 @@ def browser_check(base_url: str, username: str, password: str, evidence: Path, r
                 with suppress(Exception):
                     screenshot(active_page, f"99-failure-{index}.png")
             raise
-        finally:
-            browser.close()
 
 
 def verify(static_dir: Path, evidence: Path) -> dict:
@@ -263,8 +311,10 @@ def verify(static_dir: Path, evidence: Path) -> dict:
         "anonymous_access": {}, "screenshots": [],
         "browser_errors": {"console_errors": [], "page_errors": [], "http_errors": [], "failed_requests": []},
     }
+    username = "preview-smoke-admin"
     password, secret = secrets.token_urlsafe(32), secrets.token_hex(32)
     replacements = {password: "<password>", secret: "<session-secret>",
+                    username: "<username>",
                     str(evidence): "<evidence>", str(ROOT): "<repository>",
                     str(static_dir): "<frontend>", str(Path.home()): "<home>",
                     str(Path(tempfile.gettempdir()).resolve()): "<temporary>"}
@@ -278,7 +328,6 @@ def verify(static_dir: Path, evidence: Path) -> dict:
             require((static_dir / "index.html").is_file(),
                     "缺少生产前端；请先运行 npm --prefix frontend run build，或指定 --static-dir。")
             require(MODEL.is_file(), "缺少仓库中的 comparison-workstation.obj 样例。")
-            username = "preview-smoke-admin"
             environment = {
                 **os.environ,
                 "PYTHONDONTWRITEBYTECODE": "1",

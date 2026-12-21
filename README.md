@@ -42,6 +42,8 @@ export SPATIAL_HUB_COOKIE_SECURE=false
 uvicorn app.main:app --app-dir backend --reload --host 0.0.0.0 --port 8000
 ```
 
+后端的包安装入口位于 `backend/pyproject.toml`。如使用 `python -m pip install . playwright`，工作目录应为 `backend`，从仓库根目录可执行 `(cd backend && python -m pip install . playwright)`。
+
 在第二个终端从仓库根目录启动前端开发服务器：
 
 ```bash
@@ -57,6 +59,8 @@ npm run dev -- --host 0.0.0.0
 ### 详情页下载与解压示例
 
 登录后打开资产详情 `/assets/EQ-A105-001`。在“三维模型”区域导入或替换 `.gltf`，先点击“检查关联文件”，确认本地缓冲区和贴图齐全，再点击“下载离线包”。仓库中的 `examples/asset_download/sample-triangle.gltf` 使用内嵌 `data:` 缓冲区，可直接作为不需要外部依赖的示例。
+
+此 glTF 样例用于关联文件检查和离线包下载。查看网页中的 PNG 模型预览时，可按下方“资产模型快速预览”步骤导入 OBJ 样例。
 
 浏览器下载 ZIP 后解压整个文件包，保留模型引用的相对目录：
 
@@ -157,7 +161,7 @@ export TMPDIR="${TMPDIR:-/tmp}"
 bash scripts/smoke_model_dimensions.sh
 ```
 
-验证当前模型预览上传、资产目录缩略图与重新打开详情页，可运行真实浏览器烟测。它会自动启动并关闭独立的 FastAPI 服务，使用临时 SQLite 数据库、模型存储和日志，不会改动本地开发数据；需要后端依赖、Python Playwright、已有 Chromium，以及 API 模式的生产前端构建。激活项目虚拟环境后，从仓库根目录运行：
+验证当前模型上传、详情页 PNG 预览、资产目录缩略图、由缩略图重新打开详情及“下载原文件”操作，可运行真实浏览器烟测。它会自动启动并关闭独立的 FastAPI 服务，将 SQLite 数据库、模型存储和日志置于临时目录。运行需要后端依赖、Python Playwright、已有 Chromium，以及 API 模式的生产前端构建。激活项目虚拟环境后，可从仓库根目录执行以下命令。
 
 ```bash
 python -m pip install -r backend/requirements.txt playwright
@@ -166,7 +170,7 @@ export TMPDIR="${TMPDIR:-/tmp}"
 python scripts/smoke_spatial_current_preview.py "$TMPDIR/spatial-current-preview-smoke"
 ```
 
-烟测复用现有 Chromium，不安装或下载浏览器：默认检查 Playwright 可执行路径及 `$HOME/.cache/ms-playwright`；缓存位于其他位置时设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。证据保留在指定的 `$TMPDIR/spatial-current-preview-smoke/`，包括三张成功流程截图、失败时的 `99-failure-*.png`、`report.json`、`browser-errors.json` 和脱敏后的 `app.log`；报告会列出预览检查结果及浏览器错误。
+烟测复用本机已准备好的 Chromium，默认检查 Playwright 可执行路径及 `$HOME/.cache/ms-playwright`。缓存位于其他位置时设置 `PLAYWRIGHT_BROWSERS_PATH`，也可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。证据保留在指定的 `$TMPDIR/spatial-current-preview-smoke/`，包括三张成功流程截图、页面操作失败时尝试保存的 `99-failure-*.png`、`report.json`、`browser-errors.json` 和脱敏后的 `app.log`。报告会列出同源 PNG 与几何像素检查、原文件下载字节比对结果及浏览器错误。
 
 ### glTF 关联文件检查与离线包
 
