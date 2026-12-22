@@ -1,0 +1,3 @@
+重复组,匹配依据,SHA-256,文件大小（字节）,资产编号,文件名,原文件路径
+重复组 1,SHA-256 + 文件大小,bd6b66e2449a1c5c359f99690a910f8099881db4bdd13584325e5be639d1b342,44,SYNTH-DUP-001,calibration-record-a.txt,/api/assets/SYNTH-DUP-001/original-file
+重复组 1,SHA-256 + 文件大小,bd6b66e2449a1c5c359f99690a910f8099881db4bdd13584325e5be639d1b342,44,SYNTH-DUP-002,calibration-record-copy.txt,/api/assets/SYNTH-DUP-002/original-file
