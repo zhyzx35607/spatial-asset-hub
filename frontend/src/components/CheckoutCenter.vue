@@ -35,6 +35,7 @@ const emit = defineEmits<{
 }>()
 
 type CatalogFilter = CheckoutAvailability | 'all'
+type PreviewStatusFilter = 'available' | 'missing' | ''
 
 const catalogFilters: Array<{ value: CatalogFilter; label: string }> = [
   { value: 'all', label: '全部设备' },
@@ -42,6 +43,10 @@ const catalogFilters: Array<{ value: CatalogFilter; label: string }> = [
   { value: 'checked_out', label: '借出中' },
   { value: 'overdue', label: '已逾期' },
   { value: 'upcoming', label: '即将到期' },
+]
+const previewStatusFilters: Array<{ value: Exclude<PreviewStatusFilter, ''>; label: string }> = [
+  { value: 'available', label: '可预览' },
+  { value: 'missing', label: '无预览' },
 ]
 
 const loanStatuses: Array<{ value: EquipmentLoanStatus; label: string }> = [
@@ -55,6 +60,8 @@ const loanStatuses: Array<{ value: EquipmentLoanStatus; label: string }> = [
 const catalogFilter = ref<CatalogFilter>('all')
 const assetTypeFilter = ref('')
 const assetTagFilter = ref('')
+const assetFileFormatFilter = ref('')
+const previewStatusFilter = ref<PreviewStatusFilter>('')
 const catalogFilterError = ref('')
 let assetsLoadSequence = 0
 let catalogLoadSequence = 0
@@ -93,7 +100,10 @@ const dueDateChangeNote = ref('')
 const roomOptions = computed(() => props.rooms)
 const assetTypeOptions = computed(() => [...new Set(catalogAssets.value.map((asset) => asset.asset_type))].sort())
 const assetTagOptions = computed(() => [...new Set(catalogAssets.value.flatMap(assetTags))].sort())
-const hasCatalogFilters = computed(() => assetTypeFilter.value || assetTagFilter.value || assetSearch.value || roomFilterId.value !== null || catalogFilter.value !== 'all')
+const assetFileFormatOptions = computed(() => [...new Set(catalogAssets.value
+  .map((asset) => asset.model_preview?.format)
+  .filter((format): format is string => Boolean(format?.trim())))].sort())
+const hasCatalogFilters = computed(() => assetTypeFilter.value || assetTagFilter.value || assetFileFormatFilter.value || previewStatusFilter.value || assetSearch.value || roomFilterId.value !== null || catalogFilter.value !== 'all')
 const canManageEquipmentLoans = computed(() => ['admin', 'manager', 'requester'].includes(props.sessionRole ?? ''))
 const visibleAssets = computed(() => {
   const query = assetSearch.value.trim().toLocaleLowerCase()
@@ -122,7 +132,7 @@ const csvUrl = computed(() => spatialApi.equipmentLoansCsvUrl(loanFilters.value)
 const selectedAsset = computed(() => selectedDetail.value?.asset ?? null)
 const dateRangeValid = computed(() => !dueFrom.value || !dueTo.value || dueFrom.value <= dueTo.value)
 
-watch(() => [props.live, catalogFilter.value, assetTypeFilter.value, assetTagFilter.value] as const, () => void loadAssets(), { immediate: true })
+watch(() => [props.live, catalogFilter.value, assetTypeFilter.value, assetTagFilter.value, assetFileFormatFilter.value, previewStatusFilter.value] as const, () => void loadAssets(), { immediate: true })
 watch(() => [props.live, borrowerFilter.value, dueFrom.value, dueTo.value, loanStatus.value] as const, () => void loadLoans(), { immediate: true })
 watch(() => [props.live, props.initialAssetId] as const, ([live, assetId]) => {
   if (live && assetId) {
@@ -188,6 +198,8 @@ async function loadAssets() {
     const matchingAssets = await spatialApi.getEquipmentCheckoutAssets(catalogFilter.value, {
       asset_type: assetTypeFilter.value,
       tag: assetTagFilter.value,
+      file_format: assetFileFormatFilter.value,
+      preview_status: previewStatusFilter.value || undefined,
     })
     if (sequence === assetsLoadSequence) assets.value = matchingAssets
   } catch (err) {
@@ -202,6 +214,8 @@ async function loadAssets() {
 function clearCatalogFilters() {
   assetTypeFilter.value = ''
   assetTagFilter.value = ''
+  assetFileFormatFilter.value = ''
+  previewStatusFilter.value = ''
   catalogFilter.value = 'all'
   roomFilterId.value = null
   assetSearch.value = ''
@@ -570,6 +584,20 @@ async function refreshDashboard() {
           </select>
         </label>
         <label class="checkout-room-filter">
+          <span>文件格式</span>
+          <select v-model="assetFileFormatFilter" class="input-text" aria-label="按文件格式筛选" data-testid="asset-file-format-filter">
+            <option value="">全部格式</option>
+            <option v-for="fileFormat in assetFileFormatOptions" :key="fileFormat" :value="fileFormat">{{ fileFormat }}</option>
+          </select>
+        </label>
+        <label class="checkout-room-filter">
+          <span>预览状态</span>
+          <select v-model="previewStatusFilter" class="input-text" aria-label="按预览状态筛选" data-testid="asset-preview-status-filter">
+            <option value="">全部状态</option>
+            <option v-for="option in previewStatusFilters" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+        </label>
+        <label class="checkout-room-filter">
           <span>房间</span>
           <select v-model.number="roomFilterId" class="input-text" aria-label="按房间筛选">
             <option :value="null">全部房间</option>
@@ -582,6 +610,7 @@ async function refreshDashboard() {
     </div>
 
     <div class="checkout-label-actions">
+      <span data-testid="asset-filter-result-count" role="status">当前筛选结果 {{ visibleAssets.length }} 台</span>
       <span>已勾选 {{ selectedAssetIds.length }} 台</span>
       <button class="btn btn-outline btn-xs" type="button" :disabled="!visibleAssets.length" @click="toggleVisibleAssets">{{ allVisibleSelected ? '取消当前结果' : '全选当前结果' }}</button>
       <button class="btn btn-outline btn-xs" type="button" :disabled="!selectedAssetIds.length" @click="selectedAssetIds = []">清空勾选</button>

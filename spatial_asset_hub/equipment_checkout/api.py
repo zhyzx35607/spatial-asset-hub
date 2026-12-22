@@ -84,6 +84,8 @@ def register_equipment_checkout_routes(app, get_db, auth) -> None:
         q: str = "",
         asset_type: str = Query(default="", max_length=100),
         tag: str = Query(default="", max_length=100),
+        file_format: str = Query(default="", max_length=100),
+        preview_status: Literal["available", "missing"] | None = None,
         conn=Depends(get_db),
     ) -> list[dict]:
         return read_assets(
@@ -92,6 +94,8 @@ def register_equipment_checkout_routes(app, get_db, auth) -> None:
             query=q,
             asset_type=asset_type,
             tag=tag,
+            file_format=file_format,
+            preview_status=preview_status,
         )
 
     @app.get("/api/equipment-checkout/assets/{asset_id}", tags=["设备借用"])

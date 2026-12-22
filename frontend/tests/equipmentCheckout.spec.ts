@@ -87,12 +87,20 @@ it('显示并发借出时的当前借用人及资产和借用记录链接', asyn
   wrapper.unmount()
 })
 
-it('从未筛选资产目录提供类型和标签选项，并将筛选传给借还资产接口', async () => {
+it('从完整目录提供筛选选项，传递文件格式和预览状态并支持清除', async () => {
   const asset: EquipmentCheckoutAsset = {
     asset_id: 'EQ-B206-003',
     name: '数字万用表',
     asset_type: '测量设备',
     tags: ['电气', '校准'],
+    model_preview: {
+      filename: 'multimeter.obj',
+      format: 'OBJ',
+      thumbnail_url: '/api/models/1/thumbnail',
+      preview_url: '/api/models/1/preview',
+      download_url: '/api/models/1/download',
+      triangle_count: 320,
+    },
     serial_number: 'SN-88',
     assigned_room_id: 6,
     assigned_room_code: 'B206',
@@ -103,11 +111,26 @@ it('从未筛选资产目录提供类型和标签选项，并将筛选传给借�
     checkout_due_date: null,
     current_loan_id: null,
   }
+  const missingPreviewAsset: EquipmentCheckoutAsset = {
+    ...asset,
+    asset_id: 'EQ-B206-004',
+    name: '激光测距仪',
+    model_preview: {
+      filename: 'rangefinder.stl',
+      format: 'STL',
+      thumbnail_url: null,
+      preview_url: null,
+      download_url: '/api/models/2/download',
+      triangle_count: null,
+    },
+  }
+  const allAssets = [asset, missingPreviewAsset]
   const getAssets = vi.mocked(spatialApi.getEquipmentCheckoutAssets)
   getAssets.mockImplementation(async (_availability, filters) => {
-    if (filters?.asset_type && filters?.tag) return [asset]
-    if (filters?.asset_type || filters?.tag) return [asset]
-    return [asset]
+    if (filters?.file_format === 'OBJ' || filters?.preview_status === 'available') return [asset]
+    if (filters?.file_format === 'STL' || filters?.preview_status === 'missing') return [missingPreviewAsset]
+    if (filters?.asset_type || filters?.tag) return allAssets.filter((item) => item.asset_type === '测量设备')
+    return allAssets
   })
   vi.mocked(spatialApi.getEquipmentCheckoutLoans).mockResolvedValue([])
 
@@ -117,15 +140,81 @@ it('从未筛选资产目录提供类型和标签选项，并将筛选传给借�
   await flushPromises()
 
   expect(getAssets).toHaveBeenCalledWith('all')
+  expect(wrapper.get('[data-testid="asset-filter-result-count"]').text()).toBe('当前筛选结果 2 台')
   expect(wrapper.get('[data-testid="asset-type-filter"]').text()).toContain('测量设备')
   expect(wrapper.get('[data-testid="asset-tag-filter"]').text()).toContain('校准')
+  expect(wrapper.get('[data-testid="asset-file-format-filter"]').text()).toContain('OBJ')
+  expect(wrapper.get('[data-testid="asset-file-format-filter"]').text()).toContain('STL')
+  expect(wrapper.get('[data-testid="asset-preview-status-filter"]').text()).toContain('可预览')
+  expect(wrapper.get('[data-testid="asset-preview-status-filter"]').text()).toContain('无预览')
 
   await wrapper.get('[data-testid="asset-type-filter"]').setValue('测量设备')
   await flushPromises()
-  expect(getAssets).toHaveBeenLastCalledWith('all', { asset_type: '测量设备', tag: '' })
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '测量设备',
+    tag: '',
+    file_format: '',
+    preview_status: undefined,
+  })
 
   await wrapper.get('[data-testid="asset-tag-filter"]').setValue('校准')
   await flushPromises()
-  expect(getAssets).toHaveBeenLastCalledWith('all', { asset_type: '测量设备', tag: '校准' })
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '测量设备',
+    tag: '校准',
+    file_format: '',
+    preview_status: undefined,
+  })
+
+  await wrapper.get('[data-testid="asset-file-format-filter"]').setValue('OBJ')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '测量设备',
+    tag: '校准',
+    file_format: 'OBJ',
+    preview_status: undefined,
+  })
+  expect(wrapper.get('[data-testid="asset-filter-result-count"]').text()).toBe('当前筛选结果 1 台')
+  expect(wrapper.get('[data-testid="asset-file-format-filter"]').text()).toContain('STL')
+
+  await wrapper.get('[data-testid="asset-file-format-filter"]').setValue('STL')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '测量设备',
+    tag: '校准',
+    file_format: 'STL',
+    preview_status: undefined,
+  })
+  expect(wrapper.get('[data-testid="asset-filter-result-count"]').text()).toBe('当前筛选结果 1 台')
+
+  await wrapper.get('[data-testid="asset-preview-status-filter"]').setValue('available')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '测量设备',
+    tag: '校准',
+    file_format: 'STL',
+    preview_status: 'available',
+  })
+
+  await wrapper.get('[data-testid="asset-file-format-filter"]').setValue('')
+  await wrapper.get('[data-testid="asset-preview-status-filter"]').setValue('missing')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '测量设备',
+    tag: '校准',
+    file_format: '',
+    preview_status: 'missing',
+  })
+  expect(wrapper.get('[data-testid="asset-filter-result-count"]').text()).toBe('当前筛选结果 1 台')
+
+  await wrapper.get('[aria-label="清除设备筛选"]').trigger('click')
+  await flushPromises()
+  expect(getAssets).toHaveBeenLastCalledWith('all', {
+    asset_type: '',
+    tag: '',
+    file_format: '',
+    preview_status: undefined,
+  })
+  expect(wrapper.get('[data-testid="asset-filter-result-count"]').text()).toBe('当前筛选结果 2 台')
   wrapper.unmount()
 })
