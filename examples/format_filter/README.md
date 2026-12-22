@@ -17,10 +17,10 @@
 
 ## 组合筛选
 
-正式房间设备清单接口可以同时接收两个条件，`{room_id}` 替换为目标房间的编号：
+正式设备登记列表接口可以同时接收两个条件：
 
 ```text
-GET /api/rooms/{room_id}/inventory?file_format=OBJ&preview_status=missing
+GET /api/equipment-checkout/assets?file_format=OBJ&preview_status=missing
 ```
 
 `file_format` 根据模型文件扩展名匹配，忽略大小写，也接受带前导点的写法，例如 `.sTl`。没有模型的资产没有文件格式，因此不会匹配任何格式条件。`preview_status=available` 只选择有可用预览的模型，`preview_status=missing` 选择没有可用预览的模型，包含 `PLY` 示例和无模型资产。两个条件同时设置时采用 AND 逻辑。这个夹具中的 `OBJ` 加 `missing` 组合预期为空交集。
@@ -53,3 +53,18 @@ python examples/format_filter/verify.py
 ```
 
 也可以从本目录运行 `python verify.py`。脚本只使用 Python 标准库，成功时输出资产数量、筛选组合数量和 CSV 行数，失败时返回非零状态并指出不一致的字段。
+
+验证正式 FastAPI 入口和导出行为（需要安装 `backend/requirements.txt`，无需前端或浏览器）：
+
+```bash
+python scripts/smoke_spatial_format_filter.py
+```
+
+这个入口会先执行上述夹具验证，再在隔离应用中上传合成模型并调用列表和 CSV 导出 API。脚本的关键断言是：
+
+- 列表匹配数量等于预期，且实际资产编号集合与预期完全一致、没有重复。
+- CSV 资产编号数量及集合与该组预期完全一致，因此没有额外的非匹配资产。
+- 空交集的列表结果为 `[]`，导出结果严格等于六列表头行 `rows == [CSV_HEADER]`。
+- 运行前后全量比较输入目录的相对文件路径和逐文件 SHA-256；任一文件新增、删除或内容变化都会失败。
+
+一次本地实跑（`TMPDIR=/dev/shm/spatial-format-filter-ci-temp python scripts/smoke_spatial_format_filter.py`）通过：8 组匹配数量为 `4, 1, 1, 1, 2, 2, 0, 1`，无匹配组数为 `1`；导出仅包含匹配资产，空结果仅导出表头。前后均为 `8` 个输入文件，前后快照 SHA-256 完全相同，证明文件集合和内容一致。该 smoke 已加入 `.github/workflows/ci.yml` 的 `linked-model-browser-smoke` job。

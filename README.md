@@ -152,9 +152,10 @@ python -m pip install -r backend/requirements.txt playwright
 (cd frontend && npm ci && npm run build)
 python scripts/smoke_asset_library_filters.py
 python scripts/smoke_asset_inventory_export.py
+python scripts/smoke_spatial_format_filter.py
 ```
 
-两个脚本会启动隔离的本地应用。格式筛选脚本还会使用 Playwright，因此本机需要可启动的 Chromium；脚本不会自动下载浏览器。
+三个脚本都会启动隔离的本地应用。前两个脚本验证浏览器页面，需要可启动的 Chromium（不会自动下载）；`smoke_spatial_format_filter.py` 直接调用正式 API，不依赖前端构建或浏览器。
 
 浏览器访问 <http://localhost:8000/auth/login?next=/> 并登录。管理员账号为 `demo-admin` / `demo-admin-pass-local-only`，普通使用者账号为 `demo-user1` / `demo-user1-pass-local-only`。登录后的“RBAC 角色视角”仅用于界面演示，不会替代登录账号或授予借还权限。停止服务：
 
@@ -511,6 +512,14 @@ python scripts/smoke_asset_library_filters.py
 ```
 
 该脚本启动隔离的本地应用，使用合成 OBJ、STL、PLY 与无模型资产检查筛选、数量、空结果和清除恢复；需先在 `frontend` 目录构建前端，并在当前 Python 环境安装后端依赖与 Playwright。脚本复用已安装的 Chromium，不会下载浏览器。
+
+需要直接验证正式筛选 API 与“仅导出匹配资产”行为时，运行无浏览器的 API 冒烟测试：
+
+```bash
+python scripts/smoke_spatial_format_filter.py
+```
+
+脚本用临时 SQLite 数据库、临时模型目录和合成资产启动隔离 FastAPI 应用，并覆盖 `GET /api/equipment-checkout/assets` 与 `POST /api/assets/inventory/export.csv`。成功输出应显示 8 组匹配数 `4, 1, 1, 1, 2, 2, 0, 1`、1 组无匹配；每组导出只含匹配资产，空结果返回 `[]` 且 CSV 仅有六列表头。运行前后会对 `examples/format_filter/` 下所有输入文件的相对路径集合和 SHA-256 内容摘要作全量比较。
 
 ## 房间设备清单按标签筛选
 

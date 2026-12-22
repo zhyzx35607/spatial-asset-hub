@@ -163,6 +163,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_inventory_export.py
+      - name: Verify spatial asset format filtering and matched-only CSV export
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_spatial_format_filter.py
       - name: Verify selected spatial asset bundle download
         env:
           TMPDIR: ${{ runner.temp }}
