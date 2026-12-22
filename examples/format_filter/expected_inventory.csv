@@ -1,0 +1,5 @@
+﻿资产编号,资产名称,文件名,文件格式,文件大小（字节）,当前预览状态
+FF-NONE-004,无模型资产,,,,无模型
+FF-OBJ-001,巡检支架,inspection.obj,OBJ,190,可预览
+FF-PLY-003,相机点云,camera.ply,PLY,194,不可预览
+FF-STL-002,工装夹具,fixture.stl,STL,263,可预览

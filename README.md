@@ -52,6 +52,25 @@ npm run dev -- --host 0.0.0.0
 
 浏览器访问 <http://localhost:5173/auth/login?next=/>，使用 `demo-admin` / `demo-admin-pass-local-only` 登录。后端接口文档位于 <http://localhost:8000/docs>。也可以按下方“安装与一键运行”使用 Docker Compose，在 <http://localhost:8000/auth/login?next=/> 访问应用。
 
+### 格式筛选与导出最短路径
+
+登录后打开首页的“房间设备清单”，选择房间并使用“按文件格式筛选”。`file_format` 按关联三维模型文件的扩展名匹配，不区分大小写，可带前导点。多个条件会同时生效；例如选择 `OBJ` 时，只显示当前房间中关联 OBJ 模型的设备。页面对应的正式房间清单接口如下：
+
+```text
+GET /api/rooms/{room_id}/inventory?file_format=OBJ
+```
+
+需要导出时，打开首页的“房间设备清单”，选择房间并设置设备状态或标签筛选，然后点击“导出资产清单 CSV”。导出范围是当前可见设备，不需要勾选，下载文件名为 `资产清单.csv`。也可以调用同一导出接口：
+
+```bash
+curl -X POST 'http://localhost:8000/api/assets/inventory/export.csv' \
+  -H 'Content-Type: application/json' \
+  -d '{"asset_ids":["EQ-A105-001","EQ-STK-101-002"]}' \
+  -o '资产清单.csv'
+```
+
+筛选字段和 CSV 列定义见下方“资产目录筛选”和“导出正式资产清单 CSV”。
+
 ### 详情页下载与解压示例
 
 登录后打开资产详情 `/assets/EQ-A105-001`。在“三维模型”区域导入或替换 `.gltf`，先点击“检查关联文件”，确认本地缓冲区和贴图齐全，再点击“下载离线包”。仓库中的 `examples/asset_download/sample-triangle.gltf` 使用内嵌 `data:` 缓冲区，可直接作为不需要外部依赖的示例。
@@ -119,6 +138,23 @@ export SPATIAL_HUB_AUTH_USERS_JSON='{"demo-admin":{"password":"demo-admin-pass-l
 export SPATIAL_HUB_COOKIE_SECURE=false
 docker compose up --build
 ```
+
+### 本地安装并验证
+
+不使用 Docker 时，可在仓库根目录安装后端和前端依赖，构建前端后运行格式筛选与 CSV 导出冒烟测试：
+
+```bash
+export SPATIAL_HUB_VENV="${TMPDIR:-/tmp}/venv/spatial-asset-hub"
+mkdir -p "$(dirname "$SPATIAL_HUB_VENV")"
+python3 -m venv "$SPATIAL_HUB_VENV"
+source "$SPATIAL_HUB_VENV/bin/activate"
+python -m pip install -r backend/requirements.txt playwright
+(cd frontend && npm ci && npm run build)
+python scripts/smoke_asset_library_filters.py
+python scripts/smoke_asset_inventory_export.py
+```
+
+两个脚本会启动隔离的本地应用。格式筛选脚本还会使用 Playwright，因此本机需要可启动的 Chromium；脚本不会自动下载浏览器。
 
 浏览器访问 <http://localhost:8000/auth/login?next=/> 并登录。管理员账号为 `demo-admin` / `demo-admin-pass-local-only`，普通使用者账号为 `demo-user1` / `demo-user1-pass-local-only`。登录后的“RBAC 角色视角”仅用于界面演示，不会替代登录账号或授予借还权限。停止服务：
 

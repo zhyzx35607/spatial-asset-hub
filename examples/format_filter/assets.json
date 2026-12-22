@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "description": "格式筛选示例的四项独立资产，模型路径均相对于本目录。",
+  "assets": [
+    {
+      "asset_id": "FF-NONE-004",
+      "name": "无模型资产",
+      "model_path": null,
+      "filename": null,
+      "file_format": null,
+      "preview_status": "missing",
+      "preview_label": "无模型",
+      "model_size_bytes": null
+    },
+    {
+      "asset_id": "FF-OBJ-001",
+      "name": "巡检支架",
+      "model_path": "models/inspection.obj",
+      "filename": "inspection.obj",
+      "file_format": "OBJ",
+      "preview_status": "available",
+      "preview_label": "可预览",
+      "model_size_bytes": 190
+    },
+    {
+      "asset_id": "FF-PLY-003",
+      "name": "相机点云",
+      "model_path": "models/camera.ply",
+      "filename": "camera.ply",
+      "file_format": "PLY",
+      "preview_status": "missing",
+      "preview_label": "不可预览",
+      "model_size_bytes": 194
+    },
+    {
+      "asset_id": "FF-STL-002",
+      "name": "工装夹具",
+      "model_path": "models/fixture.stl",
+      "filename": "fixture.stl",
+      "file_format": "STL",
+      "preview_status": "available",
+      "preview_label": "可预览",
+      "model_size_bytes": 263
+    }
+  ]
+}
