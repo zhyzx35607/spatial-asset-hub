@@ -150,15 +150,11 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_spatial_asset_ci_recovery.py
-      - name: Verify asset contact sheet and offline SVG rendering
+      - name: 验证资产联系表与可离线浏览的 HTML 预览目录
         env:
           TMPDIR: ${{ runner.temp }}
           SMOKE_STATIC_DIR: ${{ github.workspace }}/frontend/dist
         run: python scripts/smoke_asset_contact_sheet.py "${{ runner.temp }}/asset-contact-sheet-smoke"
-      - name: Verify offline asset preview catalog and unchanged source files
-        env:
-          TMPDIR: ${{ runner.temp }}
-        run: python scripts/smoke_asset_preview_catalog.py
       - name: Verify asset type inventory filtering and CSV export
         env:
           TMPDIR: ${{ runner.temp }}
@@ -202,6 +198,9 @@ jobs:
             ${{ runner.temp }}/asset-contact-sheet-smoke/browser-errors.json
             ${{ runner.temp }}/asset-contact-sheet-smoke/contact-sheet.svg
             ${{ runner.temp }}/asset-contact-sheet-smoke/*.png
+            ${{ runner.temp }}/asset-contact-sheet-smoke/catalog/*.json
+            ${{ runner.temp }}/asset-contact-sheet-smoke/catalog/*.html
+            ${{ runner.temp }}/asset-contact-sheet-smoke/catalog/*.png
           retention-days: 7
       - name: Upload spatial asset preview recovery evidence
         if: always()

@@ -18,10 +18,16 @@ from urllib.parse import urlsplit
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
-ROOM_CODE = "STK-101"
-IMAGE_IDS = ("EQ-STK-101-001", "EQ-STK-101-002")
-MISSING_ID = "EQ-STK-101-003"
-SELECTED_IDS = (*IMAGE_IDS, MISSING_ID)
+EXAMPLE_PATH = ROOT / "examples" / "asset_contact_sheet" / "assets.json"
+
+
+def _load_example():
+    example = json.loads(EXAMPLE_PATH.read_text(encoding="utf-8"))
+    assets = example["assets"]
+    asset_ids = [asset["asset_id"] for asset in assets]
+    if len(assets) != 3 or len(set(asset_ids)) != 3 or sum(asset["preview"] is not None for asset in assets) != 2:
+        raise ValueError("合成示例必须包含三项不同资产、两张图片和一项缺图。")
+    return example
 
 
 def _sanitize(value, sensitive):
@@ -38,19 +44,20 @@ def _sanitize(value, sensitive):
     return value
 
 
-def _prepare_images(work_dir):
+def _prepare_images(work_dir, assets):
     from PIL import Image, ImageDraw
 
     fixtures = {}
-    for asset_id, filename, size, color in (
-        (IMAGE_IDS[0], "catalog-red.png", (240, 160), (170, 32, 36)),
-        (IMAGE_IDS[1], "catalog-blue.jpg", (160, 220), (24, 68, 171)),
-    ):
-        image = Image.new("RGB", size, color)
-        ImageDraw.Draw(image).rectangle((15, 20, size[0] - 15, size[1] // 2), fill=(255, 194, 37))
-        path = work_dir / filename
+    for asset in assets:
+        preview = asset["preview"]
+        if preview is None:
+            continue
+        size = tuple(preview["size"])
+        image = Image.new("RGB", size, tuple(preview["background_rgb"]))
+        ImageDraw.Draw(image).rectangle((15, 20, size[0] - 15, size[1] // 2), fill=tuple(preview["foreground_rgb"]))
+        path = work_dir / preview["filename"]
         image.save(path)
-        fixtures[asset_id] = path
+        fixtures[asset["asset_id"]] = path
     return fixtures
 
 
@@ -64,10 +71,11 @@ def _download(page, button, destination, filename):
     return destination.read_bytes()
 
 
-def _verify_offline(browser, catalog, output_dir, assets, thumbnails, failures):
+def _verify_offline(browser, catalog, output_dir, assets, thumbnails, selected_ids, room_code, failures):
     from playwright.sync_api import expect
     from smoke_scene_asset_gallery import _attach_browser_monitors
 
+    first_image_id, second_image_id = thumbnails
     with browser.new_context(offline=True, service_workers="block", viewport={"width": 1440, "height": 1000}) as context:
         _attach_browser_monitors(context, failures)
 
@@ -84,16 +92,16 @@ def _verify_offline(browser, catalog, output_dir, assets, thumbnails, failures):
         expect(page.get_by_role("heading", name="设备预览目录", exact=True)).to_be_visible()
         expect(page.locator("script[src], link[href], iframe, object, embed")).to_have_count(0)
         cards = page.locator(".asset-card")
-        expect(cards).to_have_count(len(SELECTED_IDS))
+        expect(cards).to_have_count(len(selected_ids))
         for asset_id, asset in assets.items():
-            if asset_id not in SELECTED_IDS:
+            if asset_id not in selected_ids:
                 expect(page.locator("body")).not_to_contain_text(asset_id)
                 expect(page.locator("body")).not_to_contain_text(asset["name"])
                 continue
             card = cards.filter(has=page.get_by_role("heading", name=asset["name"], exact=True))
             expect(card).to_have_count(1)
             expect(card).to_contain_text(asset_id)
-            expect(card).to_contain_text(ROOM_CODE)
+            expect(card).to_contain_text(room_code)
             expect(card.locator("dt")).to_have_text(["资产编号", "房间", "类型", "状态", "标签", "序列号", "模型"])
             expect(card.locator("dd").nth(2)).to_have_text(asset["asset_type"] or "未知")
             expect(card.locator("dd").nth(4)).to_have_text("、".join(asset.get("tags") or []) or "无")
@@ -115,11 +123,11 @@ def _verify_offline(browser, catalog, output_dir, assets, thumbnails, failures):
         search = page.get_by_label("按设备名称搜索")
         visible_cards = page.locator(".asset-card:visible")
         for query, expected_ids in (
-            (f"  {assets[IMAGE_IDS[0]]['name'][:2]}  ", (IMAGE_IDS[0],)),
-            (assets[IMAGE_IDS[1]]["name"], (IMAGE_IDS[1],)),
+            (f"  {assets[first_image_id]['name'][:2]}  ", (first_image_id,)),
+            (assets[second_image_id]["name"], (second_image_id,)),
             ("不存在的设备名称", ()),
-            (IMAGE_IDS[0], ()),
-            ("", SELECTED_IDS),
+            (first_image_id, ()),
+            ("", selected_ids),
         ):
             search.fill(query)
             expect(visible_cards).to_have_count(len(expected_ids))
@@ -134,7 +142,10 @@ def _verify_browser(work_dir, output_dir, static_dir, report, sensitive):
     from playwright.sync_api import expect, sync_playwright
     from smoke_scene_asset_gallery import _api_json, _attach_browser_monitors, _chromium_executable, running_app
 
-    fixtures = _prepare_images(work_dir)
+    example = _load_example()
+    selected_ids = tuple(asset["asset_id"] for asset in example["assets"])
+    fixtures = _prepare_images(work_dir, example["assets"])
+    report["example_assets"] = list(selected_ids)
     sources = {asset_id: path.read_bytes() for asset_id, path in fixtures.items()}
     report["source_sha256"] = {asset_id: hashlib.sha256(data).hexdigest() for asset_id, data in sources.items()}
     username, password, secret = "catalog-smoke-admin", secrets.token_urlsafe(32), secrets.token_hex(32)
@@ -171,7 +182,7 @@ def _verify_browser(work_dir, output_dir, static_dir, report, sensitive):
                 page.get_by_test_id("room-assets-tab").click()
                 inventory_page = page.locator(".room-assets-page")
                 room_picker = inventory_page.get_by_label("选择房间")
-                room_picker.select_option(label=f"{ROOM_CODE} · 房间盘点演示间")
+                room_picker.select_option(label=f"{example['room']['code']} · {example['room']['name']}")
                 room_id = room_picker.input_value()
                 expect(inventory_page.locator(".asset-table tbody tr")).to_have_count(5)
                 export_button = page.get_by_test_id("download-asset-html-catalog")
@@ -191,8 +202,12 @@ def _verify_browser(work_dir, output_dir, static_dir, report, sensitive):
                     expect(page.get_by_label(f"上传或替换资产 {asset_id} 的原文件")).to_be_enabled()
                 inventory = _api_json(page.request.get(f"{base_url}/api/rooms/{room_id}/inventory"), failures)
                 assets = {asset["asset_id"]: asset for asset in inventory["assets"]}
-                if assets[MISSING_ID].get("image_preview") or assets[MISSING_ID].get("model_preview"):
-                    raise AssertionError("缺图样例意外包含预览。")
+                for fixture in example["assets"]:
+                    asset = assets[fixture["asset_id"]]
+                    if asset["name"] != fixture["name"]:
+                        raise AssertionError(f"{fixture['asset_id']} 的演示名称与合成示例不一致。")
+                    if fixture["preview"] is None and (asset.get("image_preview") or asset.get("model_preview")):
+                        raise AssertionError("缺图样例意外包含预览。")
                 thumbnails = {}
                 for asset_id, path in fixtures.items():
                     preview = assets[asset_id]["image_preview"]
@@ -209,15 +224,23 @@ def _verify_browser(work_dir, output_dir, static_dir, report, sensitive):
                 checks.append("真实登录、PNG/JPEG 原图片上传及清单刷新成功")
                 for phase in ("before", "after"):
                     if phase == "after":
-                        page.get_by_test_id("asset-contact-sheet-select-visible-images").check()
-                        page.get_by_test_id(f"asset-contact-sheet-select-{MISSING_ID}").check()
                         sheet = page.get_by_test_id("asset-contact-sheet")
-                        expect(sheet.locator(".contact-sheet-card")).to_have_count(len(SELECTED_IDS))
+                        select_visible_assets = page.get_by_test_id("asset-contact-sheet-select-visible-assets")
+                        select_visible_assets.check()
+                        expect(select_visible_assets).to_be_checked()
+                        expect(sheet.locator(".contact-sheet-card")).to_have_count(len(assets))
+                        for asset_id in assets:
+                            expect(page.get_by_test_id(f"asset-contact-sheet-select-{asset_id}")).to_be_checked()
+                        checks.append("通过全选当前结果一次选择五台设备，包含全部缺图条目")
+                        for asset_id in assets:
+                            if asset_id not in selected_ids:
+                                page.get_by_test_id(f"asset-contact-sheet-select-{asset_id}").uncheck()
+                        expect(sheet.locator(".contact-sheet-card")).to_have_count(len(selected_ids))
                         sheet.screenshot(path=str(output_dir / "catalog-selection.png"))
                         catalog = output_dir / "asset-preview-catalog.html"
                         catalog_bytes = _download(page, export_button, catalog, "设备预览目录.html")
                         report["catalog_sha256"] = hashlib.sha256(catalog_bytes).hexdigest()
-                        _verify_offline(browser, catalog, output_dir, assets, thumbnails, failures)
+                        _verify_offline(browser, catalog, output_dir, assets, thumbnails, selected_ids, example["room"]["code"], failures)
                         checks.extend(("真实 UI 导出仅包含所选三台设备", "离线内嵌 PNG 字节匹配、解码和缺图提示通过", "离线名称筛选、无匹配及清空恢复通过"))
                     for asset_id, path in fixtures.items():
                         row = inventory_page.locator(".asset-table tbody tr").filter(has_text=asset_id)
