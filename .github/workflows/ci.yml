@@ -167,6 +167,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_inventory_export.py
+      - name: Verify selected spatial asset bundle download
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_asset_selected_bundle.py
       - name: Verify duplicate asset review flow
         env:
           TMPDIR: ${{ runner.temp }}

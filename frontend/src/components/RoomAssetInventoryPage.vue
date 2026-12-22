@@ -71,6 +71,9 @@ const fileOperationMessage = ref('')
 const uploadingAssetIds = ref<string[]>([])
 const downloadingAssetIds = ref<string[]>([])
 const handoffPackExporting = ref(false)
+const selectedAssetBundleExporting = ref(false)
+const selectedAssetBundleError = ref('')
+const selectedAssetBundleMessage = ref('')
 const inventoryCsvExporting = ref(false)
 const duplicateReviewOpen = ref(false)
 const duplicateReviewLoading = ref(false)
@@ -410,6 +413,33 @@ async function exportSelectedHandoffPack() {
   }
 }
 
+async function exportSelectedAssetBundle() {
+  if (selectedAssetBundleExporting.value) return
+  selectedAssetBundleError.value = ''
+  selectedAssetBundleMessage.value = ''
+  if (!selectedAssetIds.value.length) {
+    selectedAssetBundleError.value = '请先勾选至少一台设备，再下载所选资产包。'
+    return
+  }
+  const assetIds = [...selectedAssetIds.value]
+  selectedAssetBundleExporting.value = true
+  try {
+    const result = await spatialApi.downloadSelectedAssetBundle(assetIds)
+    saveBlob(result.blob, result.filename)
+    const missingPreviewMessage = result.missingPreviewAssetIds.length
+      ? result.missingPreviewAssetIds.join('、')
+      : '无'
+    const missingAssetMessage = result.missingAssetIds.length
+      ? result.missingAssetIds.join('、')
+      : '无'
+    selectedAssetBundleMessage.value = `所选资产包已下载：已打包 ${result.exportedCount} 台设备。原文件缺失资产：${missingAssetMessage}。缺少预览图资产：${missingPreviewMessage}。文件：${result.filename}。`
+  } catch (err) {
+    selectedAssetBundleError.value = (err as Error).message || '无法下载所选资产包。'
+  } finally {
+    selectedAssetBundleExporting.value = false
+  }
+}
+
 function toggleDuplicateReview() {
   duplicateReviewOpen.value = !duplicateReviewOpen.value
   if (duplicateReviewOpen.value && duplicateReview.value === null && !duplicateReviewLoading.value) {
@@ -600,6 +630,17 @@ async function confirmMove() {
         <button type="button" class="refresh-button" :disabled="!selectedLabelAssets.length" @click="selectedLabelAssets = []">清空标签</button>
         <button data-testid="print-room-asset-labels" type="button" class="print-button" :disabled="!live || !selectedLabelAssets.length" @click="emit('print-labels', selectedLabelAssets)">打印所选标签</button>
         <span v-if="selectedAssetIds.length" class="selection-count">已选择 {{ selectedAssetIds.length }} 台</span>
+        <button
+          v-if="live"
+          data-testid="download-selected-asset-bundle"
+          type="button"
+          class="download-button"
+          aria-describedby="selected-asset-bundle-state"
+          :disabled="selectedAssetBundleExporting"
+          @click="exportSelectedAssetBundle"
+        >
+          {{ selectedAssetBundleExporting ? '正在下载所选资产包…' : '下载所选资产包' }}
+        </button>
         <button v-if="live" data-testid="export-selected-handoff-pack" type="button" class="download-button" :disabled="handoffPackExporting" @click="exportSelectedHandoffPack">
           {{ handoffPackExporting ? '正在生成交接包…' : '导出所选交接资产包' }}
         </button>
@@ -771,6 +812,16 @@ async function confirmMove() {
     <p v-if="moveError && !moveDialogOpen" class="state-message error-message" role="alert">{{ moveError }}</p>
     <p v-if="fileOperationMessage" class="move-message" role="status">{{ fileOperationMessage }}</p>
     <p v-if="fileOperationError" class="state-message error-message" role="alert">{{ fileOperationError }}</p>
+    <p
+      id="selected-asset-bundle-state"
+      data-testid="selected-asset-bundle-state"
+      class="move-message"
+      :hidden="!selectedAssetBundleMessage && !selectedAssetBundleError"
+      :class="{ 'error-message': selectedAssetBundleError }"
+      :role="selectedAssetBundleError ? 'alert' : 'status'"
+      :aria-live="selectedAssetBundleError ? 'assertive' : 'polite'"
+      aria-atomic="true"
+    >{{ selectedAssetBundleError || selectedAssetBundleMessage }}</p>
 
     <p v-if="error" class="state-message error-message" role="alert">{{ error }}</p>
     <p v-else-if="!live" class="state-message">连接空间资产服务后，可查看实时借用与维护状态。</p>

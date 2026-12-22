@@ -122,7 +122,12 @@ def create_app(db_path: str | Path | None = None, seed: bool = True) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Content-Disposition", "X-Exported-Count", "X-Missing-Asset-Ids"],
+        expose_headers=[
+            "Content-Disposition",
+            "X-Exported-Count",
+            "X-Missing-Asset-Ids",
+            "X-Missing-Preview-Asset-Ids",
+        ],
     )
 
     def get_db() -> Iterator[Any]:

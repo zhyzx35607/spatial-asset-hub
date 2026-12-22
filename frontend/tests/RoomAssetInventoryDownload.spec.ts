@@ -11,6 +11,7 @@ vi.mock('../src/services/api', () => ({
     uploadAssetOriginalFile: vi.fn(),
     downloadAssetOriginalFile: vi.fn(),
     downloadAssetHandoffPack: vi.fn(),
+    downloadSelectedAssetBundle: vi.fn(),
     getAssetDuplicateReview: vi.fn(),
   },
 }))
@@ -71,6 +72,17 @@ beforeEach(() => {
     exportedCount: 1,
     missingFileCount: 0,
   })
+  vi.mocked(spatialApi.downloadAssetOriginalFile).mockResolvedValue({
+    blob: new Blob(['file']),
+    filename: 'manual.pdf',
+  })
+  vi.mocked(spatialApi.downloadSelectedAssetBundle).mockResolvedValue({
+    blob: new Blob(['zip'], { type: 'application/zip' }),
+    filename: '所选空间资产.zip',
+    missingPreviewAssetIds: [],
+    missingAssetIds: [],
+    exportedCount: 1,
+  })
   vi.stubGlobal('URL', {
     createObjectURL: vi.fn(() => 'blob:download'),
     revokeObjectURL: vi.fn(),
@@ -84,6 +96,94 @@ afterEach(() => {
 })
 
 describe('房间设备交接包与原文件上传', () => {
+  it('只将勾选的资产编号提交给所选资产包接口并下载 ZIP', async () => {
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
+    })
+    await flushPromises()
+
+    await wrapper.get('input[aria-label="选择设备 电子天平（EQ-102）"]').setValue(true)
+    await wrapper.get('[data-testid="download-selected-asset-bundle"]').trigger('click')
+    await flushPromises()
+
+    expect(spatialApi.downloadSelectedAssetBundle).toHaveBeenCalledTimes(1)
+    expect(spatialApi.downloadSelectedAssetBundle).toHaveBeenCalledWith(['EQ-102'])
+    expect(wrapper.get('[data-testid="selected-asset-bundle-state"]').text()).toBe(
+      '所选资产包已下载：已打包 1 台设备。原文件缺失资产：无。缺少预览图资产：无。文件：所选空间资产.zip。',
+    )
+    expect(URL.createObjectURL).toHaveBeenCalledWith(expect.any(Blob))
+    wrapper.unmount()
+  })
+
+  it('未选择资产时显示提示且不请求所选资产包', async () => {
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
+    })
+    await flushPromises()
+
+    const downloadButton = wrapper.get('[data-testid="download-selected-asset-bundle"]')
+    expect((downloadButton.element as HTMLButtonElement).disabled).toBe(false)
+    await downloadButton.trigger('click')
+
+    expect(wrapper.get('[data-testid="selected-asset-bundle-state"]').attributes('role')).toBe('alert')
+    expect(wrapper.get('[data-testid="selected-asset-bundle-state"]').text()).toContain('请先勾选至少一台设备')
+    expect(spatialApi.downloadSelectedAssetBundle).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('完成后报告缺少预览图的资产编号', async () => {
+    vi.mocked(spatialApi.downloadSelectedAssetBundle).mockResolvedValue({
+      blob: new Blob(['zip'], { type: 'application/zip' }),
+      filename: '所选空间资产.zip',
+      missingPreviewAssetIds: ['EQ, 资产'],
+      missingAssetIds: ['EQ-103'],
+      exportedCount: 0,
+    })
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
+    })
+    await flushPromises()
+
+    await wrapper.get('input[aria-label="选择设备 激光测距仪（EQ-101）"]').setValue(true)
+    await wrapper.get('[data-testid="download-selected-asset-bundle"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="selected-asset-bundle-state"]').text()).toContain(
+      '已打包 0 台设备。原文件缺失资产：EQ-103。缺少预览图资产：EQ, 资产。',
+    )
+    wrapper.unmount()
+  })
+
+  it('所选资产包下载失败时显示可见错误', async () => {
+    vi.mocked(spatialApi.downloadSelectedAssetBundle).mockRejectedValue(new Error('下载失败'))
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
+    })
+    await flushPromises()
+
+    await wrapper.get('input[aria-label="选择设备 激光测距仪（EQ-101）"]').setValue(true)
+    await wrapper.get('[data-testid="download-selected-asset-bundle"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="selected-asset-bundle-state"]').attributes('role')).toBe('alert')
+    expect(wrapper.get('[data-testid="selected-asset-bundle-state"]').text()).toBe('下载失败')
+    wrapper.unmount()
+  })
+
+  it('保留原有单项原文件下载', async () => {
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
+    })
+    await flushPromises()
+
+    await wrapper.get('button.download-link').trigger('click')
+    await flushPromises()
+
+    expect(spatialApi.downloadAssetOriginalFile).toHaveBeenCalledWith('EQ-101')
+    expect(wrapper.get('[role="status"]').text()).toContain('已下载资产 EQ-101 的原文件：manual.pdf')
+    wrapper.unmount()
+  })
+
   it('只将选中的资产编号提交给交接包接口', async () => {
     const wrapper = mount(RoomAssetInventoryPage, {
       props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },

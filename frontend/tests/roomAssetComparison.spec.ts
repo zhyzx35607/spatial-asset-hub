@@ -149,7 +149,7 @@ describe('房间设备联动模型对比选择', () => {
     await wrapper.get('[data-testid="close-model-comparison"]').trigger('click')
     expect(wrapper.find('[data-testid="linked-model-comparison"]').exists()).toBe(false)
     expect(wrapper.findAll('.comparison-asset-options input:checked')).toHaveLength(2)
-    await wrapper.get('.inventory-toolbar button.download-button').trigger('click')
+    await wrapper.get('[data-testid="export-selected-handoff-pack"]').trigger('click')
     await flushPromises()
 
     expect(spatialApi.downloadAssetHandoffPack).toHaveBeenCalledTimes(1)

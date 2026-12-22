@@ -229,6 +229,44 @@ export const spatialApi = {
       missingFileCount: Number.isFinite(missingFileCount) ? missingFileCount : 0,
     }
   },
+  downloadSelectedAssetBundle: async (assetIds: string[]) => {
+    const { blob, headers } = await requestBlob('/api/assets/selected-bundle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: assetIds }),
+    })
+    const missingPreviewAssetIds = (headers.get('X-Missing-Preview-Asset-Ids') || '')
+      .split(',')
+      .map((assetId) => {
+        const trimmedAssetId = assetId.trim()
+        try {
+          return decodeURIComponent(trimmedAssetId)
+        } catch {
+          return trimmedAssetId
+        }
+      })
+      .filter(Boolean)
+    const missingAssetIds = (headers.get('X-Missing-Asset-Ids') || '')
+      .split(',')
+      .map((assetId) => {
+        const trimmedAssetId = assetId.trim()
+        try {
+          return decodeURIComponent(trimmedAssetId)
+        } catch {
+          return trimmedAssetId
+        }
+      })
+      .filter(Boolean)
+    const exportedCountHeader = headers.get('X-Exported-Count')
+    const exportedCount = exportedCountHeader === null ? 0 : Number.parseInt(exportedCountHeader, 10)
+    return {
+      blob,
+      filename: responseFilename(headers, '所选空间资产.zip'),
+      missingPreviewAssetIds,
+      missingAssetIds,
+      exportedCount: Number.isFinite(exportedCount) ? exportedCount : 0,
+    }
+  },
   getQuotas: () => requestJson<QuotaSummary>('/api/quotas'),
   getOverview: () => requestJson<DashboardOverview>('/api/analytics/overview'),
   getWorkflows: () => requestJson<WorkflowOrder[]>('/api/workflows'),
