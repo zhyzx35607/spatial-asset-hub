@@ -135,6 +135,9 @@ class Verification:
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=5)
+                debug_log = os.environ.get("SMOKE_DEBUG_APP_LOG")
+                if debug_log:
+                    shutil.copyfile(work / "app.log", debug_log)
 
     def upload(self, page, base_url, model, fixtures):
         from playwright.sync_api import expect
