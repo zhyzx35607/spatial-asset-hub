@@ -131,6 +131,7 @@ describe('资产清单 CSV 正式入口', () => {
 
     expect(spatialApi.downloadAssetInventoryCsv).toHaveBeenCalledTimes(1)
     expect(spatialApi.downloadAssetInventoryCsv).toHaveBeenCalledWith(['EQ-101'])
+    await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:inventory-csv'))
     expect(wrapper.get('[role="status"]').text()).toContain('已导出 1 台设备')
     wrapper.unmount()
   })
@@ -153,6 +154,7 @@ describe('资产清单 CSV 正式入口', () => {
     expect(spatialApi.getRoomInventory).toHaveBeenLastCalledWith(1, 'available')
     expect(spatialApi.downloadAssetInventoryCsv).toHaveBeenCalledTimes(1)
     expect(spatialApi.downloadAssetInventoryCsv).toHaveBeenCalledWith(['EQ-102'])
+    await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:inventory-csv'))
     wrapper.unmount()
   })
 
@@ -195,6 +197,7 @@ describe('资产清单 CSV 正式入口', () => {
     finishExport(csvDownload)
     await flushPromises()
     expect((button.element as HTMLButtonElement).disabled).toBe(false)
+    await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:inventory-csv'))
     wrapper.unmount()
   })
 
@@ -216,6 +219,7 @@ describe('资产清单 CSV 正式入口', () => {
 
     expect(spatialApi.downloadAssetInventoryCsv).toHaveBeenCalledTimes(2)
     expect(URL.createObjectURL).toHaveBeenCalledWith(csvDownload.blob)
+    await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:inventory-csv'))
     wrapper.unmount()
   })
 
