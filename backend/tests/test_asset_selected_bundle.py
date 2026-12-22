@@ -71,10 +71,17 @@ def test_selected_bundle_exports_safe_asset_folders_and_reports_missing_files_an
                 model_asset_id,
             ]
         },
+        headers={"Origin": "http://localhost:5173"},
     )
 
     assert response.status_code == 200, response.text
     assert response.headers["content-type"] == "application/zip"
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+    exposed_headers = {
+        header.strip().lower()
+        for header in response.headers["Access-Control-Expose-Headers"].split(",")
+    }
+    assert "x-missing-preview-asset-ids" in exposed_headers
     assert response.headers["X-Exported-Count"] == "3"
     assert response.headers["X-Missing-Asset-Ids"] == ",".join(
         [no_original_asset_id, unknown_asset_id]
