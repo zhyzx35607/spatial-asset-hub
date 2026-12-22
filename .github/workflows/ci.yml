@@ -170,7 +170,7 @@ jobs:
       - name: Verify duplicate asset review flow
         env:
           TMPDIR: ${{ runner.temp }}
-        run: python scripts/smoke_asset_duplicate_review.py
+        run: python scripts/smoke_spatial_duplicate_assets.py
       - name: Verify glTF dependency checks and original-file preservation
         env:
           TMPDIR: ${{ runner.temp }}
