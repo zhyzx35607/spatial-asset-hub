@@ -71,6 +71,7 @@ const fileOperationMessage = ref('')
 const uploadingAssetIds = ref<string[]>([])
 const downloadingAssetIds = ref<string[]>([])
 const handoffPackExporting = ref(false)
+const inventoryCsvExporting = ref(false)
 const duplicateReviewOpen = ref(false)
 const duplicateReviewLoading = ref(false)
 const duplicateReviewError = ref('')
@@ -95,6 +96,9 @@ const visibleAssets = computed(() => {
   const selectedTags = new Set(selectedTagFilters.value)
   return assets.filter((asset) => assetTags(asset).some((tag) => selectedTags.has(tag)))
 })
+const canExportInventoryCsv = computed(() =>
+  props.live && !loading.value && !inventoryCsvExporting.value && visibleAssets.value.length > 0,
+)
 const visibleImageAssets = computed(() => visibleAssets.value.filter((asset) => asset.image_preview))
 const allVisibleImagesSelected = computed(() =>
   Boolean(visibleImageAssets.value.length && visibleImageAssets.value.every((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id))),
@@ -357,6 +361,23 @@ async function downloadOriginalFile(assetId: string) {
   }
 }
 
+async function exportAssetInventoryCsv() {
+  if (!canExportInventoryCsv.value) return
+  const assetIds = visibleAssets.value.map((asset) => asset.asset_id)
+  inventoryCsvExporting.value = true
+  fileOperationError.value = ''
+  fileOperationMessage.value = ''
+  try {
+    const { blob, filename } = await spatialApi.downloadAssetInventoryCsv(assetIds)
+    saveBlob(blob, filename)
+    fileOperationMessage.value = `已导出 ${assetIds.length} 台设备的资产清单：${filename}。`
+  } catch (err) {
+    fileOperationError.value = (err as Error).message || '无法导出资产清单 CSV。'
+  } finally {
+    inventoryCsvExporting.value = false
+  }
+}
+
 async function exportSelectedHandoffPack() {
   if (handoffPackExporting.value) return
   fileOperationError.value = ''
@@ -582,6 +603,9 @@ async function confirmMove() {
         <button v-if="live" data-testid="export-selected-handoff-pack" type="button" class="download-button" :disabled="handoffPackExporting" @click="exportSelectedHandoffPack">
           {{ handoffPackExporting ? '正在生成交接包…' : '导出所选交接资产包' }}
         </button>
+        <button v-if="live" data-testid="export-asset-inventory-csv" type="button" class="download-button" :disabled="!canExportInventoryCsv" @click="exportAssetInventoryCsv">
+          {{ inventoryCsvExporting ? '正在导出清单…' : '导出资产清单 CSV' }}
+        </button>
         <button
           v-if="live"
           data-testid="toggle-duplicate-review"
@@ -613,7 +637,8 @@ async function confirmMove() {
       </div>
     </div>
     <p v-if="availableTags.length" class="tag-filter-help">标签筛选只影响画廊、清单和对比候选项的显示，不会清除选择；批量操作仍包含被隐藏但仍选中的设备。</p>
-    <p v-if="live" class="tag-filter-help">导出只读取所选资产，不会替换或修改源文件；同名文件按资产目录分别保存，不会覆盖源文件，详情见 ZIP 内“清单.csv”。</p>
+    <p v-if="live" class="tag-filter-help">资产清单 CSV 只导出当前房间按状态和标签筛选后显示的设备，无需勾选。清单包含文件名、格式、文件大小（字节）和预览状态。</p>
+    <p v-if="live" class="tag-filter-help">交接包只读取所选资产，不会替换或修改源文件；同名文件按资产目录分别保存，不会覆盖源文件，详情见 ZIP 内“清单.csv”。</p>
 
     <section v-if="live && duplicateReviewOpen" id="duplicate-review-panel" data-testid="duplicate-review-panel" class="duplicate-review-panel" aria-labelledby="duplicate-review-title">
       <header class="duplicate-review-heading">

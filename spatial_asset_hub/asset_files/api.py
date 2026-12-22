@@ -26,6 +26,10 @@ class BatchDownloadRequest(BaseModel):
     asset_ids: list[str] = Field(max_length=1000)
 
 
+class AssetInventoryExportRequest(BaseModel):
+    asset_ids: list[str] = Field(max_length=1000)
+
+
 def _safe_asset_id(asset_id: str) -> str:
     asset_id = asset_id.strip()
     if (
@@ -77,6 +81,17 @@ def _attachment_header(filename: str) -> str:
     return f"attachment; filename*=UTF-8''{quote(filename, safe='')}"
 
 
+def _safe_csv_cell(value: str) -> str:
+    if value[:1] in {"\t", "\r", "\n"} or value.lstrip(" \t\r\n")[:1] in {
+        "=",
+        "+",
+        "-",
+        "@",
+    }:
+        return "'" + value
+    return value
+
+
 def register_asset_original_file_routes(app, get_db, auth) -> None:
     @app.get("/api/assets/type-inventory", tags=["Asset files"])
     def asset_file_type_inventory(
@@ -123,6 +138,68 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
                 }
             )
         return {"files": files}
+
+    @app.post("/api/assets/inventory/export.csv", tags=["Asset files"])
+    def export_asset_inventory_csv(
+        request: AssetInventoryExportRequest,
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> Response:
+        requested_ids = list(dict.fromkeys(_safe_asset_id(asset_id) for asset_id in request.asset_ids))
+        rows = []
+        if requested_ids:
+            placeholders = ",".join("?" for _ in requested_ids)
+            rows = conn.execute(
+                f"""SELECT a.asset_id, a.name, m.filename,
+                           length(m.original) AS file_size_bytes, m.triangle_count
+                    FROM room_assets AS a
+                    LEFT JOIN asset_models AS m ON m.asset_id = a.asset_id
+                    WHERE a.asset_id IN ({placeholders})""",
+                requested_ids,
+            ).fetchall()
+
+        records = {str(row["asset_id"]): row for row in rows}
+        output = io.StringIO(newline="")
+        writer = csv.writer(output, lineterminator="\r\n")
+        writer.writerow(
+            [
+                "资产编号",
+                "资产名称",
+                "文件名",
+                "文件格式",
+                "文件大小（字节）",
+                "当前预览状态",
+            ]
+        )
+        for asset_id in requested_ids:
+            row = records.get(asset_id)
+            if row is None:
+                continue
+            filename = str(row["filename"] or "")
+            has_model = row["filename"] is not None
+            writer.writerow(
+                [
+                    _safe_csv_cell(str(row["asset_id"] or "")),
+                    _safe_csv_cell(str(row["name"] or "")),
+                    _safe_csv_cell(filename),
+                    _safe_csv_cell(
+                        PurePosixPath(filename).suffix.upper().lstrip(".") or "未知格式"
+                    )
+                    if has_model
+                    else "",
+                    row["file_size_bytes"] if has_model else "",
+                    "可预览" if row["triangle_count"] else "不可预览" if has_model else "无模型",
+                ]
+            )
+
+        return Response(
+            content="\ufeff" + output.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": _attachment_header("资产清单.csv"),
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get("/api/assets/duplicate-review", tags=["Asset files"])
     def review_duplicate_original_files(
