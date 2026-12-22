@@ -1,0 +1,72 @@
+{
+  "description": "每个查询的两个条件同时匹配，asset_ids 保持资产清单顺序。",
+  "filters": [
+    {
+      "name": "不设置筛选",
+      "file_format": null,
+      "preview_status": null,
+      "asset_ids": [
+        "FF-NONE-004",
+        "FF-OBJ-001",
+        "FF-PLY-003",
+        "FF-STL-002"
+      ]
+    },
+    {
+      "name": "OBJ 格式",
+      "file_format": "OBJ",
+      "preview_status": null,
+      "asset_ids": [
+        "FF-OBJ-001"
+      ]
+    },
+    {
+      "name": "带点号且混合大小写的 STL 格式",
+      "file_format": ".sTl",
+      "preview_status": null,
+      "asset_ids": [
+        "FF-STL-002"
+      ]
+    },
+    {
+      "name": "PLY 且没有可用预览",
+      "file_format": "PLY",
+      "preview_status": "missing",
+      "asset_ids": [
+        "FF-PLY-003"
+      ]
+    },
+    {
+      "name": "仅有可用预览",
+      "file_format": null,
+      "preview_status": "available",
+      "asset_ids": [
+        "FF-OBJ-001",
+        "FF-STL-002"
+      ]
+    },
+    {
+      "name": "没有可用预览",
+      "file_format": null,
+      "preview_status": "missing",
+      "asset_ids": [
+        "FF-NONE-004",
+        "FF-PLY-003"
+      ]
+    },
+    {
+      "name": "OBJ 且没有可用预览（空交集）",
+      "file_format": "OBJ",
+      "preview_status": "missing",
+      "asset_ids": []
+    },
+    {
+      "name": "STL 且有可用预览",
+      "file_format": ".STL",
+      "preview_status": "available",
+      "asset_ids": [
+        "FF-STL-002"
+      ]
+    }
+  ]
+}
