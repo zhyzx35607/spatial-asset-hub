@@ -358,6 +358,80 @@ def register_asset_original_file_routes(app, get_db, auth) -> None:
             headers=headers,
         )
 
+    @app.post("/api/assets/selected-bundle", tags=["Asset files"])
+    def download_selected_asset_bundle(
+        request: BatchDownloadRequest,
+        conn: sqlite3.Connection = Depends(get_db),
+        _principal=Depends(auth.require_roles("admin", "manager", "requester", "auditor")),
+    ) -> Response:
+        if not request.asset_ids:
+            raise HTTPException(400, "请至少选择一项资产。")
+
+        requested_ids = list(dict.fromkeys(_safe_asset_id(asset_id) for asset_id in request.asset_ids))
+        placeholders = ",".join("?" for _ in requested_ids)
+        rows = conn.execute(
+            f"""SELECT a.asset_id, a.name,
+                       f.asset_id AS original_file_asset_id,
+                       f.file_name AS original_file_name,
+                       f.file_data AS original_file_data,
+                       m.preview_png AS model_preview_png
+                FROM room_assets AS a
+                LEFT JOIN asset_original_files AS f ON f.asset_id = a.asset_id
+                LEFT JOIN asset_models AS m ON m.asset_id = a.asset_id
+                WHERE a.asset_id IN ({placeholders})""",
+            requested_ids,
+        ).fetchall()
+        records = {str(row["asset_id"]): row for row in rows}
+
+        archive_buffer = io.BytesIO()
+        exported_ids = []
+        missing_asset_ids = []
+        missing_preview_asset_ids = []
+        with ZipFile(archive_buffer, "w", compression=ZIP_DEFLATED) as archive:
+            for asset_id in requested_ids:
+                row = records.get(asset_id)
+                if row is None or row["original_file_asset_id"] is None or row["original_file_data"] is None:
+                    missing_asset_ids.append(asset_id)
+                    continue
+
+                asset_component = _safe_archive_component(asset_id, "资产")
+                name_component = _safe_archive_component(str(row["name"] or ""), "未命名资产")
+                asset_folder = f"资源/{len(exported_ids) + 1:04d}-{name_component}-{asset_component}"
+                filename = _safe_filename(str(row["original_file_name"] or ""))
+                archive.writestr(
+                    f"{asset_folder}/原文件/{filename}",
+                    bytes(row["original_file_data"]),
+                )
+
+                preview_png = bytes(row["model_preview_png"] or b"")
+                if not preview_png:
+                    try:
+                        preview_png = build_image_thumbnail(bytes(row["original_file_data"]))
+                    except ValueError:
+                        preview_png = b""
+                if preview_png:
+                    archive.writestr(f"{asset_folder}/预览图/预览.png", preview_png)
+                else:
+                    missing_preview_asset_ids.append(asset_id)
+                exported_ids.append(asset_id)
+
+        return Response(
+            content=archive_buffer.getvalue(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": _attachment_header("asset-selected-bundle.zip"),
+                "X-Exported-Count": str(len(exported_ids)),
+                "X-Missing-Asset-Ids": ",".join(
+                    quote(asset_id, safe="-._~") for asset_id in missing_asset_ids
+                ),
+                "X-Missing-Preview-Asset-Ids": ",".join(
+                    quote(asset_id, safe="-._~") for asset_id in missing_preview_asset_ids
+                ),
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+        )
+
     @app.post("/api/assets/handoff-pack", tags=["Asset files"])
     def download_asset_handoff_pack(
         request: BatchDownloadRequest,

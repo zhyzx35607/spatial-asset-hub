@@ -45,3 +45,29 @@ it('posts selected asset IDs and parses the handoff pack response headers', asyn
     body: JSON.stringify({ asset_ids: ['EQ-101', 'EQ-102'] }),
   })
 })
+
+it('parses selected asset bundle count and missing asset headers', async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    headers: new Headers({
+      'Content-Disposition': "attachment; filename*=UTF-8''asset-selected-bundle.zip",
+      'X-Exported-Count': '2',
+      'X-Missing-Asset-Ids': 'EQ-404',
+      'X-Missing-Preview-Asset-Ids': 'EQ%2C%20%E8%B5%84%E4%BA%A7',
+    }),
+    blob: async () => new Blob(['zip']),
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(spatialApi.downloadSelectedAssetBundle(['EQ-101', 'EQ-404', 'EQ, 资产'])).resolves.toMatchObject({
+    filename: 'asset-selected-bundle.zip',
+    exportedCount: 2,
+    missingAssetIds: ['EQ-404'],
+    missingPreviewAssetIds: ['EQ, 资产'],
+  })
+  expect(fetchMock).toHaveBeenCalledWith('/api/assets/selected-bundle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ asset_ids: ['EQ-101', 'EQ-404', 'EQ, 资产'] }),
+  })
+})
