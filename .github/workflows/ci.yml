@@ -146,6 +146,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_asset_filter.py
+      - name: Verify spatial asset import and persisted model preview
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_spatial_asset_ci_recovery.py
       - name: Verify asset contact sheet and offline SVG rendering
         env:
           TMPDIR: ${{ runner.temp }}
@@ -190,6 +194,14 @@ jobs:
             ${{ runner.temp }}/asset-contact-sheet-smoke/browser-errors.json
             ${{ runner.temp }}/asset-contact-sheet-smoke/contact-sheet.svg
             ${{ runner.temp }}/asset-contact-sheet-smoke/*.png
+          retention-days: 7
+      - name: Upload spatial asset preview recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatial-asset-preview-recovery-evidence
+          path: ${{ runner.temp }}/spatial-asset-ci-recovery-*/
+          if-no-files-found: ignore
           retention-days: 7
       - name: Upload sanitized glTF dependency check evidence
         if: always()

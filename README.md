@@ -86,6 +86,7 @@ python scripts/smoke_spatial_asset_ci_recovery.py
 ```
 
 脚本启动真实本地应用，以临时 SQLite 数据库登录并上传 `backend/sample_data/models/workstation.obj`，随后检查资产借还列表中的文件信息和 PNG 缩略图、详情页预览，以及刷新后重新打开详情的预览。浏览器控制台错误、页面异常或 HTTP 5xx 都会使回放失败。每次运行会在 `$TMPDIR` 下新建 `spatial-asset-ci-recovery-*` 目录，保存 JSON 报告、服务日志及导入后、列表中和刷新后详情页的浏览器截图；请先将 `TMPDIR` 指向可写的临时目录。
+CI 在 Chromium 浏览器 job 中运行同一烟测，并将报告、服务日志和截图作为 `spatial-asset-preview-recovery-evidence` artifact 保留 7 天。
 
 ## 功能亮点
 
