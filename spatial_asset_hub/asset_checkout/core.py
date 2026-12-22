@@ -364,15 +364,18 @@ def list_assets(
     query: str = "",
     asset_type: str = "",
     tag: str = "",
+    file_format: str = "",
+    preview_status: str | None = None,
     on: date | None = None,
 ) -> list[dict[str, Any]]:
-    """列出资产并支持状态、类型和标签筛选。"""
+    """列出资产并支持状态、类型、标签、模型格式和预览筛选。"""
 
     ensure_checkout_schema(conn)
     clauses: list[str] = []
     params: list[str] = []
     clean_asset_type = asset_type.strip()
     clean_tag = tag.strip()
+    clean_file_format = file_format.strip().removeprefix(".").strip().upper()
     if clean_asset_type:
         clauses.append("a.asset_type = ?")
         params.append(clean_asset_type)
@@ -389,6 +392,44 @@ def list_assets(
             )"""
         )
         params.append(clean_tag)
+    if clean_file_format:
+        if clean_file_format == "未知格式":
+            format_match = (
+                "(instr(filtered_model.filename, '.') = 0 "
+                "OR substr(filtered_model.filename, -1) = '.' "
+                "OR (substr(filtered_model.filename, 1, 1) = '.' "
+                "AND instr(substr(filtered_model.filename, 2), '.') = 0))"
+            )
+            format_params: list[str] = []
+        else:
+            format_match = (
+                "UPPER(substr(filtered_model.filename, -(length(?) + 1))) = '.' || ?"
+            )
+            format_params = [clean_file_format, clean_file_format]
+        clauses.append(
+            f"""EXISTS (
+                SELECT 1 FROM asset_models AS filtered_model
+                WHERE filtered_model.asset_id = a.asset_id
+                  AND {format_match}
+            )"""
+        )
+        params.extend(format_params)
+    if preview_status == "available":
+        clauses.append(
+            """EXISTS (
+                SELECT 1 FROM asset_models AS preview_model
+                WHERE preview_model.asset_id = a.asset_id
+                  AND preview_model.triangle_count
+            )"""
+        )
+    elif preview_status == "missing":
+        clauses.append(
+            """NOT EXISTS (
+                SELECT 1 FROM asset_models AS preview_model
+                WHERE preview_model.asset_id = a.asset_id
+                  AND preview_model.triangle_count
+            )"""
+        )
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = conn.execute(
         f"""SELECT a.asset_id

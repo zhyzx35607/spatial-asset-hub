@@ -2,9 +2,111 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 
 from app.main import create_app
+
+
+def test_equipment_checkout_asset_filters_by_model_format_and_preview_status(client):
+    assets = (
+        ("MODEL-FILTER-OBJ-AVAILABLE", "OBJ preview", "Model"),
+        ("MODEL-FILTER-OBJ-UNSUPPORTED", "OBJ unsupported", "Model"),
+        ("MODEL-FILTER-STL-AVAILABLE", "STL preview", "Model"),
+        ("MODEL-FILTER-PLY-UNSUPPORTED", "PLY unsupported", "Model"),
+        ("MODEL-FILTER-NO-MODEL", "No model", "Model"),
+        ("MODEL-FILTER-UNKNOWN-FORMAT", "Unknown format", "Model"),
+        ("MODEL-FILTER-HIDDEN-FORMAT", "Hidden format", "Model"),
+        ("MODEL-FILTER-TRAILING-FORMAT", "Trailing format", "Model"),
+    )
+    models = (
+        ("MODEL-FILTER-OBJ-AVAILABLE", "tool.v2.OBJ", 320, None),
+        ("MODEL-FILTER-OBJ-UNSUPPORTED", "empty.obj", None, b"preview bytes"),
+        ("MODEL-FILTER-STL-AVAILABLE", "tool.stl", 80, b""),
+        ("MODEL-FILTER-PLY-UNSUPPORTED", "points.ply", 0, b"preview bytes"),
+        ("MODEL-FILTER-UNKNOWN-FORMAT", "README", None, None),
+        ("MODEL-FILTER-HIDDEN-FORMAT", ".hidden", None, None),
+        ("MODEL-FILTER-TRAILING-FORMAT", "model.", None, None),
+    )
+    with sqlite3.connect(client.app.state.db_path) as conn:
+        conn.executemany(
+            "INSERT INTO room_assets (asset_id, name, asset_type) VALUES (?, ?, ?)",
+            assets,
+        )
+        conn.executemany(
+            """INSERT INTO asset_models
+               (asset_id, filename, triangle_count, preview_png, original)
+               VALUES (?, ?, ?, ?, ?)""",
+            [(*model, b"original model bytes") for model in models],
+        )
+
+    by_format = client.get(
+        "/api/equipment-checkout/assets", params={"file_format": "obj"}
+    )
+    assert by_format.status_code == 200
+    assert [item["asset_id"] for item in by_format.json()] == [
+        "MODEL-FILTER-OBJ-AVAILABLE",
+        "MODEL-FILTER-OBJ-UNSUPPORTED",
+    ]
+    dotted_format = client.get(
+        "/api/equipment-checkout/assets", params={"file_format": ".OBJ"}
+    )
+    assert [item["asset_id"] for item in dotted_format.json()] == [
+        "MODEL-FILTER-OBJ-AVAILABLE",
+        "MODEL-FILTER-OBJ-UNSUPPORTED",
+    ]
+    unknown_format = client.get(
+        "/api/equipment-checkout/assets",
+        params={"q": "MODEL-FILTER", "file_format": "未知格式"},
+    )
+    assert unknown_format.status_code == 200
+    assert [item["asset_id"] for item in unknown_format.json()] == [
+        "MODEL-FILTER-HIDDEN-FORMAT",
+        "MODEL-FILTER-TRAILING-FORMAT",
+        "MODEL-FILTER-UNKNOWN-FORMAT",
+    ]
+
+    available = client.get(
+        "/api/equipment-checkout/assets", params={"preview_status": "available"}
+    )
+    assert available.status_code == 200
+    assert [item["asset_id"] for item in available.json()] == [
+        "MODEL-FILTER-OBJ-AVAILABLE",
+        "MODEL-FILTER-STL-AVAILABLE",
+    ]
+    available_previews = {item["asset_id"]: item["model_preview"] for item in available.json()}
+    assert all(preview["preview_url"] for preview in available_previews.values())
+
+    missing = client.get(
+        "/api/equipment-checkout/assets",
+        params={"q": "MODEL-FILTER", "preview_status": "missing"},
+    )
+    assert missing.status_code == 200
+    assert [item["asset_id"] for item in missing.json()] == [
+        "MODEL-FILTER-HIDDEN-FORMAT",
+        "MODEL-FILTER-NO-MODEL",
+        "MODEL-FILTER-OBJ-UNSUPPORTED",
+        "MODEL-FILTER-PLY-UNSUPPORTED",
+        "MODEL-FILTER-TRAILING-FORMAT",
+        "MODEL-FILTER-UNKNOWN-FORMAT",
+    ]
+    missing_previews = {item["asset_id"]: item["model_preview"] for item in missing.json()}
+    assert missing_previews["MODEL-FILTER-NO-MODEL"] is None
+    assert all(
+        preview["preview_url"] is None
+        for asset_id, preview in missing_previews.items()
+        if preview is not None
+    )
+
+    for invalid_status in ("unsupported", "pending"):
+        response = client.get(
+            "/api/equipment-checkout/assets", params={"preview_status": invalid_status}
+        )
+        assert response.status_code == 422
+    excessive_format = client.get(
+        "/api/equipment-checkout/assets", params={"file_format": "x" * 101}
+    )
+    assert excessive_format.status_code == 422
 
 
 def test_asset_checkout_smoke_and_restart(client, authenticated_client_factory):

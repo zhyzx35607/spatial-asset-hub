@@ -240,13 +240,21 @@ export const spatialApi = {
     requestJson<CheckoutDetail>(`/api/checkout/assets/${roomId}`),
   getEquipmentCheckoutAssets: (
     availability: CheckoutAvailability | 'all' = 'all',
-    filters: { asset_type?: string; tag?: string } = {},
+    filters: {
+      asset_type?: string
+      tag?: string
+      file_format?: string
+      preview_status?: 'available' | 'missing'
+    } = {},
   ) => {
     const params = new URLSearchParams({ availability })
     const assetType = filters.asset_type?.trim()
     const tag = filters.tag?.trim()
+    const fileFormat = filters.file_format?.trim()
     if (assetType) params.set('asset_type', assetType)
     if (tag) params.set('tag', tag)
+    if (fileFormat) params.set('file_format', fileFormat)
+    if (filters.preview_status) params.set('preview_status', filters.preview_status)
     return requestJson<EquipmentCheckoutAsset[]>(`/api/equipment-checkout/assets?${params.toString()}`)
   },
   getEquipmentCheckoutAsset: (assetId: string) =>
