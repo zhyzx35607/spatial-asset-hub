@@ -1,0 +1,6 @@
+﻿资产编号,资产名称,文件名,文件格式,文件大小（字节）,当前预览状态
+EQ-STK-101-001,研发工作站,research-workstation.glb,GLB,184320,可预览
+EQ-STK-101-002,热成像巡检仪,thermal-inspection.obj,OBJ,98304,不可预览
+EQ-STK-101-003,便携校准平板,,,,无模型
+EQ-STK-101-004,网络分析仪,network-analyzer.stl,STL,24576,可预览
+EQ-STK-101-005,移动投影设备,,,,无模型
