@@ -388,7 +388,7 @@ TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_dependency_check.py
 
 图片沿用已有的资产原文件上传入口：以 `admin` 或 `manager` 登录，在“房间设备清单”选择房间，在设备所在行的“原文件”列点击“上传/替换”，选择 PNG、JPEG 等图片（也支持 WebP、GIF、BMP、TIFF）。Pillow 图片预览处理上限为 20,000,000 像素；超出上限时不提供图片预览，但已上传的原文件仍可下载。再勾选该行的“联系表”，清单下方即显示图片缩略图、设备名称和资产编号；同一设备同时有图片原文件和模型预览时，联系表优先使用图片。点击联系表中的设备名称或缩略图可打开原资产详情。图片无需导入“三维模型”，也不会替换关联的模型原文件；“下载 SVG 联系表”仍将图片内嵌，下载后可离线查看，打开详情链接则仍需访问并登录原应用。
 
-“联系表”表头的“全选图片”复选框可一次选择当前可见且有图片预览（`image_preview`）的资产，不包含仅有模型或没有图片预览的设备。取消勾选只移除当前可见图片资产的联系表选择，保留被标签筛选隐藏的选择及逐项勾选的仅模型设备，也不改变打印标签、原文件下载或批量移动的选择。
+“联系表”表头的“全选当前结果”复选框可一次选择当前筛选结果中的全部资产，包括仅有模型预览或没有预览图的设备，适合生成完整的预览总览。“全选图片”仍只选择当前可见且有图片预览（`image_preview`）的资产。取消勾选只移除对应的当前可见资产，保留被标签筛选隐藏的选择；取消“全选图片”也保留逐项勾选的仅模型设备。这些操作均不改变打印标签、原文件下载或批量移动的选择。
 
 在仓库根目录复制运行“安装与一键运行”中的 Docker Compose 命令，打开 <http://localhost:8000/auth/login?next=/> 并以 `demo-admin` 登录；也可按“本地开发”启动后访问 <http://localhost:5173/auth/login?next=/>。演示设备未预置模型，下面的 A105 人工操作示例适用于尚未上传图片原文件的设备，用同一份仓库内的虚构 OBJ 样例准备两台设备，仅验证批量生成，不用于外观或尺寸对照，也不需要真实资产资料。
 
@@ -401,19 +401,19 @@ TMPDIR="${RUNNER_TEMP:-/tmp}" python scripts/smoke_gltf_dependency_check.py
 
 ### 导出可离线搜索的 HTML 缩略图目录
 
-在首页顶部打开“房间设备清单”，选择房间及需要的筛选条件，在设备表格“联系表”列勾选要导出的设备；如需包含仅有模型预览或没有预览图的设备，请逐项勾选。清单下方“设备联系表”随选择更新，点击“下载离线 HTML 目录”保存 `设备预览目录.html`。用浏览器直接打开该文件，即可离线按设备名称搜索所选设备，并查看缩略图、资产编号、房间、类型、状态、标签、序列号和已有模型信息。名称搜索忽略大小写，清空搜索恢复全部条目；导出只读取预览图，不修改图片或模型源文件。
+在首页顶部打开“房间设备清单”，选择房间及需要的筛选条件，在设备表格“联系表”列勾选要导出的设备，或使用“全选当前结果”一次加入当前结果中的全部设备（包括仅有模型预览或没有预览图的设备）。清单下方“设备联系表”随选择更新，点击“下载离线 HTML 目录”保存 `设备预览目录.html`。用浏览器直接打开该文件，即可离线按设备名称搜索所选设备，并查看缩略图、资产编号、房间、类型、状态、标签、序列号和已有模型信息。名称搜索忽略大小写，清空搜索恢复全部条目；导出只读取预览图，不修改图片或模型源文件。
 
-没有预览图的条目显示“暂无预览图”；读取预览图失败时显示“预览图无法读取，未嵌入”，其他设备仍正常导出。预览图、样式和搜索脚本均嵌入 HTML，不需要联网或保持原应用运行；目录是导出时的快照，不会自动跟随原清单更新。
+没有预览图的条目显示“暂无预览图”；读取预览图失败时显示“预览图无法读取，未嵌入”，其他设备仍正常导出。预览图、样式和搜索脚本均嵌入 HTML，不需要联网或保持原应用运行；目录只包含本次所选设备的预览和基本信息，不含图片或模型原文件，也不提供离线编辑或三维交互。它是导出时的快照，不会自动跟随原清单更新，不能替代原文件备份。
 
-复用下文“图片联系表真实浏览器冒烟测试”的依赖与 API 前端准备步骤后，从仓库根目录运行：
+脱敏合成示例的数据与说明见 [examples/asset_contact_sheet/](examples/asset_contact_sheet/README.md)，真实烟测会读取其中的 `assets.json`；仓库不预置导出的 HTML。先完成下文的依赖安装与 API 生产前端构建，并确认 `TMPDIR` 是仓库外已存在且可写的临时目录，再从仓库根目录运行以下一条命令生成示例：
 
 ```bash
-python scripts/smoke_asset_preview_catalog.py
+TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_asset_contact_sheet.py
 ```
 
-脚本使用临时 PNG/JPEG 图片，真实登录、上传并导出目录，在禁网浏览器中验证名称搜索、元数据和缺图提示，并核对导出前后的原文件下载字节及源文件 SHA-256。临时工作文件自动清理，报告和截图保留在 `$TMPDIR/asset-preview-catalog-smoke/`。
+命令同时验证 SVG 联系表和离线 HTML 目录；完成后可用浏览器直接打开 `${TMPDIR:-/tmp}/asset-contact-sheet-smoke/catalog/asset-preview-catalog.html`。烟测使用临时生成的 PNG/JPEG 图片，真实登录、上传并导出目录，在禁网浏览器中验证名称搜索、元数据和缺图提示，并核对导出前后的原文件下载字节及源文件 SHA-256。仍可用 `TMPDIR="${TMPDIR:-/tmp}" python scripts/smoke_asset_preview_catalog.py` 单独验证 HTML 目录，其产物保留在 `${TMPDIR:-/tmp}/asset-preview-catalog-smoke/`。
 
-图片联系表真实浏览器冒烟测试（在仓库根目录运行，需要 Python、Node.js/npm 和本机已有的 Chromium；先准备依赖与 API 生产前端，烟测使用隔离的临时数据库并自动启动、清理后端）：
+联系表与离线目录真实浏览器冒烟测试（在仓库根目录运行，需要 Python、Node.js/npm 和本机已有的 Chromium；先准备依赖与 API 生产前端，`TMPDIR` 必须为仓库外已存在且可写的临时目录，烟测使用隔离的临时数据库并自动启动、清理后端）：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -422,12 +422,12 @@ python3 -m venv "$TMPDIR/venv/spatial-hub-ui-smoke"
 source "$TMPDIR/venv/spatial-hub-ui-smoke/bin/activate"
 python -m pip install -r backend/requirements.txt playwright
 (cd frontend && npm ci && env -u GITHUB_ACTIONS npm run build)
-python scripts/smoke_asset_contact_sheet.py "$TMPDIR/asset-contact-sheet-image-smoke"
+python scripts/smoke_asset_contact_sheet.py
 ```
 
 该入口自动定位当前 Python 环境中的 Playwright，并复用本机已安装的 Chromium；烟测本身不安装依赖、不构建前端，也不下载浏览器。若缓存不在默认位置，可先设置 `PLAYWRIGHT_BROWSERS_PATH`，或用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。默认复用 `frontend/dist`，也可设置 `SMOKE_STATIC_DIR` 指向其他已有的 API 生产构建目录。再次运行时只需激活同一虚拟环境；依赖和前端未变时，可跳过上述安装与构建命令。
 
-图片烟测在临时目录生成 PNG 和 JPEG 测试图片，通过真实页面登录、上传资产原文件并使用表头“全选图片”加入联系表，检查缩略图实际解码、设备名称和编号、名称及缩略图打开原资产详情，以及下载 SVG 的图片内嵌和离线可见性，同时检查浏览器控制台错误和页面异常。数据库、测试图片和后端日志写入 `$TMPDIR` 下独立的临时工作目录，结束时自动清理；验证产物保留在 `$TMPDIR/asset-contact-sheet-image-smoke/`，包括 `contact-sheet.svg`、`contact-sheet.png`、`contact-sheet-ui.png`、`report.json` 和 `browser-errors.json`。PNG 截图仅为验证证据，界面下载格式仍为 SVG。
+该入口先通过真实页面登录、上传临时 PNG/JPEG 资产原文件并使用“全选图片”加入联系表，检查缩略图实际解码、设备名称和编号、名称及缩略图打开原资产详情，以及下载 SVG 的图片内嵌和离线可见性；再验证包含缺图条目的离线 HTML 目录，同时检查浏览器控制台错误和页面异常。数据库、测试图片和后端日志写入 `$TMPDIR` 下独立的临时工作目录，结束时自动清理；验证产物保留在 `$TMPDIR/asset-contact-sheet-smoke/`，包括 `contact-sheet.svg`、`contact-sheet.png`、`contact-sheet-ui.png`、`report.json`、`browser-errors.json` 及 `catalog/` 下的 HTML、报告和截图。PNG 截图仅为验证证据，界面下载格式分别为 SVG 联系表和 HTML 目录。
 
 原有的模型联系表冒烟测试保留，可在同一虚拟环境中单独运行：
 

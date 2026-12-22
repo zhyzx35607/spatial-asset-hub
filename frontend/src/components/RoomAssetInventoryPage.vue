@@ -102,6 +102,12 @@ const visibleAssets = computed(() => {
 const canExportInventoryCsv = computed(() =>
   props.live && !loading.value && !inventoryCsvExporting.value && visibleAssets.value.length > 0,
 )
+const allVisibleContactSheetAssetsSelected = computed(() =>
+  Boolean(visibleAssets.value.length && visibleAssets.value.every((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id))),
+)
+const visibleContactSheetAssetsIndeterminate = computed(() =>
+  !allVisibleContactSheetAssetsSelected.value && visibleAssets.value.some((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id)),
+)
 const visibleImageAssets = computed(() => visibleAssets.value.filter((asset) => asset.image_preview))
 const allVisibleImagesSelected = computed(() =>
   Boolean(visibleImageAssets.value.length && visibleImageAssets.value.every((asset) => selectedContactSheetAssetIds.value.includes(asset.asset_id))),
@@ -283,6 +289,13 @@ function toggleContactSheetAsset(assetId: string, checked: boolean) {
   selectedContactSheetAssetIds.value = checked
     ? [...new Set([...selectedContactSheetAssetIds.value, assetId])]
     : selectedContactSheetAssetIds.value.filter((id) => id !== assetId)
+}
+
+function toggleVisibleContactSheetAssets(checked: boolean) {
+  const visibleAssetIds = new Set(visibleAssets.value.map((asset) => asset.asset_id))
+  selectedContactSheetAssetIds.value = checked
+    ? [...new Set([...selectedContactSheetAssetIds.value, ...visibleAssetIds])]
+    : selectedContactSheetAssetIds.value.filter((id) => !visibleAssetIds.has(id))
 }
 
 function toggleVisibleContactSheetImages(checked: boolean) {
@@ -844,6 +857,18 @@ async function confirmMove() {
             </th>
             <th class="selection-cell">
               <span>联系表</span>
+              <label class="contact-sheet-select-all">
+                <input
+                  data-testid="asset-contact-sheet-select-visible-assets"
+                  type="checkbox"
+                  aria-label="选择当前筛选的全部设备加入联系表"
+                  :checked="allVisibleContactSheetAssetsSelected"
+                  :indeterminate.prop="visibleContactSheetAssetsIndeterminate"
+                  :disabled="!visibleAssets.length"
+                  @change="toggleVisibleContactSheetAssets(($event.target as HTMLInputElement).checked)"
+                >
+                <span>全选当前结果</span>
+              </label>
               <label class="contact-sheet-select-all">
                 <input
                   data-testid="asset-contact-sheet-select-visible-images"

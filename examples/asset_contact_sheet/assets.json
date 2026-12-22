@@ -1,0 +1,33 @@
+{
+  "room": {
+    "code": "STK-101",
+    "name": "房间盘点演示间"
+  },
+  "assets": [
+    {
+      "asset_id": "EQ-STK-101-001",
+      "name": "研发工作站",
+      "preview": {
+        "filename": "catalog-red.png",
+        "size": [240, 160],
+        "background_rgb": [170, 32, 36],
+        "foreground_rgb": [255, 194, 37]
+      }
+    },
+    {
+      "asset_id": "EQ-STK-101-002",
+      "name": "热成像巡检仪",
+      "preview": {
+        "filename": "catalog-blue.jpg",
+        "size": [160, 220],
+        "background_rgb": [24, 68, 171],
+        "foreground_rgb": [255, 194, 37]
+      }
+    },
+    {
+      "asset_id": "EQ-STK-101-003",
+      "name": "便携校准平板",
+      "preview": null
+    }
+  ]
+}
