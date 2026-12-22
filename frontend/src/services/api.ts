@@ -148,6 +148,14 @@ export const spatialApi = {
     const params = new URLSearchParams({ status })
     return requestJson<RoomInventoryView>(`/api/rooms/${roomId}/inventory?${params}`)
   },
+  downloadAssetInventoryCsv: async (assetIds: string[]) => {
+    const { blob, headers } = await requestBlob('/api/assets/inventory/export.csv', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: assetIds }),
+    })
+    return { blob, filename: responseFilename(headers, '资产清单.csv') }
+  },
   moveAssets: (payload: { source_room_id: number; target_room_id: number; asset_ids: string[] }, actor: string, role: Role) =>
     requestJson<AssetMovementResult>('/api/asset-movements', {
       method: 'POST',

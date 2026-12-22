@@ -231,6 +231,114 @@ def test_asset_type_inventory_requires_duplicate_review_roles(
     assert client.get("/api/assets/type-inventory").status_code == 401
 
 
+def test_asset_inventory_csv_exports_ordered_metadata_and_sanitizes_cells(client):
+    previewable_asset_id, non_previewable_asset_id, no_model_asset_id = _seeded_asset_ids(
+        client, count=3
+    )
+    with db_session(client.app.state.db_path) as conn:
+        conn.execute(
+            "UPDATE room_assets SET name = ? WHERE asset_id = ?",
+            ("=1+1", previewable_asset_id),
+        )
+        conn.executemany(
+            """INSERT INTO asset_models (asset_id, filename, triangle_count, original)
+               VALUES (?, ?, ?, ?)""",
+            [
+                (previewable_asset_id, "=unsafe.STL", 12, b"stl model bytes"),
+                (non_previewable_asset_id, 'mesh, "scan".obj', 0, b"obj bytes"),
+            ],
+        )
+
+    missing_asset_id = "EQ-SYNTHETIC-MISSING-001"
+    response = client.post(
+        "/api/assets/inventory/export.csv",
+        json={
+            "asset_ids": [
+                non_previewable_asset_id,
+                missing_asset_id,
+                previewable_asset_id,
+                no_model_asset_id,
+                non_previewable_asset_id,
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    assert response.headers["content-type"] == "text/csv; charset=utf-8"
+    assert response.headers["content-disposition"] == (
+        "attachment; filename*=UTF-8''%E8%B5%84%E4%BA%A7%E6%B8%85%E5%8D%95.csv"
+    )
+    csv_text = response.content.decode("utf-8-sig")
+    assert all(line.endswith("\r\n") for line in csv_text.splitlines(keepends=True))
+    rows = list(csv.reader(StringIO(csv_text)))
+    assert rows[0] == [
+        "资产编号",
+        "资产名称",
+        "文件名",
+        "文件格式",
+        "文件大小（字节）",
+        "当前预览状态",
+    ]
+    assert rows[1:] == [
+        [
+            non_previewable_asset_id,
+            client.get(f"/api/assets/{quote(non_previewable_asset_id, safe='')}").json()["name"],
+            'mesh, "scan".obj',
+            "OBJ",
+            str(len(b"obj bytes")),
+            "不可预览",
+        ],
+        [
+            previewable_asset_id,
+            "'=1+1",
+            "'=unsafe.STL",
+            "STL",
+            str(len(b"stl model bytes")),
+            "可预览",
+        ],
+        [
+            no_model_asset_id,
+            client.get(f"/api/assets/{quote(no_model_asset_id, safe='')}").json()["name"],
+            "",
+            "",
+            "",
+            "无模型",
+        ],
+    ]
+
+
+def test_asset_inventory_csv_empty_selection_returns_header_only(client):
+    response = client.post("/api/assets/inventory/export.csv", json={"asset_ids": []})
+
+    assert response.status_code == 200
+    rows = list(csv.reader(StringIO(response.content.decode("utf-8-sig"))))
+    assert rows == [
+        [
+            "资产编号",
+            "资产名称",
+            "文件名",
+            "文件格式",
+            "文件大小（字节）",
+            "当前预览状态",
+        ]
+    ]
+
+
+@pytest.mark.parametrize("role", ["requester", "auditor"])
+def test_asset_inventory_csv_allows_requester_and_auditor_roles(
+    client, authenticated_client_factory, role
+):
+    with authenticated_client_factory(
+        client.app, f"{role}.test", f"synthetic-{role}-pass"
+    ) as role_client:
+        response = role_client.post(
+            "/api/assets/inventory/export.csv", json={"asset_ids": []}
+        )
+
+    assert response.status_code == 200
+
+
 def test_original_file_upload_sanitizes_filename_and_enforces_size_limit(
     client, monkeypatch
 ):
