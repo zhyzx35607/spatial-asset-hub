@@ -13,6 +13,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 运行浏览器冒烟测试还需要 Python Playwright 和可启动的 Chromium。Docker 与持续集成使用 Python 3.12。
 - 只检查本机 `.gltf` 路径时，仅需 Python 3.11+ 标准库；不需要安装后端依赖、Node.js、浏览器或启动服务器。
 - 本地 OBJ 材质／贴图检查和交付 ZIP 同样只需 Python 3.11+ 标准库；最小脱敏样例见 `examples/obj_delivery/`。
+- OBJ 尺寸测量和面数预算命令随 `backend` 可编辑安装提供，无需启动网页应用。
 
 ### 不启动网页：检查本地 glTF
 
@@ -56,6 +57,18 @@ spatial-obj-dimensions examples/obj_dimensions
 尺寸按 OBJ 当前坐标轴的包围盒计算。OBJ 未声明单位时，默认按“模型单位”报告；加 `--unit mm`、`--unit cm` 或 `--unit m` 可显式指定输入坐标单位，结果统一以米显示。目标尺寸用 `--target-size X Y Z` 提供，数值与输入坐标采用同一单位；命令逐轴报告是否超出目标空间。该命令只读输入文件，不会改写或缩放模型；详细边界与样例见下方“本地 OBJ 尺寸测量与目标空间比较”。
 
 该目录刻意包含无顶点的边界样例，因此复制运行会同时报告其他文件并以非零状态提示该样例无法测量；这不会改写任何输入文件。
+
+### 不启动网页：估算本地 OBJ 三角面预算
+
+从仓库根目录安装正式命令并递归扫描样例目录。第一条报告目录内所有 OBJ；第二条只列出估算三角面数超过 3 的模型：
+
+```bash
+python -m pip install -e backend
+spatial-obj-face-budget examples/obj_face_budget
+spatial-obj-face-budget examples/obj_face_budget --max-triangles 3
+```
+
+命令只读文件，按每个 OBJ 多边形面的顶点数减 2 累计估算三角面数；传入 `--max-triangles` 后只列出严格超过该预算的文件，等于预算仍算达标。这不是几何引擎实际三角化或渲染后的精确面数，尤其不能替代对凹多边形、网格拓扑或建模软件修改器结果的检查。样例与估算边界见 `examples/obj_face_budget/README.md`。
 
 ### 本地启动
 

@@ -1,0 +1,8 @@
+# Synthetic convex pentagon fixture.
+o polygon
+v 0 0 0
+v 2 0 0
+v 3 1 0
+v 1.5 2 0
+v 0 1 0
+f 1 2 3 4 5

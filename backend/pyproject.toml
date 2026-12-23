@@ -22,6 +22,7 @@ dependencies = [
 
 [project.scripts]
 spatial-obj-dimensions = "spatial_asset_hub.asset_models.obj_dimensions:main"
+spatial-obj-face-budget = "spatial_asset_hub.asset_models.obj_face_budget_cli:main"
 
 [project.optional-dependencies]
 dev = [
