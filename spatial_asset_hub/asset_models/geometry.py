@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePath
 
-from PIL import Image, ImageDraw, ImageFilter
-
 MAX_VERTICES = 250_000
 MAX_TRIANGLES = 50_000
 PREVIEW_SIZE = (720, 540)
@@ -174,6 +172,8 @@ def _render(
     raw_vertices: list[tuple[float, float, float]],
     raw_triangles: list[tuple[int, int, int]],
 ) -> tuple[bytes, int, tuple[float, float, float], tuple[tuple[float, float], ...]]:
+    from PIL import Image, ImageDraw, ImageFilter
+
     if not raw_vertices or not raw_triangles:
         _fail("模型不包含可预览的三角面。")
 
@@ -327,6 +327,8 @@ def _render(
 def build_preview(filename: str, data: bytes) -> ModelPreview:
     """Build a shaded isometric preview; malformed models raise a Chinese ValueError."""
     try:
+        from PIL import Image
+
         if not isinstance(filename, str) or not isinstance(data, bytes):
             _fail("模型文件名或内容无效。")
         vertices, triangles = _parse_model(filename, data)

@@ -32,6 +32,12 @@ jobs:
       - name: Run pytest suite
         run: pytest -v
 
+      - name: Verify OBJ dimension CLI and read-only behavior
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_spatial_obj_dimensions.py
+
       - name: Run asset label tests
         working-directory: .
         run: python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q

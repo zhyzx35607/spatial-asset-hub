@@ -44,6 +44,19 @@ printf '交付文件与解压目录：%s\n' "$OBJ_WORK"
 
 完整解压后在本地工具中打开 `unpacked/model.obj`，保留 `materials/`、`textures/` 及 `交付清单.txt`。省略 `--output` 仅检查，加 `--json` 输出含引用来源与行号的 JSON。退出码为 `0`（依赖齐全）、`1`（缺件或受阻，不生成 ZIP）、`2`（参数、输入或输出错误）；输出路径必须尚不存在。缺 MTL／缺贴图样例、修复步骤和范围限制见 `examples/obj_delivery/README.md` 及下方“OBJ 材质、贴图检查与交付包”。
 
+### 不启动网页：测量本地 OBJ 尺寸
+
+在仓库根目录安装后端包即可使用正式命令；下面两行可直接复制运行，命令递归读取脱敏样例目录中的 OBJ：
+
+```bash
+python -m pip install -e backend
+spatial-obj-dimensions examples/obj_dimensions
+```
+
+尺寸按 OBJ 当前坐标轴的包围盒计算。OBJ 未声明单位时，默认按“模型单位”报告；加 `--unit mm`、`--unit cm` 或 `--unit m` 可显式指定输入坐标单位，结果统一以米显示。目标尺寸用 `--target-size X Y Z` 提供，数值与输入坐标采用同一单位；命令逐轴报告是否超出目标空间。该命令只读输入文件，不会改写或缩放模型；详细边界与样例见下方“本地 OBJ 尺寸测量与目标空间比较”。
+
+该目录刻意包含无顶点的边界样例，因此复制运行会同时报告其他文件并以非零状态提示该样例无法测量；这不会改写任何输入文件。
+
 ### 本地启动
 
 在第一个终端从仓库根目录准备虚拟环境并启动后端：
@@ -391,6 +404,19 @@ export TMPDIR="${TMPDIR:-$(mktemp -d)}"
 mkdir -p "$TMPDIR"
 python3 scripts/smoke_spatial_obj_delivery.py
 ```
+
+### 本地 OBJ 尺寸测量与目标空间比较
+
+安装 `backend` 后，从仓库根目录对目录递归测量 OBJ；无单位参数时使用模型坐标数值，显式指定单位后统一将尺寸换算为米：
+
+```bash
+spatial-obj-dimensions examples/obj_dimensions
+spatial-obj-dimensions examples/obj_dimensions --unit mm --target-size 1200 900 800
+```
+
+`--target-size X Y Z` 的三个目标尺寸与输入坐标使用同一单位；未指定 `--unit` 时目标值也按模型单位解释。报告基于模型现有 X/Y/Z 坐标轴方向的包围盒，并逐轴指出是否超出目标空间及超出量；不会旋转模型来寻找更优朝向，也不进行碰撞检测。该工具只读测量并比较尺寸，不会对 OBJ 做缩放、重定位或其他几何变换，也不会更新应用里的模型、资产记录或仓库样例清单。
+
+最小脱敏样例位于 `examples/obj_dimensions/`：`known-1000-edge.obj` 的包围盒边长为 1000，`negative-coordinates.obj` 含负坐标，`planar.obj` 是一个平面（一个包围盒尺寸为 0），`empty-vertices.obj` 不含顶点。OBJ 本身不携带可靠的单位声明；只有在确认输入坐标单位后才应传 `--unit`，否则将输出视为模型单位，不要直接解释为米或毫米。
 
 ### 模型对照样例与尺寸边界
 

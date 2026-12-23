@@ -20,6 +20,9 @@ dependencies = [
   "reportlab>=4.2.0",
 ]
 
+[project.scripts]
+spatial-obj-dimensions = "spatial_asset_hub.asset_models.obj_dimensions:main"
+
 [project.optional-dependencies]
 dev = [
   "pytest>=8.0.0",
@@ -33,3 +36,10 @@ dev = [
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra -q"
+
+[tool.setuptools]
+package-dir = {"" = ".."}
+
+[tool.setuptools.packages.find]
+where = [".."]
+include = ["spatial_asset_hub*"]

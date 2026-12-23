@@ -1,0 +1,16 @@
+# Synthetic cube with a 1000-unit edge; no real asset data.
+o known_1000_edge_cube
+v 0 0 0
+v 1000 0 0
+v 1000 1000 0
+v 0 1000 0
+v 0 0 1000
+v 1000 0 1000
+v 1000 1000 1000
+v 0 1000 1000
+f 1 2 3 4
+f 5 8 7 6
+f 1 5 6 2
+f 2 6 7 3
+f 3 7 8 4
+f 5 1 4 8

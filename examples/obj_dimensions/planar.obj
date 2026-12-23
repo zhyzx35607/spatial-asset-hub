@@ -1,0 +1,7 @@
+# Synthetic rectangular plane in the XY coordinate plane.
+o planar_rectangle
+v -5 -2.5 0
+v 5 -2.5 0
+v 5 2.5 0
+v -5 2.5 0
+f 1 2 3 4
