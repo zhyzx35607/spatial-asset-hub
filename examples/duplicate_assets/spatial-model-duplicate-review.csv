@@ -1,0 +1,3 @@
+重复组,SHA-256,重复数量,模型名称,格式,文件大小（字节）,处理建议,路径
+重复组 1,e396c54fdfc8ab2f14a1699c1b6f989a42bef2f6d49fd0cfd49e2c9b9c56748d,2,synthetic-triangle.obj,OBJ,167,建议保留,/api/asset-models/1/download
+重复组 1,e396c54fdfc8ab2f14a1699c1b6f989a42bef2f6d49fd0cfd49e2c9b9c56748d,2,synthetic-triangle-copy.obj,OBJ,167,清理候选,/api/asset-models/2/download

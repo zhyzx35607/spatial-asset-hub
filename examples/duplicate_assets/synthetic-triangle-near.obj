@@ -1,0 +1,6 @@
+# Synthetic triangle for spatial duplicate review.
+o synthetic_triangle
+v 0.000000 0.000000 0.000000
+v 1.000000 0.000000 0.000000
+v 0.000000 1.000100 0.000000
+f 1 2 3

@@ -1,8 +1,9 @@
 """上传时生成预览；替换后为新版本分配独立的图片地址。"""
 
-import sqlite3
+import hashlib
 import json
 import os
+import sqlite3
 import stat
 import unicodedata
 from contextlib import ExitStack
@@ -153,6 +154,70 @@ def register_asset_model_routes(app, get_db, auth) -> None:
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
         })
+
+    @app.get(
+        "/api/assets/spatial-model-duplicate-review",
+        tags=["Assets"],
+        dependencies=[reader],
+    )
+    def spatial_model_duplicate_review(
+        conn: sqlite3.Connection = Depends(get_db),
+    ) -> dict:
+        rows = conn.execute(
+            "SELECT id AS model_id, asset_id, filename AS file_name, original "
+            "FROM asset_models "
+            "WHERE original IS NOT NULL "
+            "AND lower(substr(filename, -4)) IN ('.obj', '.stl', '.ply')"
+        ).fetchall()
+        grouped = {}
+        for row in rows:
+            file_name = str(row["file_name"] or "")
+            extension = PureWindowsPath(file_name).suffix.lower()
+            if extension not in {".obj", ".stl", ".ply"} or row["original"] is None:
+                continue
+            data = bytes(row["original"])
+            digest = hashlib.sha256(data).hexdigest()
+            key = (digest, len(data))
+            grouped.setdefault(key, []).append(
+                {
+                    "model_id": row["model_id"],
+                    "asset_id": row["asset_id"],
+                    "file_name": file_name,
+                    "format": extension[1:].upper(),
+                    "size_bytes": len(data),
+                }
+            )
+
+        groups = []
+        for (digest, size_bytes), files in sorted(grouped.items()):
+            if len(files) < 2:
+                continue
+            files.sort(
+                key=lambda file: (
+                    str(file["asset_id"]).casefold(),
+                    str(file["asset_id"]),
+                    file["file_name"].casefold(),
+                    file["file_name"],
+                    file["model_id"],
+                )
+            )
+            for index, file in enumerate(files):
+                file["path"] = f"/api/asset-models/{file['model_id']}/download"
+                file["recommendation"] = "keep" if index == 0 else "cleanup_candidate"
+            groups.append(
+                {
+                    "sha256": digest,
+                    "size_bytes": size_bytes,
+                    "duplicate_count": len(files),
+                    "files": files,
+                }
+            )
+        return {
+            "read_only": True,
+            "algorithm": "sha256",
+            "scope": "stored_spatial_models",
+            "groups": groups,
+        }
 
     @app.get("/api/asset-models/{model_id}/dependencies", tags=["Assets"], dependencies=[reader])
     def model_dependencies(

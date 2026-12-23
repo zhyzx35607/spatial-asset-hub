@@ -4,6 +4,7 @@ import { spatialApi } from '../services/api'
 import type { AssetMovementResult, RoomAssetStatus, RoomInventoryAsset, RoomInventoryView } from '../types/roomAssets'
 import type { CatalogAsset } from '../types/roomAudit'
 import type { DuplicateReview } from '../types/duplicateReview'
+import type { SpatialModelDuplicateReview } from '../types/spatialModelDuplicateReview'
 import {
   buildAssetTypeInventoryCsv,
   filterAssetTypeInventoryFiles,
@@ -79,6 +80,10 @@ const duplicateReviewOpen = ref(false)
 const duplicateReviewLoading = ref(false)
 const duplicateReviewError = ref('')
 const duplicateReview = ref<DuplicateReview | null>(null)
+const spatialModelDuplicateReviewOpen = ref(false)
+const spatialModelDuplicateReviewLoading = ref(false)
+const spatialModelDuplicateReviewError = ref('')
+const spatialModelDuplicateReview = ref<SpatialModelDuplicateReview | null>(null)
 const assetTypeInventoryOpen = ref(false)
 const assetTypeInventoryLoading = ref(false)
 const assetTypeInventoryError = ref('')
@@ -504,6 +509,30 @@ async function loadDuplicateReview() {
   }
 }
 
+function toggleSpatialModelDuplicateReview() {
+  spatialModelDuplicateReviewOpen.value = !spatialModelDuplicateReviewOpen.value
+  if (
+    spatialModelDuplicateReviewOpen.value
+    && spatialModelDuplicateReview.value === null
+    && !spatialModelDuplicateReviewLoading.value
+  ) {
+    void loadSpatialModelDuplicateReview()
+  }
+}
+
+async function loadSpatialModelDuplicateReview() {
+  if (spatialModelDuplicateReviewLoading.value) return
+  spatialModelDuplicateReviewLoading.value = true
+  spatialModelDuplicateReviewError.value = ''
+  try {
+    spatialModelDuplicateReview.value = await spatialApi.getSpatialModelDuplicateReview()
+  } catch (err) {
+    spatialModelDuplicateReviewError.value = (err as Error).message || '无法加载已存储三维模型重复审查结果。'
+  } finally {
+    spatialModelDuplicateReviewLoading.value = false
+  }
+}
+
 function csvCell(value: string | number) {
   const text = String(value)
   const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text
@@ -534,6 +563,33 @@ function exportDuplicateReview() {
   })
   const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`
   saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), '资产重复原文件审查.csv')
+}
+
+function spatialModelRecommendationLabel(recommendation: string) {
+  return recommendation === 'keep' ? '建议保留' : recommendation === 'cleanup_candidate' ? '清理候选' : recommendation
+}
+
+function exportSpatialModelDuplicateReview() {
+  if (!spatialModelDuplicateReview.value?.groups.length) return
+  const rows: Array<Array<string | number>> = [[
+    '重复组', 'SHA-256', '重复数量', '模型名称', '格式', '文件大小（字节）', '处理建议', '路径',
+  ]]
+  spatialModelDuplicateReview.value.groups.forEach((group, index) => {
+    for (const file of group.files) {
+      rows.push([
+        `重复组 ${index + 1}`,
+        group.sha256,
+        group.duplicate_count,
+        file.file_name,
+        file.format,
+        file.size_bytes,
+        spatialModelRecommendationLabel(file.recommendation),
+        file.path,
+      ])
+    }
+  })
+  const csv = `\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`
+  saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), '已存储三维模型重复审查.csv')
 }
 
 function openMoveDialog() {
@@ -673,6 +729,17 @@ async function confirmMove() {
         </button>
         <button
           v-if="live"
+          data-testid="toggle-spatial-model-duplicate-review"
+          type="button"
+          class="download-button"
+          :aria-expanded="spatialModelDuplicateReviewOpen"
+          aria-controls="spatial-model-duplicate-review-panel"
+          @click="toggleSpatialModelDuplicateReview"
+        >
+          {{ spatialModelDuplicateReviewOpen ? '收起三维模型重复审查' : '审查已存储三维模型重复项' }}
+        </button>
+        <button
+          v-if="live"
           data-testid="toggle-asset-type-inventory"
           type="button"
           class="download-button"
@@ -735,6 +802,70 @@ async function confirmMove() {
             <li v-for="(file, fileIndex) in group.files" :key="`${file.asset_id}-${file.path}-${fileIndex}`">
               <span class="duplicate-file-name"><strong>{{ file.file_name }}</strong><small>资产编号：{{ file.asset_id }}</small></span>
               <code class="duplicate-file-path">{{ file.path }}</code>
+            </li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section
+      v-if="live && spatialModelDuplicateReviewOpen"
+      id="spatial-model-duplicate-review-panel"
+      data-testid="spatial-model-duplicate-review-panel"
+      class="spatial-model-duplicate-review-panel"
+      aria-labelledby="spatial-model-duplicate-review-title"
+    >
+      <header class="spatial-model-duplicate-review-heading">
+        <div>
+          <p class="eyebrow">只读扫描 · 不会移除或移动文件</p>
+          <h3 id="spatial-model-duplicate-review-title">已存储三维模型重复项</h3>
+          <p class="duplicate-review-help">扫描已上传并存储的 OBJ、STL、PLY 模型，按 SHA-256 完全相同的内容分组。建议保留和清理候选项仅供人工核对。</p>
+        </div>
+        <div class="spatial-model-duplicate-review-actions">
+          <span v-if="spatialModelDuplicateReview" class="selection-count">发现 {{ spatialModelDuplicateReview.groups.length }} 组重复模型</span>
+          <button
+            type="button"
+            class="download-button"
+            data-testid="export-spatial-model-duplicate-review-csv"
+            :disabled="!spatialModelDuplicateReview?.groups.length"
+            @click="exportSpatialModelDuplicateReview"
+          >导出 CSV</button>
+          <button
+            type="button"
+            class="refresh-button"
+            :disabled="spatialModelDuplicateReviewLoading"
+            @click="loadSpatialModelDuplicateReview"
+          >
+            {{ spatialModelDuplicateReviewLoading ? '正在扫描…' : '重新扫描' }}
+          </button>
+        </div>
+      </header>
+      <p v-if="spatialModelDuplicateReviewLoading" class="duplicate-review-state" role="status">正在扫描已存储的 OBJ、STL、PLY 模型并计算 SHA-256…</p>
+      <p v-else-if="spatialModelDuplicateReviewError" class="duplicate-review-state error-message" role="alert">{{ spatialModelDuplicateReviewError }}</p>
+      <p v-else-if="spatialModelDuplicateReview && !spatialModelDuplicateReview.groups.length" class="duplicate-review-state">未发现内容相同的已存储三维模型。</p>
+      <div v-else-if="spatialModelDuplicateReview" class="spatial-model-duplicate-review-groups">
+        <article v-for="(group, index) in spatialModelDuplicateReview.groups" :key="group.sha256" class="spatial-model-duplicate-review-group">
+          <header class="duplicate-group-heading">
+            <h4>重复组 {{ index + 1 }}</h4>
+            <span>{{ group.duplicate_count }} 个模型</span>
+            <span>{{ group.size_bytes.toLocaleString('zh-CN') }} 字节</span>
+          </header>
+          <dl class="duplicate-match-basis">
+            <dt>SHA-256</dt>
+            <dd><code>{{ group.sha256 }}</code></dd>
+          </dl>
+          <ul class="spatial-model-duplicate-review-files">
+            <li v-for="file in group.files" :key="file.model_id">
+              <span class="spatial-model-duplicate-file-name">
+                <strong>{{ file.file_name }}</strong>
+                <small>资产编号：{{ file.asset_id }} · 模型编号：{{ file.model_id }}</small>
+              </span>
+              <span class="spatial-model-duplicate-file-format">格式：{{ file.format }}</span>
+              <span class="spatial-model-duplicate-file-size">{{ file.size_bytes.toLocaleString('zh-CN') }} 字节</span>
+              <strong class="spatial-model-duplicate-recommendation" :class="file.recommendation">
+                {{ spatialModelRecommendationLabel(file.recommendation) }}
+              </strong>
+              <code class="spatial-model-duplicate-file-path">{{ file.path }}</code>
             </li>
           </ul>
         </article>
@@ -1048,6 +1179,22 @@ h2 { margin: 0; font-size: 22px; }
 .comparison-asset-option input:disabled { cursor: not-allowed; }
 .inventory-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
 .duplicate-review-panel { display: grid; gap: 13px; padding: 16px; border: 1px solid #dce8e1; border-radius: 10px; background: #f8fbf9; }
+.spatial-model-duplicate-review-panel { display: grid; gap: 13px; padding: 16px; border: 1px solid #d7e3f1; border-radius: 10px; background: #f7faff; }
+.spatial-model-duplicate-review-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.spatial-model-duplicate-review-heading h3 { margin: 0; color: #2f4965; font-size: 16px; }
+.spatial-model-duplicate-review-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; }
+.spatial-model-duplicate-review-groups { display: grid; gap: 10px; }
+.spatial-model-duplicate-review-group { display: grid; gap: 10px; padding: 13px; border: 1px solid #e0e8f0; border-radius: 8px; background: white; }
+.spatial-model-duplicate-review-files { display: grid; gap: 0; margin: 0; padding: 0; border: 1px solid #e3eaf1; border-radius: 7px; list-style: none; }
+.spatial-model-duplicate-review-files li { display: grid; grid-template-columns: minmax(130px, 1.2fr) auto auto auto minmax(120px, 1fr); align-items: start; gap: 10px; padding: 10px; border-bottom: 1px solid #edf1f5; }
+.spatial-model-duplicate-review-files li:last-child { border-bottom: 0; }
+.spatial-model-duplicate-file-name { display: grid; gap: 3px; min-width: 0; color: #344d68; font-size: 11px; overflow-wrap: anywhere; }
+.spatial-model-duplicate-file-name small { color: #8290a0; font-size: 10px; }
+.spatial-model-duplicate-file-format, .spatial-model-duplicate-file-size { color: #687d91; font-size: 11px; white-space: nowrap; }
+.spatial-model-duplicate-recommendation { font-size: 11px; white-space: nowrap; }
+.spatial-model-duplicate-recommendation.keep { color: #267451; }
+.spatial-model-duplicate-recommendation.cleanup_candidate { color: #9a5c22; }
+.spatial-model-duplicate-file-path { min-width: 0; color: #526a82; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; overflow-wrap: anywhere; }
 .duplicate-review-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .duplicate-review-heading h3 { margin: 0; color: #2d493b; font-size: 16px; }
 .duplicate-review-help { margin: 6px 0 0; color: #71827a; font-size: 11px; }
@@ -1137,5 +1284,5 @@ h2 { margin: 0; font-size: 22px; }
 .detail-link:hover { text-decoration: underline; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 900px) { .summary-grid { grid-template-columns: repeat(3, minmax(100px, 1fr)); } }
-@media (max-width: 650px) { .page-heading, .inventory-toolbar, .comparison-selection-heading, .duplicate-review-heading { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions, .comparison-selection-actions, .duplicate-review-actions { justify-content: space-between; flex-wrap: wrap; } .duplicate-file-list li { grid-template-columns: 1fr; gap: 5px; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
+@media (max-width: 650px) { .page-heading, .inventory-toolbar, .comparison-selection-heading, .duplicate-review-heading, .spatial-model-duplicate-review-heading { align-items: stretch; flex-direction: column; } .room-picker { min-width: 0; } .summary-grid { grid-template-columns: repeat(2, minmax(100px, 1fr)); } .toolbar-actions, .comparison-selection-actions, .duplicate-review-actions, .spatial-model-duplicate-review-actions { justify-content: space-between; flex-wrap: wrap; } .duplicate-file-list li, .spatial-model-duplicate-review-files li { grid-template-columns: 1fr; gap: 5px; } .move-route { grid-template-columns: 1fr; } .move-route > span[aria-hidden] { transform: rotate(90deg); justify-self: center; } .move-dialog { padding: 17px; } }
 </style>
