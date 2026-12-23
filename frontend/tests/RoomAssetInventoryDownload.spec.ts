@@ -13,6 +13,7 @@ vi.mock('../src/services/api', () => ({
     downloadAssetHandoffPack: vi.fn(),
     downloadSelectedAssetBundle: vi.fn(),
     getAssetDuplicateReview: vi.fn(),
+    getSpatialModelDuplicateReview: vi.fn(),
   },
 }))
 
@@ -255,6 +256,69 @@ describe('房间设备交接包与原文件上传', () => {
     expect(csv).toContain('"重复组","匹配依据","SHA-256","文件大小（字节）","资产编号","文件名","原文件路径"')
     expect(csv).toContain('"重复组 1","SHA-256 + 文件大小","abc123def456","2048","EQ-101","manual.pdf","/assets/EQ-101/manual.pdf"')
     expect(csv).toContain('"重复组 1","SHA-256 + 文件大小","abc123def456","2048","EQ-102","manual-copy.pdf","/assets/EQ-102/manual-copy.pdf"')
+    expect(spatialApi.moveAssets).not.toHaveBeenCalled()
+    expect(spatialApi.uploadAssetOriginalFile).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('按需展示相同内容的已存储三维模型并导出只读 CSV 核对表', async () => {
+    vi.mocked(spatialApi.getSpatialModelDuplicateReview).mockResolvedValue({
+      read_only: true,
+      algorithm: 'sha256',
+      scope: 'stored_spatial_models',
+      groups: [{
+        sha256: 'abc123def456',
+        size_bytes: 2048,
+        duplicate_count: 2,
+        files: [
+          {
+            model_id: 11,
+            asset_id: 'EQ-101',
+            file_name: 'assembly.obj',
+            format: 'OBJ',
+            size_bytes: 2048,
+            path: '/api/asset-models/11/download',
+            recommendation: 'keep',
+          },
+          {
+            model_id: 12,
+            asset_id: 'EQ-102',
+            file_name: 'assembly-copy.obj',
+            format: 'OBJ',
+            size_bytes: 2048,
+            path: '/api/asset-models/12/download',
+            recommendation: 'cleanup_candidate',
+          },
+        ],
+      }],
+    })
+    const wrapper = mount(RoomAssetInventoryPage, {
+      props: { live: true, rooms, floors: [], currentRole: 'requester', currentActor: 'requester.lin' },
+    })
+    await flushPromises()
+
+    expect(spatialApi.getSpatialModelDuplicateReview).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="toggle-spatial-model-duplicate-review"]').trigger('click')
+    await flushPromises()
+
+    const panel = wrapper.get('[data-testid="spatial-model-duplicate-review-panel"]')
+    expect(spatialApi.getSpatialModelDuplicateReview).toHaveBeenCalledTimes(1)
+    expect(panel.text()).toContain('发现 1 组重复模型')
+    expect(panel.text()).toContain('assembly.obj')
+    expect(panel.text()).toContain('建议保留')
+    expect(panel.text()).toContain('清理候选')
+    expect(panel.text()).toContain('/api/asset-models/11/download')
+
+    await wrapper.get('[data-testid="export-spatial-model-duplicate-review-csv"]').trigger('click')
+    const csvBlob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
+    const csv = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(csvBlob)
+    })
+    expect(csv).toContain('"重复组","SHA-256","重复数量","模型名称","格式","文件大小（字节）","处理建议","路径"')
+    expect(csv).toContain('"重复组 1","abc123def456","2","assembly-copy.obj","OBJ","2048","清理候选","/api/asset-models/12/download"')
     expect(spatialApi.moveAssets).not.toHaveBeenCalled()
     expect(spatialApi.uploadAssetOriginalFile).not.toHaveBeenCalled()
     wrapper.unmount()
