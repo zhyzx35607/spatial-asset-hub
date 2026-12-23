@@ -1,10 +1,14 @@
 """资产清单只读取模型元数据，不加载原文件或图片。"""
 
+from __future__ import annotations
+
 import sqlite3
 import json
 from pathlib import PurePath
+from typing import TYPE_CHECKING
 
-from .geometry import ModelPreview, build_preview
+if TYPE_CHECKING:
+    from .geometry import ModelPreview
 
 UNIT_LABEL = "模型单位（文件未声明物理单位）"
 
@@ -17,6 +21,12 @@ def _spatial_metadata(preview: ModelPreview) -> str:
         },
         separators=(",", ":"),
     )
+
+
+def build_preview(*args, **kwargs):
+    from .geometry import build_preview as geometry_build_preview
+
+    return geometry_build_preview(*args, **kwargs)
 
 
 def backfill_model_spatial_metadata(conn: sqlite3.Connection) -> None:
@@ -98,3 +108,12 @@ def attach_model_previews(conn: sqlite3.Connection, assets: list[dict]) -> None:
         models[asset_id] = model_metadata(model_id, name, count, spatial_data)
     for asset in assets:
         asset["model_preview"] = models.get(asset["asset_id"])
+
+
+def __getattr__(name: str):
+    if name == "ModelPreview":
+        from .geometry import ModelPreview
+
+        globals()[name] = ModelPreview
+        return ModelPreview
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
