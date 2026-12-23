@@ -12,6 +12,7 @@ SpatialAssetHub 是一套面向园区、办公楼和实验室的本地资产台�
 - 后端依赖由 `backend/requirements.txt` 管理，前端依赖按 `frontend/package-lock.json` 锁定并使用 `npm ci` 安装。
 - 运行浏览器冒烟测试还需要 Python Playwright 和可启动的 Chromium。Docker 与持续集成使用 Python 3.12。
 - 只检查本机 `.gltf` 路径时，仅需 Python 3.11+ 标准库；不需要安装后端依赖、Node.js、浏览器或启动服务器。
+- 本地 OBJ 材质／贴图检查和交付 ZIP 同样只需 Python 3.11+ 标准库；最小脱敏样例见 `examples/obj_delivery/`。
 
 ### 不启动网页：检查本地 glTF
 
@@ -25,6 +26,23 @@ python "$SPATIAL_HUB_REPO/spatial_asset_hub/asset_models/gltf_dependencies.py" "
 ```
 
 上面的仓库样例使用内嵌缓冲区，无需配套文件；检查自己的资料时，将 `MODEL` 换为实际模型路径。相对路径按运行命令时的当前目录解释，所有路径变量都应保留双引号。检查与详情页共用既有检查实现，且只读、不改写模型或配套文件。缺件修复规则及仓库外模型的可复制示例见下方“本地模型路径检查（无需启动网页）”。若需使用网页上传、检查与下载离线包，再按以下步骤安装并启动应用。
+
+### 不启动网页：打包本地 OBJ
+
+从仓库根目录复制运行；输入是脱敏的三角形、MTL 和 ASCII PPM 贴图。所有输出放到新建的临时目录，不覆盖已有 ZIP：
+
+```bash
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+mkdir -p "$TMPDIR"
+OBJ_WORK="$(mktemp -d "$TMPDIR/obj-delivery.XXXXXX")"
+python3 -m spatial_asset_hub.asset_models.obj_dependencies \
+  examples/obj_delivery/complete/model.obj \
+  --root examples/obj_delivery/complete --output "$OBJ_WORK/complete.zip"
+python3 -m zipfile -e "$OBJ_WORK/complete.zip" "$OBJ_WORK/unpacked"
+printf '交付文件与解压目录：%s\n' "$OBJ_WORK"
+```
+
+完整解压后在本地工具中打开 `unpacked/model.obj`，保留 `materials/`、`textures/` 及 `交付清单.txt`。省略 `--output` 仅检查，加 `--json` 输出含引用来源与行号的 JSON。退出码为 `0`（依赖齐全）、`1`（缺件或受阻，不生成 ZIP）、`2`（参数、输入或输出错误）；输出路径必须尚不存在。缺 MTL／缺贴图样例、修复步骤和范围限制见 `examples/obj_delivery/README.md` 及下方“OBJ 材质、贴图检查与交付包”。
 
 ### 本地启动
 
@@ -92,6 +110,7 @@ python -m zipfile -e "模型离线包.zip" ./offline-model
 (cd frontend && npm run test && npm run build)
 python scripts/smoke_gltf_dependency_check.py
 python scripts/smoke_gltf_offline_package.py
+python3 scripts/smoke_spatial_obj_delivery.py
 python scripts/smoke_asset_inventory_export.py
 ```
 
@@ -306,7 +325,7 @@ SPATIAL_HUB_MODEL_FILES_ROOT/
 
 4. 在支持 glTF 的本地工具中导入 `offline-model/scene.gltf`，保持 `buffers/`、`textures/` 与主文件的相对位置。包内不附带查看器；本功能不增加网页 glTF 贴图渲染能力，也不保证源模型内容本身有效。
 
-离线包接口为 `GET /api/asset-models/{model_id}/offline-package`，只支持 `.gltf`。ZIP 根目录保存经过安全文件名处理的模型原文件，其字节和 URI 不改写，所引用的本地依赖按原有相对目录归档；不会递归打包整个模型目录，不包含未被引用的文件、其他模型、预览图或资产原文件。
+本节的 `.gltf` 离线包使用 `GET /api/asset-models/{model_id}/offline-package`，同一接口也支持下一节介绍的 OBJ 交付包。glTF ZIP 根目录保存经过安全文件名处理的模型原文件，其字节和 URI 不改写，所引用的本地依赖按原有相对目录归档；不会递归打包整个模型目录，不包含未被引用的文件、其他模型、预览图或资产原文件。
 
 **缺件时不会生成或下载不完整的 ZIP。** 每次点击“下载离线包”都会先检查关联文件；若预检查发现本地缺件、远程引用或不安全引用，页面显示失败说明及相应引用清单，不请求 ZIP 接口。预检查通过后，接口仍会重新检查并读取依赖；任一本地文件缺失、读取时消失或无法安全读取，或仍含远程引用、不安全引用、与主模型文件名冲突的依赖，均以 HTTP `409` 拒绝打包。请补齐缺件或修正模型引用后重试；远程资源不会自动下载，不能仅凭“未发现缺失文件”认定可离线使用。非 `.gltf` 或无效 glTF JSON 返回 HTTP `422`。原有“下载原文件”入口仍然可用，且检查、成功打包和缺件拒绝均不会修改保存的模型原文。
 
@@ -333,6 +352,45 @@ python scripts/smoke_gltf_offline_package.py
 - `smoke_gltf_dependency_check.py` 在真实浏览器中上传模型，依次检查配套文件完整、移走贴图后显示缺件、补回后恢复完整，同时验证中文缺件清单和检查前后模型原文件的 SHA-256 不变。产物默认保存在 `$TMPDIR/gltf-dependency-check-smoke/`，包含页面截图、实际接口响应与验证报告。
 - `smoke_gltf_offline_package.py` 从真实详情页下载 ZIP，逐一解析包中 glTF 的本地缓冲区和嵌套贴图 URI，核对依赖字节，并检查无关文件未被打包；随后移走贴图，验证页面预检查显示缺件、不请求 ZIP 且浏览器未触发下载，并另外调用离线包接口验证 HTTP `409`。成功与拒绝操作前后均校验模型原文件 SHA-256 不变，并记录控制台错误、页面错误、HTTP `5xx` 和外部请求。
 - 离线包烟测产物默认位于 `$TMPDIR/gltf-offline-package-smoke/`：`offline-package.zip`、`01-package-downloaded.png`、`02-missing-texture-rejected.png`、`browser-errors.json`、`browser-events.json`、`missing-texture-api-response.json`、`report.json` 和 `app.log`；失败时尽可能另存 `failure.png`。`report.json` 记录归档成员、URI 解析、哈希和缺件拒绝响应。可在单次运行前设置 `SMOKE_OUTPUT_DIR` 自定义证据目录，该目录必须位于仓库外的 `$TMPDIR` 内；若分别运行两个脚本，应使用不同目录以免覆盖同名报告。通过与否以本次报告及退出码为准，这里不预设验收结果。
+
+### OBJ 材质、贴图检查与交付包
+
+正式本地入口为 `python3 -m spatial_asset_hub.asset_models.obj_dependencies 模型.obj --root 资产根目录 --output 新文件.zip`。主模型必须位于 `--root` 内；命令只读取该根目录内被引用的普通文件，只有全部依赖齐全且安全时，才生成包含原始 OBJ、MTL、贴图和中文 `交付清单.txt` 的 ZIP。原始字节与相对目录均不改写，不会递归收集无关文件。省略 `--output` 只检查；`--json` 可与检查或打包一起使用。已有输出文件不会被覆盖。
+
+检查结果逐项给出引用来源与行号、原始引用、预期路径及缺失／受阻原因。例如，完整样例的 MTL 来源为 `model.obj:1`，贴图来源为 `materials/model.mtl:3`；缺失 MTL 时无法继续检查其内部贴图，请先补齐 MTL 再检查。完整、缺 MTL、缺贴图三组最小样例与临时目录修复流程见 `examples/obj_delivery/README.md`。
+
+支持范围与边界：
+
+- OBJ／MTL 使用 UTF-8，可带 BOM，支持反斜杠续行及 `#` 注释；路径中的 `#` 或空格应放在引号内。`mtllib` 可引用多个文件，例如 `mtllib materials/a.mtl "materials/b c.mtl"`，有空格的 MTL 路径必须加引号。
+- 识别 MTL 的 `map_*`、`bump`、`disp`、`decal`、`refl`、`norm` 贴图引用，并解析常见选项 `-o`、`-s`、`-t`、`-mm`、`-bm`、`-boost`、`-texres`、`-blendu`、`-blendv`、`-cc`、`-clamp`、`-imfchan`、`-type`、`-colorspace`、`-halo`；未知或参数不完整的选项会阻断交付，不能视为已检查齐全。
+- MTL 路径相对于引用它的 OBJ，贴图路径相对于引用它的 MTL 目录；`..` 仅在规范化后仍位于资产根目录内时允许。例如样例的 `materials/model.mtl` 引用 `../textures/checker.ppm`。
+- 绝对路径、反斜杠路径、越出根目录的路径、符号链接和网络引用只报告位置，不读取、不打包、不访问网络；这些情况均不生成交付 ZIP。路径分隔符请用 `/`，不是用反斜杠转义文件名。
+- 本功能检查文件依赖，不校验 `usemtl` 名称是否已定义，不解码／验证图片，也不保证材质渲染正确。网页仍是几何预览，不新增贴图渲染能力；样例的 ASCII PPM 只是小型合法贴图文件，不代表任意本地查看器都支持该格式。
+
+#### 在已有详情页检查和下载 OBJ
+
+登录资产详情，在“三维模型”区域上传 `examples/obj_delivery/complete/model.obj`，使用现有“检查关联文件”和“下载离线包”按钮。网页仍只上传模型本身；部署者应在启动后端前配置 `SPATIAL_HUB_MODEL_FILES_ROOT`，再将配套文件放到该目录下的 `<model_id>/`，保持 OBJ／MTL 引用的目录结构：
+
+```text
+SPATIAL_HUB_MODEL_FILES_ROOT/
+└── <model_id>/
+    ├── materials/
+    │   └── model.mtl
+    └── textures/
+        └── checker.ppm
+```
+
+**OBJ 原始字节由上传接口保存在数据库中，无需再复制 `model.obj` 到配套目录。** 未配置变量时，配套根目录默认为当前 SQLite 数据库所在目录下的 `model-files/`。`model_id` 来自上传响应 `download_url` 中 `/api/asset-models/<model_id>/download` 的数字，不是资产编号；每次替换模型会分配新 ID，须为新 ID 配齐文件。详情页的正式接口仍为 `GET /api/asset-models/{model_id}/dependencies` 和 `GET /api/asset-models/{model_id}/offline-package`。
+
+缺 MTL、缺贴图或引用受阻时，详情页显示中文补件信息，离线包接口返回 HTTP `409`，不生成不完整包；补齐后重新检查、下载即可。成功包中保留 `model.obj`、`materials/model.mtl`、`textures/checker.ppm` 和中文交付清单，需完整解压再打开 OBJ。检查、打包和拒绝操作均不会修改已上传模型或配套文件；原有“下载原文件”仍然可用。
+
+从仓库根目录运行专项 smoke（仅需 Python 3.11+ 标准库，无需后端／前端／浏览器）：
+
+```bash
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+mkdir -p "$TMPDIR"
+python3 scripts/smoke_spatial_obj_delivery.py
+```
 
 ### 模型对照样例与尺寸边界
 

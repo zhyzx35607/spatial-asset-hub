@@ -185,6 +185,10 @@ jobs:
           SMOKE_OUTPUT_DIR: ${{ runner.temp }}/gltf-offline-package-smoke
           SMOKE_STATIC_DIR: ${{ github.workspace }}/frontend/dist
         run: python scripts/smoke_gltf_offline_package.py
+      - name: Verify OBJ dependency delivery and missing-file rejection
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 scripts/smoke_spatial_obj_delivery.py
       - name: Upload sanitized browser evidence
         if: always()
         uses: actions/upload-artifact@v4

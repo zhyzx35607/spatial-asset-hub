@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from . import _spatial_metadata, model_format, model_metadata
 from .geometry import build_preview
 from .gltf_dependencies import inspect_gltf_dependencies
+from .obj_dependencies import build_obj_delivery, inspect_obj_dependencies
 
 MAX_MODEL_BYTES = 10 * 1024 * 1024
 
@@ -230,7 +231,13 @@ def register_asset_model_routes(app, get_db, auth) -> None:
             raise HTTPException(404, "模型文件不存在。")
         files_root = _model_files_root(app)
         try:
-            result = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
+            if PureWindowsPath(row[0]).suffix.lower() == ".obj":
+                result = {
+                    "model_id": model_id,
+                    **inspect_obj_dependencies(row[0], row[1], files_root / str(model_id)),
+                }
+            else:
+                result = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         response.headers["Cache-Control"] = "private, no-store"
@@ -251,6 +258,31 @@ def register_asset_model_routes(app, get_db, auth) -> None:
             raise HTTPException(404, "模型文件不存在。")
 
         files_root = _model_files_root(app)
+        if PureWindowsPath(row[0]).suffix.lower() == ".obj":
+            try:
+                result, archive_data = build_obj_delivery(
+                    row[0], row[1], files_root / str(model_id)
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            if not result["ready"] or archive_data is None:
+                raise HTTPException(
+                    409,
+                    detail={
+                        "message": "离线包不可用，存在缺失或未打包的 OBJ 材质或贴图依赖。",
+                        **result,
+                    },
+                )
+            download_filename = f"model-{model_id}-offline-package.zip"
+            return Response(
+                content=archive_data,
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": f"attachment; filename*=UTF-8''{quote(download_filename, safe='')}",
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "private, no-store",
+                },
+            )
         try:
             result = inspect_gltf_dependencies(model_id, row[0], row[1], files_root)
         except ValueError as exc:

@@ -235,7 +235,9 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
             f'<p><strong>{filename}</strong> · {file_type} · {description}</p>'
             f'<a href="{model["download_url"]}" download>下载原文件</a>'
         )
-        if model["format"].casefold() == "gltf":
+        model_format = model["format"].casefold()
+        if model_format in {"gltf", "obj"}:
+            is_obj = model_format == "obj"
             dependencies_url = html.escape(
                 model["download_url"].removesuffix("/download") + "/dependencies",
                 quote=True,
@@ -244,12 +246,33 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
                 model["download_url"].removesuffix("/download") + "/offline-package",
                 quote=True,
             )
+            dependencies_note = (
+                "仅检查 .obj 引用的材质文件（MTL）和贴图是否存在；不验证图像解码、材质渲染效果或 usemtl 名称，不联网，也不修改任何文件。"
+                if is_obj
+                else "仅检查 .gltf 的外部缓冲文件（buffers）和贴图文件（images）是否存在，不检验文件完整性、不联网，也不修改任何文件。"
+            )
+            package_note = (
+                "交付 ZIP 包含原始 OBJ、MTL、贴图和中文交付清单，并保留资产根目录内的相对目录；缺件、远程或不安全引用会拒绝打包，不会下载不完整的 ZIP。"
+                if is_obj
+                else "离线包包含原始 glTF 和本地关联文件；缺件、远程或不安全引用会拒绝打包，不会下载不完整的 ZIP。"
+            )
+            dependency_columns = (
+                '<th scope="col">来源</th><th scope="col">原始引用</th>'
+                if is_obj
+                else ""
+            )
+            dependency_reason_column = '<th scope="col">说明</th>' if is_obj else ""
+            repair_note = (
+                "预期本地位置相对于所选资产根目录；来源包含文件名和行号，请补齐文件或修正引用后重新检查。"
+                if is_obj
+                else "预期本地位置相对于模型关联文件根目录；请在该位置补齐文件后重新检查。"
+            )
             content += f'''<div id="model-dependencies">
-<p id="model-dependencies-note">仅检查 .gltf 的外部缓冲文件（buffers）和贴图文件（images）是否存在，不检验文件完整性、不联网，也不修改任何文件。</p>
-<div class="actions"><button id="model-dependencies-check" type="button" data-url="{dependencies_url}" aria-describedby="model-dependencies-note">检查关联文件</button></div>
+<p id="model-dependencies-note">{dependencies_note}</p>
+<div class="actions"><button id="model-dependencies-check" type="button" data-url="{dependencies_url}" data-format="{model_format}" aria-describedby="model-dependencies-note">{"检查材质与贴图" if is_obj else "检查关联文件"}</button></div>
 <p id="model-dependencies-status" role="status" aria-live="polite"></p>
-<div class="actions"><button id="model-offline-package" type="button" data-url="{offline_package_url}" data-dependencies-url="{dependencies_url}" aria-describedby="model-offline-package-note">下载离线包</button></div>
-<p id="model-offline-package-note">离线包包含原始 glTF 和本地关联文件；缺件、远程或不安全引用会拒绝打包，不会下载不完整的 ZIP。</p>
+<div class="actions"><button id="model-offline-package" type="button" data-url="{offline_package_url}" data-dependencies-url="{dependencies_url}" aria-describedby="model-offline-package-note">{"下载交付ZIP" if is_obj else "下载离线包"}</button></div>
+<p id="model-offline-package-note">{package_note}</p>
 <p id="model-offline-package-status" role="status" aria-live="polite"></p>
 <div id="model-offline-package-errors" hidden>
 <p id="model-offline-package-error-summary"></p>
@@ -258,15 +281,15 @@ def _model_section(model: dict | None, can_manage: bool) -> str:
 <div id="model-dependencies-results" hidden>
 <div class="model-dependencies-table-wrapper"><table id="model-dependencies-table">
 <caption>关联文件检查结果</caption>
-<thead><tr><th scope="col">相对路径</th><th scope="col">类别</th><th scope="col">检查状态</th></tr></thead>
+<thead><tr>{dependency_columns}<th scope="col">相对路径</th><th scope="col">类别</th><th scope="col">检查状态</th>{dependency_reason_column}</tr></thead>
 <tbody id="model-dependencies-rows"></tbody></table></div>
 <h3>缺件列表</h3><p id="model-dependencies-missing-summary"></p>
 <ul id="model-dependencies-missing-list"></ul>
 <div id="model-dependencies-repair-results" hidden>
-<p id="model-dependencies-repair-note">预期本地位置相对于模型关联文件根目录；请在该位置补齐文件后重新检查。</p>
+<p id="model-dependencies-repair-note">{repair_note}</p>
 <div class="model-dependencies-table-wrapper"><table id="model-dependencies-repair-table" aria-describedby="model-dependencies-repair-note">
 <caption>缺件修复清单</caption>
-<thead><tr><th scope="col">模型</th><th scope="col">原始引用</th><th scope="col">预期本地位置</th></tr></thead>
+<thead><tr><th scope="col">{"来源" if is_obj else "模型"}</th><th scope="col">原始引用</th><th scope="col">预期本地位置</th></tr></thead>
 <tbody id="model-dependencies-repair-rows"></tbody></table></div>
 </div>
 <button id="model-dependencies-copy" type="button" class="secondary" disabled>复制中文缺件清单</button>
@@ -1251,10 +1274,21 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
     const packageErrorSummary = document.getElementById("model-offline-package-error-summary");
     const packageUnsupported = document.getElementById("model-offline-package-unsupported");
     const packageUnsupportedList = document.getElementById("model-offline-package-unsupported-list");
+    const isObj = modelDependenciesCheck.dataset.format === "obj";
+    const packageName = isObj ? "交付 ZIP" : "离线包";
+    const dependencyKindLabels = {{ buffer: "缓冲", image: "贴图", material: "材质", texture: "贴图" }};
     const dependencyStatusLabels = {{
       present: "存在", missing: "缺失", embedded: "无需外部文件",
-      remote: "远程链接未检查", blocked: "超出允许目录未检查",
+      remote: "远程链接未检查", blocked: isObj ? "已阻止" : "超出允许目录未检查",
     }};
+    const dependencySource = (dependency) => Number.isInteger(dependency.line)
+      ? `${{dependency.source || "—"}}:${{dependency.line}}` : dependency.source || "—";
+    const isDependencyReport = (body) => body && Array.isArray(body.dependencies)
+      && Array.isArray(body.missing_files)
+      && (isObj
+        ? typeof body.ready === "boolean" && typeof body.repair_text === "string"
+          && Array.isArray(body.repair_items) && Array.isArray(body.unpackaged_files)
+        : typeof body.missing_text === "string");
     let missingText = "";
 
     const resetDependencyResults = () => {{
@@ -1291,11 +1325,18 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       dependenciesResults.hidden = false;
     }};
     const renderDependencies = (body) => {{
+      dependenciesRows.replaceChildren();
+      dependenciesTable.hidden = false;
       for (const dependency of body.dependencies) {{
         const row = document.createElement("tr");
+        if (isObj) {{
+          addText(row, "td", dependencySource(dependency));
+          addText(row, "td", dependency.reference || "—");
+        }}
         addText(row, "td", dependency.path || "—");
-        addText(row, "td", dependency.kind === "buffer" ? "缓冲" : "贴图");
+        addText(row, "td", dependencyKindLabels[dependency.kind] || "关联文件");
         addText(row, "td", dependencyStatusLabels[dependency.status] || "未检查");
+        if (isObj) addText(row, "td", dependency.reason || "—");
         dependenciesRows.appendChild(row);
       }}
       const uncheckedCount = body.dependencies.filter((dependency) =>
@@ -1310,18 +1351,23 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
       return uncheckedCount;
     }};
     const renderPackageRejection = (message, missing, unpackaged, inspection = {{}}) => {{
-      packageErrorSummary.textContent = `离线包未生成：${{message}}`;
-      if (missing.length) {{
-        dependenciesTable.hidden = true;
+      packageErrorSummary.textContent = `${{packageName}}未生成：${{message}}`;
+      if (isObj && isDependencyReport(inspection)) renderDependencies(inspection);
+      if (missing.length || (isObj && Array.isArray(inspection.repair_items) && inspection.repair_items.length)) {{
+        dependenciesTable.hidden = !isObj || !Array.isArray(inspection.dependencies);
         missingList.replaceChildren();
-        renderMissingFiles(missing, "离线包缺失以下外部文件，未生成 ZIP：",
+        renderMissingFiles(missing, missing.length
+          ? `${{packageName}}缺失以下外部文件，未生成 ZIP：` : "以下引用无法交付，请查看修复清单：",
           typeof inspection.repair_text === "string" ? inspection.repair_text
             : typeof inspection.missing_text === "string" ? inspection.missing_text
             : ["缺失文件：", ...missing].join("\\n"),
           Array.isArray(inspection.repair_items) ? inspection.repair_items : []);
       }}
+      packageUnsupportedList.replaceChildren();
       for (const reference of unpackaged) {{
-        addText(packageUnsupportedList, "li", `${{reference.path}}：${{reference.reason}}`);
+        addText(packageUnsupportedList, "li", isObj
+          ? `${{dependencySource(reference)}} → ${{reference.reference || reference.path || "—"}} → ${{reference.path || "—"}}：${{reference.reason || "该引用无法交付。"}}`
+          : `${{reference.path}}：${{reference.reason}}`);
       }}
       packageUnsupported.hidden = unpackaged.length === 0;
       packageErrors.hidden = false;
@@ -1349,7 +1395,9 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
           }} else if (response.status === 404) {{
             dependenciesStatus.textContent = "模型文件不存在，请刷新页面后重试。";
           }} else if (response.status === 422) {{
-            dependenciesStatus.textContent = "无法检查此模型，请确认文件是有效的 .gltf 文件。";
+            dependenciesStatus.textContent = isObj
+              ? "无法检查此模型，请确认文件是有效的 .obj 文件。"
+              : "无法检查此模型，请确认文件是有效的 .gltf 文件。";
           }} else if (response.status === 503) {{
             dependenciesStatus.textContent = "关联文件检查服务暂不可用，请稍后重试。";
           }} else {{
@@ -1357,14 +1405,15 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
           }}
           return;
         }}
-        if (!body || !Array.isArray(body.dependencies) || !Array.isArray(body.missing_files)
-            || typeof body.missing_text !== "string") {{
+        if (!isDependencyReport(body)) {{
           dependenciesStatus.textContent = "检查结果无效，请稍后重试。";
           return;
         }}
         const uncheckedCount = renderDependencies(body);
         dependenciesStatus.textContent = `检查完成：共 ${{body.dependencies.length}} 项关联文件，缺失 ${{body.missing_files.length}} 项，未检查 ${{uncheckedCount}} 项。`
           + (uncheckedCount ? "未检查项不代表文件存在。" : "");
+        if (isObj) dependenciesStatus.textContent += body.ready
+          ? "可下载交付ZIP。" : "暂不可交付，请补齐文件或修正引用后重新检查。";
       }} catch {{
         dependenciesStatus.textContent = "关联文件检查失败，请检查网络连接后重试。";
       }} finally {{
@@ -1417,32 +1466,33 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
         if (!preflightResponse.ok) {{
           const detail = preflight?.detail;
           const message = typeof detail === "string" ? detail : detail?.message;
-          renderPackageRejection(message || "无法检查关联文件，未生成离线包。", [], []);
+          renderPackageRejection(message || `无法检查关联文件，未生成${{packageName}}。`, [], []);
           return;
         }}
-        if (!preflight || !Array.isArray(preflight.dependencies)
-            || !Array.isArray(preflight.missing_files) || typeof preflight.missing_text !== "string"
+        if (!isDependencyReport(preflight)
             || preflight.dependencies.some((dependency) => !dependency || typeof dependency.path !== "string"
-              || !["present", "missing", "embedded", "remote", "blocked"].includes(dependency.status))) {{
-          renderPackageRejection("检查结果无效，未生成离线包。", [], []);
+              || !["present", "missing", "embedded", "remote", "blocked"].includes(dependency.status)
+              || (isObj && dependency.status === "embedded"))) {{
+          renderPackageRejection(`检查结果无效，未生成${{packageName}}。`, [], []);
           return;
         }}
-        const unsupported = preflight.dependencies
-          .filter((dependency) => !["present", "embedded"].includes(dependency.status))
+        const unsupported = (isObj ? preflight.unpackaged_files : preflight.dependencies)
           .filter((dependency) => dependency.status === "remote" || dependency.status === "blocked")
           .map((dependency) => ({{
-            path: dependency.path,
-            reason: dependency.status === "remote" ? "远程文件不会被打包。" : "不安全路径已阻止。",
+            ...dependency,
+            reason: dependency.reason || (dependency.status === "remote" ? "远程文件不会被打包。" : "不安全路径已阻止。"),
           }}));
         renderDependencies(preflight);
-        if (preflight.missing_files.length || unsupported.length) {{
+        if (preflight.missing_files.length || unsupported.length
+            || (isObj && (!preflight.ready || preflight.unpackaged_files.length))) {{
           const reasons = [];
           if (preflight.missing_files.length) reasons.push("存在缺失文件");
           if (unsupported.length) reasons.push("存在远程或不安全引用");
+          if (!reasons.length) reasons.push("引用未通过交付检查");
           renderPackageRejection(`已检查关联文件，${{reasons.join("且")}}。`, preflight.missing_files, unsupported, preflight);
           return;
         }}
-        packageStatus.textContent = "文件齐全，正在生成离线包…";
+        packageStatus.textContent = `文件齐全，正在生成${{packageName}}…`;
         const response = await fetch(modelOfflinePackage.dataset.url, {{
           credentials: "same-origin", cache: "no-store",
         }});
@@ -1452,7 +1502,7 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
           const missing = detail?.missing_files ?? [];
           const unpackaged = detail?.unpackaged_files ?? [];
           const message = typeof detail === "string" ? detail : detail?.message;
-          renderPackageRejection(message || "服务端拒绝生成离线包，请稍后重试。", missing, unpackaged);
+          renderPackageRejection(message || `服务端拒绝生成${{packageName}}，请稍后重试。`, missing, unpackaged, detail ?? {{}});
           return;
         }}
         if (!response.headers.get("content-type")?.toLowerCase().includes("application/zip")) {{
@@ -1462,14 +1512,14 @@ button.secondary {{ color: #172033; border-color: #cbd5e1; background: white; }}
         const objectUrl = URL.createObjectURL(await response.blob());
         const downloadLink = document.createElement("a");
         downloadLink.href = objectUrl;
-        downloadLink.download = "模型离线包.zip";
+        downloadLink.download = isObj ? "模型交付包.zip" : "模型离线包.zip";
         document.body.appendChild(downloadLink);
         downloadLink.click();
         downloadLink.remove();
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-        packageStatus.textContent = "离线包已生成，下载已开始。";
+        packageStatus.textContent = `${{packageName}}已生成，下载已开始。`;
       }} catch {{
-        packageStatus.textContent = "离线包下载失败，请检查网络连接后重试。";
+        packageStatus.textContent = `${{packageName}}下载失败，请检查网络连接后重试。`;
       }} finally {{
         modelOfflinePackage.disabled = false;
         modelDependenciesCheck.disabled = false;
