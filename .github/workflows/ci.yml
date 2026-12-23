@@ -38,6 +38,12 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python scripts/smoke_spatial_obj_dimensions.py
 
+      - name: Verify OBJ face-budget CLI and read-only behavior
+        working-directory: .
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python scripts/smoke_spatial_obj_face_budget.py
+
       - name: Run asset label tests
         working-directory: .
         run: python -m pytest tests/test_asset_labels.py tests/test_label_sheet.py -q
